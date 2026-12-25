@@ -533,8 +533,13 @@ pub fn search(text: &str, index: &mut Index, words: &Words, context: &Context, s
 
 /// The single mails from others that fit, the ones in Trash too. For a rule, which has to do with mails and not with conversations.
 pub fn mails(text: &str, index: &Index, words: &Words, context: &Context, read: Read) -> Vec<u32> {
+    mails_without(GONE | SPAM | SENT | DRAFT, text, index, words, context, read)
+}
+
+/// The single mails that fit and have none of these flags.
+pub fn mails_without(none: u16, text: &str, index: &Index, words: &Words, context: &Context, read: Read) -> Vec<u32> {
     let Some(query) = parse(text, context) else { return vec![] };
-    let shown = index.select(&Filter { none: GONE | SPAM | SENT | DRAFT, account: context.account, ..Filter::default() });
+    let shown = index.select(&Filter { none, account: context.account, ..Filter::default() });
     let all = |found: &Bits| (0..index.len() as u32).filter(|mail| found.has(*mail) && shown.has(*mail)).collect();
     let mut sure = Sure::default();
     let find = Find { words, len: index.len(), filter: &|filter| index.select(&filter), place: context.place, sure: None };

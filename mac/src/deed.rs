@@ -328,7 +328,7 @@ pub fn mute(address: &str) {
     toast::show(&said, Some(("Undo", Box::new(move || mute(&address)))), 6.0);
 }
 
-fn many(count: usize) -> String {
+pub fn many(count: usize) -> String {
     if count == 1 { "1 message".into() } else { format!("{count} messages") }
 }
 
@@ -370,12 +370,18 @@ pub fn act(mails: &[u32], action: Action) {
     toast::show(&said, Some(back), 5.0);
 }
 
-/// An Undo for what the person does next with some mails. It takes back that and nothing that is done after it.
-pub fn back() -> toast::Back {
+/// Gives what is done next with some mails a number, by which it can be taken back.
+pub fn name() -> u32 {
     thread_local! { static LAST: Cell<u32> = const { Cell::new(0) } }
     let name = LAST.get() + 1;
     LAST.set(name);
     with_mails(|mails| mails.tell(Event::Name(name)));
+    name
+}
+
+/// An Undo for what the person does next with some mails. It takes back that and nothing that is done after it.
+pub fn back() -> toast::Back {
+    let name = name();
     ("Undo", Box::new(move || with_mails(|mails| mails.tell(Event::TakeBack(name)))))
 }
 

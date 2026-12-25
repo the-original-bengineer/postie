@@ -1437,8 +1437,34 @@ pub fn updated() {
     with(|prefs| if prefs.tab.get() == Tab::General { again() });
 }
 
+/// Whether an agent may work with the mail, and what the person gives it so that it finds the way.
+fn agents(form: &mut Form, now: &Settings) {
+    form.head("Agent");
+    form.check("Let agents on this Mac work with your mail", now.agents, |on| {
+        set(|settings| settings.agents = on);
+        crate::agents::settle();
+        again();
+    });
+    form.row();
+    form.say(
+        "An agent such as Claude can then read and search your mail, archive, label, flag and snooze it, and write drafts. It cannot send, delete or unsubscribe. \
+         What it reads goes to the company that runs the agent.",
+        WIDE - 2.0 * LEFT,
+    );
+    if now.agents {
+        form.row();
+        form.before("Show Claude the way to this app");
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Copy Setup", || {
+            crate::paper::keep(&crate::agents::setup());
+            crate::toast::show("Copied. Paste it into the settings file of Claude.", None, 5.0);
+        });
+        form.y += STEP;
+    }
+}
+
 fn general(form: &mut Form, now: &Settings) {
     updates(form, now);
+    agents(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");
         form.row();

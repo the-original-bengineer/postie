@@ -168,6 +168,8 @@ pub struct Settings {
     pub knows_silence: bool,
     /// New versions come by themselves.
     pub auto_update: bool,
+    /// Agents such as Claude may look at the mail, tidy it up and write drafts.
+    pub agents: bool,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -250,6 +252,7 @@ impl Default for Settings {
             menu_bar_count: false,
             knows_silence: false,
             auto_update: true,
+            agents: false,
             theme: "light".into(),
             adaptive_color: true,
             sidebar_icons: true,

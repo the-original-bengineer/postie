@@ -532,6 +532,12 @@ fn fill(field: &NSTokenField, people: &str) {
 }
 
 /// Text of the model as lines that can be edited, with an empty one between two paragraphs. The points of a list stay together.
+/// This signature as it stands under a text.
+pub fn signature(which: Option<usize>) -> String {
+    let html = settings::with(|settings| which.and_then(|n| settings.signatures.get(n)).map(|one| one.html.clone())).unwrap_or_default();
+    if html.is_empty() { String::new() } else { format!("<div class=\"mailwoot_quote\"><br>{html}</div>") }
+}
+
 fn plain(text: &str) -> Vec<Line> {
     let mut all: Vec<Line> = vec![];
     let mut before = "";
@@ -1142,8 +1148,7 @@ impl Sheet {
 
     /// Puts one of the signatures under the text, or none.
     fn sign(&self, which: Option<usize>) {
-        let html = settings::with(|settings| which.and_then(|n| settings.signatures.get(n)).map(|one| one.html.clone())).unwrap_or_default();
-        *self.signed.borrow_mut() = if html.is_empty() { String::new() } else { format!("<div class=\"mailwoot_quote\"><br>{html}</div>") };
+        *self.signed.borrow_mut() = signature(which);
     }
 
     /// Lays out what stands under the text.

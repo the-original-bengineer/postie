@@ -1,4 +1,5 @@
 //! A mail window for the Mac in one native program.
+mod agents;
 mod bar;
 mod blank;
 mod bulk;
@@ -1980,8 +1981,9 @@ pub fn menu() {
     app.setMainMenu(Some(&bar));
 }
 
-/// Who the app is for macOS. The same as in `Info.plist`.
-pub const ID: &str = "com.mailwoot.app";
+/// Who the app is for macOS. The same as in `Info.plist`. This fork has a name of its own, so it has its own mail, settings and keys, and can stand
+/// beside the Mailwoot that it came from.
+pub const ID: &str = "local.bengineer.mailwoot";
 /// Who it was until 23 December 2026. What was kept under this name moves over once.
 pub const OLD_ID: &str = "local.email";
 
@@ -2039,6 +2041,9 @@ fn main() {
     }
     if std::env::args().nth(1).as_deref() == Some(engine::inside::READER) {
         return engine::inside::be_reader(inside::read);
+    }
+    if std::env::args().nth(1).as_deref() == Some(::agent::TALK) {
+        return agents::talk();
     }
     // Trial only: time for the profiler to look at this program before it starts.
     if let Some(wait) = option("--hold").and_then(|wait| wait.parse().ok()) {
@@ -2109,6 +2114,7 @@ fn main() {
     measure::mark("mail opened");
     APART.set(settings::is_apart());
     MAILS.with(|m| m.set(mails).ok());
+    agents::settle();
     dress();
     measure::mark("colours");
     if quiet::on() {

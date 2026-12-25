@@ -1,0 +1,184 @@
+//! Agents such as Claude, on the side of the app. What they may do is written down in the crate `agent`. Here it is done, on the thread of the window
+//! and in the same way as when the person does it, so that they see it and can take it back.
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use agent::{App, TALK, Writer, door};
+use dispatch2::DispatchQueue;
+use engine::changes::Action;
+use engine::compose::Origin;
+use engine::when;
+use engine::worker::{Event, Paper};
+use serde_json::json;
+
+use crate::deed::{many, name};
+use crate::{composer, settings, toast, with_mails, with_window};
+
+/// The window answers within this, unless something is wrong.
+const SOON: Duration = Duration::from_secs(10);
+/// An old mail comes from its service first.
+const LATER: Duration = Duration::from_secs(30);
+/// The engine remembers no more of them.
+const KEPT: usize = 20;
+
+static IS_OPEN: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// What agents did, by the numbers with which it can be taken back, the newest last.
+    static DONE: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
+    static HAS_DOOR: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The other half of this, without a window and without mail: it speaks with the agent that started it.
+pub fn talk() {
+    let dir = crate::option("--data").map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support").join(crate::ID), PathBuf::from);
+    if let Err(trouble) = agent::talk::run(&dir, std::io::stdin().lock(), std::io::stdout().lock()) {
+        eprintln!("The agent cannot be heard: {trouble}");
+    }
+}
+
+/// Lets agents in or not, as the settings say. The door is only made when it is wanted for the first time.
+pub fn settle() {
+    let on = settings::with(|settings| settings.agents);
+    IS_OPEN.store(on, Ordering::Relaxed);
+    if !on || HAS_DOOR.get() {
+        return;
+    }
+    with_mails(|mails| match door::open(mails.dir(), Arc::new(Mac)) {
+        Ok(()) => HAS_DOOR.set(true),
+        Err(trouble) => {
+            eprintln!("Agents cannot come in: {trouble}");
+            toast::warn("Agents cannot reach this app. Restart Mailwoot and try again.");
+        }
+    });
+}
+
+/// What Claude needs in its settings to find this app.
+pub fn setup() -> String {
+    let program = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut words = vec![TALK.to_string()];
+    if let Some(dir) = crate::option("--data") {
+        words.extend(["--data".into(), dir]);
+    }
+    serde_json::to_string_pretty(&json!({ "mcpServers": { "mailwoot": { "command": program, "args": words } } })).unwrap_or_default()
+}
+
+/// Has something done on the thread of the window, which hands its end to whoever is to say when it is over.
+fn there<T: Send + 'static>(wait: Duration, act: impl FnOnce(Sender<T>) + Send + 'static) -> Option<T> {
+    let (tell, told) = channel();
+    DispatchQueue::main().exec_async(move || act(tell));
+    told.recv_timeout(wait).ok()
+}
+
+/// Says so once the engine has done everything that it was told until now.
+fn when_done(tell: Sender<()>) {
+    with_mails(|mails| mails.tell(Event::Reached(Box::new(move || _ = tell.send(())))));
+}
+
+fn take_back(name: u32) {
+    DONE.with_borrow_mut(|done| done.retain(|one| *one != name));
+    with_mails(|mails| mails.tell(Event::TakeBack(name)));
+}
+
+fn said(count: usize, action: Action) -> String {
+    let what = many(count);
+    match action {
+        Action::Archive => format!("Agent archived {what}"),
+        Action::Inbox => format!("Agent moved {what} to Inbox"),
+        Action::Read => format!("Agent marked {what} as read"),
+        Action::Unread => format!("Agent marked {what} as unread"),
+        Action::Flag => format!("Agent flagged {what}"),
+        Action::Unflag => format!("Agent took the flag off {what}"),
+        Action::Snooze(until) => format!("Agent snoozed {what} until {}", when::in_mail(until, when::now())),
+        Action::Remind(until) => format!("Agent set a reminder for {}", when::in_mail(until, when::now())),
+        Action::Unremind => "Agent canceled a reminder".into(),
+        Action::Label(_) => format!("Agent put a label on {what}"),
+        Action::Unlabel(_) => format!("Agent took a label off {what}"),
+        Action::Trash | Action::Spam | Action::Move(..) | Action::Pin | Action::Unpin => format!("Agent changed {what}"),
+    }
+}
+
+struct Mac;
+
+impl App for Mac {
+    fn is_open(&self) -> bool {
+        IS_OPEN.load(Ordering::Relaxed)
+    }
+
+    fn find(&self, text: &str, account: Option<u16>) -> Option<Vec<u32>> {
+        let text = text.to_string();
+        there(LATER, move |tell| with_mails(|mails| mails.look(&text, account, move |found| _ = tell.send(found))))
+    }
+
+    fn act(&self, mails: &[u32], action: Action) -> bool {
+        // Asked for by nobody, and here is one more place that says so.
+        if matches!(action, Action::Trash | Action::Spam) {
+            return false;
+        }
+        let mails = mails.to_vec();
+        let done = there(SOON, move |tell| {
+            // Reading cannot be taken back, and its number would go to the next thing that the person does.
+            let name = (action != Action::Read).then(name);
+            let mut is_shown = false;
+            with_window(|window| {
+                window.act(&mails, action);
+                is_shown = true;
+            });
+            if !is_shown {
+                with_mails(|all| all.act(&mails, action));
+            }
+            if let Some(name) = name {
+                DONE.with_borrow_mut(|done| {
+                    done.push(name);
+                    if done.len() > KEPT {
+                        done.remove(0);
+                    }
+                });
+            }
+            when_done(tell);
+            toast::show(&said(mails.len(), action), name.map(|name| ("Undo", Box::new(move || take_back(name)) as Box<dyn Fn()>)), 8.0);
+        });
+        done.is_some()
+    }
+
+    fn undo(&self) -> bool {
+        there(SOON, |tell: Sender<bool>| {
+            let Some(name) = DONE.with_borrow(|done| done.last().copied()) else {
+                _ = tell.send(false);
+                return;
+            };
+            take_back(name);
+            toast::show("Agent took back its last change", None, 5.0);
+            with_mails(|mails| mails.tell(Event::Reached(Box::new(move || _ = tell.send(true)))));
+        }).unwrap_or(false)
+    }
+
+    fn origin(&self, mail: u32) -> Option<Origin> {
+        there(LATER, move |tell| with_mails(|mails| mails.tell(Event::Whole(mail, Box::new(move |whole| _ = tell.send(whole.map(|whole| whole.origin())))))))?
+    }
+
+    fn writer(&self, address: &str) -> Option<Writer> {
+        let address = address.to_string();
+        there(SOON, move |tell| {
+            let (name, (cc, bcc), which, quotes) = settings::with(|settings| (settings.sender(&address), settings.copies(&address), settings.signature_of(&address), settings.include_original));
+            _ = tell.send(Writer { name, signature: composer::signature(which), cc, bcc, quotes });
+        })
+    }
+
+    fn marker(&self, address: &str) -> String {
+        composer::marker(address)
+    }
+
+    fn draft(&self, paper: Paper) -> bool {
+        there(SOON, move |tell| {
+            // Without a time it stays a draft. This is the only place where an agent writes, and it never gives one.
+            with_mails(|mails| mails.tell(Event::Write(paper, None)));
+            when_done(tell);
+            toast::show("Agent wrote a draft. It is in Drafts, not sent.", None, 8.0);
+        }).is_some()
+    }
+}

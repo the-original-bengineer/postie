@@ -1,0 +1,41 @@
+#!/bin/sh
+# Builds this fork on the Mac that it is for and puts it into the Applications folder of the user, beside any other Mailwoot.
+# usage: tools/mac/local.sh   With MAC_SIGNER set to the name of a certificate the Keychain asks less often after a new build.
+set -e
+root=$(cd "$(dirname "$0")/../.." && pwd)
+stop() { echo "$1" >&2; exit 1; }
+[ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || stop "This needs a Mac with Apple silicon."
+[ -x "$HOME/.cargo/bin/cargo" ] && PATH="$HOME/.cargo/bin:$PATH"
+command -v cargo >/dev/null || stop "This needs Rust. Get it from https://rustup.rs and start again."
+xcrun --find cc >/dev/null 2>&1 || stop "This needs Apple's command line tools. Run xcode-select --install and start again."
+name="Mailwoot Agent"
+app="$HOME/Applications/$name.app"
+id=$(plutil -extract CFBundleIdentifier raw "$root/mac/Info.plist")
+data="$HOME/Library/Application Support/$id"
+# The end of the line that an agent holds is the same program with --agent behind it. That one may stay.
+! pgrep -f "$app/Contents/MacOS/email$" >/dev/null || stop "$name is open. Quit it and start again."
+
+cd "$root"
+MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p email-mac
+built=$(mktemp -d)
+trap 'rm -rf "$built"' EXIT
+new="$built/$name.app"
+mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
+cp target/release/email "$new/Contents/MacOS/email"
+cp mac/Info.plist "$new/Contents/Info.plist"
+cp mac/Mailwoot.icns mac/Assets.car LICENSE NOTICE "$new/Contents/Resources/"
+# The program that asks the model of macOS for drafts. Without Xcode 26 the app has the other model for that.
+mkdir "$new/Contents/Helpers"
+if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$new/Contents/Helpers/apple" 2>/dev/null; then
+  codesign --force --sign "${MAC_SIGNER:--}" "$new/Contents/Helpers/apple"
+else
+  rmdir "$new/Contents/Helpers" 2>/dev/null || rm -rf "$new/Contents/Helpers"
+fi
+codesign --force --sign "${MAC_SIGNER:--}" "$new"
+codesign --verify --strict "$new"
+mkdir -p "$HOME/Applications" "$data"
+chmod 700 "$data"
+rm -rf "$app"
+mv "$new" "$app"
+echo "Installed: $app"
+[ -f "$data/google.json" ] || echo "For Gmail, put your own Google file at: $data/google.json   (AGENT.md says how to get it)"

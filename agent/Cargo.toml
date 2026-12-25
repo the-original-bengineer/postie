@@ -1,0 +1,13 @@
+[package]
+name = "agent"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Lets an agent such as Claude work with the mail of this app, over the Model Context Protocol (MCP). Runs on any system, so it is tested without a Mac"
+
+[dependencies]
+engine = { path = "../engine" }
+serde_json = "1"
+
+[dev-dependencies]
+sample = { path = "../sample" }

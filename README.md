@@ -1,3 +1,5 @@
+> **This is a fork** of [Mailwoot](https://github.com/blackshrub/mailwoot) that lets an agent such as Claude work with your mail. What is different is in [AGENT.md](AGENT.md). Everything below is the original.
+
 <p align="center">
   <picture>
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/hero-narrow-dark.webp">

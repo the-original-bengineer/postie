@@ -68,6 +68,8 @@ pub enum Ask {
     Senders(Option<(Vec<(String, u16, u32)>, Vec<String>)>),
     /// The single mails that fit this search in one account or in all, for whoever wants to know it.
     Fits(String, Option<u16>, Box<dyn FnOnce(Vec<u32>) + Send>),
+    /// The same for an agent, which also looks among what the person sent and wrote, and in places. Nothing in Trash and Spam is for it.
+    Look(String, Option<u16>, Box<dyn FnOnce(Vec<u32>) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// Everything unread in a place was read.
@@ -632,6 +634,11 @@ impl Mails {
         self.send(Ask::Fits(rule.text(), account, Box::new(give)));
     }
 
+    /// What an agent looks for.
+    pub fn look(&self, text: &str, account: Option<u16>, give: impl FnOnce(Vec<u32>) + Send + 'static) {
+        self.send(Ask::Look(text.into(), account, Box::new(give)));
+    }
+
     /// Asks which files have the words of a search, in the conversations of these mails.
     pub fn cited(&self, marks: Vec<String>, mails: Vec<u32>) {
         self.send(Ask::Cited(marks, mails));
@@ -1078,6 +1085,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let now = when::now();
                     let context = Context { now, offset: &when::offset, account, place: &|_| None };
                     give(query::mails(&text, &index, open_words(&mut words, dir)?, &context, &|mail, body| store.read(mail, body).unwrap_or_default()));
+                }
+                Ask::Look(text, account, give) => {
+                    let (now, today) = (when::now(), when::midnight(when::now(), 0));
+                    let context = Context { now, offset: &when::offset, account, place: &|name| Folder::named(name).map(|folder| folder.filter(account, today)) };
+                    give(query::mails_without(GONE | TRASH | SPAM, &text, &index, open_words(&mut words, dir)?, &context, &|mail, body| store.read(mail, body).unwrap_or_default()));
                 }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {
