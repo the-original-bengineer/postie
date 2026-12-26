@@ -456,7 +456,7 @@ impl Places {
             Folder::Trash => Drop::Do(Action::Trash),
             Folder::Snoozed => Drop::Snooze,
             Folder::Label(label) => Drop::Do(Action::Move(label, from)),
-            Folder::Today | Folder::Drafts | Folder::Sent | Folder::Subscriptions | Folder::Needs => return None,
+            Folder::Today | Folder::Drafts | Folder::Sent | Folder::Subscriptions | Folder::Needs | Folder::Waits => return None,
         };
         Some((mails, n, drop))
     }
@@ -604,7 +604,8 @@ impl Places {
     pub fn number(&self, place: Place) -> Option<u32> {
         let counts = self.ivars().counts.borrow();
         match (place.folder, place.account) {
-            (Folder::Needs, None) => Some(agent::needs::count()),
+            (Folder::Needs, None) => Some(agent::needs::count()[0]),
+            (Folder::Waits, None) => Some(agent::needs::count()[1]),
             (Folder::Unread, None) => Some(counts.iter().sum()),
             (Folder::Unread, Some(account)) => counts.get(usize::from(account)).copied(),
             _ => None,
@@ -719,6 +720,7 @@ impl Look {
                         Folder::Sent => &i.sent,
                         Folder::Subscriptions => &i.lists,
                         Folder::Needs => &i.needs,
+                        Folder::Waits => &i.waits,
                         Folder::Today => &i.today,
                         Folder::Unread => &i.unread,
                         Folder::Flagged => &i.flag,

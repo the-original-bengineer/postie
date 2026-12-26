@@ -1464,6 +1464,48 @@ fn agents(form: &mut Form, now: &Settings) {
         WIDE - 2.0 * LEFT,
     );
     if now.agents {
+        let midnight = when::midnight(when::now(), 0);
+        let clock = move |minutes: u16| when::at(midnight + u32::from(minutes) * 60);
+        form.check("Claude sorts Needs You every morning", now.sorts_needs, |on| {
+            set(|settings| settings.sorts_needs = on);
+            again();
+        });
+        if now.sorts_needs {
+            const HOURS: std::ops::Range<u8> = 5..13;
+            let names: Vec<String> = HOURS.map(|hour| clock(u16::from(hour) * 60)).collect();
+            form.choice("Not before", &names, usize::from(now.sorts_at.saturating_sub(HOURS.start)), |n| set(|settings| settings.sorts_at = HOURS.start + n as u8));
+            form.check("It also drafts nudges for what you wait for, up to 5 a day", now.writes_nudges, |on| set(|settings| settings.writes_nudges = on));
+            form.row();
+            form.say("New conversations in Needs You go to Anthropic then without you asking each time. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
+        }
+        form.check("Let agents see when you are free", now.sees_calendar, |on| {
+            set(|settings| settings.sees_calendar = on);
+            again();
+            if on {
+                crate::diary::ask(|yes| if !yes {
+                    set(|settings| settings.sees_calendar = false);
+                    again();
+                    crate::ask("Mailwoot may not see your calendars", "To allow it, open System Settings, choose Privacy & Security, then Calendars, and give Mailwoot full access.", &["Open System Settings".into()], |_| {
+                        if let Some(page) = NSURL::URLWithString(&NSString::from_str("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")) {
+                            NSWorkspace::sharedWorkspace().openURL(&page);
+                        }
+                    });
+                });
+            }
+        });
+        if now.sees_calendar {
+            let halves: Vec<u16> = (0..48).map(|n| n * 30).collect();
+            let names: Vec<String> = halves.iter().map(|minutes| clock(*minutes)).collect();
+            form.choice("Your day starts at", &names, among(&halves, &now.day_starts), |n| set(|settings| settings.day_starts = n as u16 * 30));
+            form.choice("Your day ends at", &names, among(&halves, &now.day_ends), |n| set(|settings| settings.day_ends = n as u16 * 30));
+            form.row();
+            form.say("They get the free times from the calendars in the Calendar app, and no titles, places or people.", WIDE - 2.0 * LEFT);
+        }
+        form.row();
+        let known = crate::style::is_known();
+        form.before(if known { "Claude has notes about how you write" } else { "Claude does not know how you write yet" });
+        press(form, WIDE - LEFT, form.y - 3.0, true, if known { "Show Notes" } else { "Learn from Sent Mail" }, move || if known { crate::style::open() } else { crate::claude::learn() });
+        form.y += STEP;
         form.row();
         form.before("Show Claude the way to this app");
         press(form, WIDE - LEFT, form.y - 3.0, true, "Copy Setup", || {

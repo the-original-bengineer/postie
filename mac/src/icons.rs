@@ -117,6 +117,6 @@ icons! {
     plain "attachment-other" "doc.plaintext"  source "code-block" "chevron.left.forwardslash.chevron.right"  book "attachment-other" "book.closed"
     font "attachment-other" "textformat"  setup "attachment-other" "shippingbox"
     blocked "preference-blockedsenders" "hand.raised"  rules "preference-customizeactions" "line.3.horizontal.decrease.circle"  inboxes "inbox" "tray.2"  lists "email" "newspaper"  person "preference-accounts" "person.crop.circle"
-    needs "reply" "checklist"  spark "emoji" "sparkles"
+    needs "reply" "checklist"  waits "snoozed" "hourglass"  spark "emoji" "sparkles"
     ring "ring" "circle"  ring_full "ring-full" "checkmark.circle.fill"  ring_some "ring-some" "minus.circle.fill"
 }

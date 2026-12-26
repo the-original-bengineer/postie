@@ -172,6 +172,15 @@ pub struct Settings {
     pub auto_update: bool,
     /// Agents such as Claude may look at the mail, tidy it up and write drafts.
     pub agents: bool,
+    /// Claude sorts what needs the person once a day, not before this hour.
+    pub sorts_needs: bool,
+    pub sorts_at: u8,
+    /// And writes a few nudges for what they wait for.
+    pub writes_nudges: bool,
+    /// Agents may see when the person is free, between these minutes of a day.
+    pub sees_calendar: bool,
+    pub day_starts: u16,
+    pub day_ends: u16,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -256,6 +265,12 @@ impl Default for Settings {
             keeps_silent: false,
             auto_update: true,
             agents: false,
+            sorts_needs: false,
+            sorts_at: 7,
+            writes_nudges: false,
+            sees_calendar: false,
+            day_starts: 9 * 60,
+            day_ends: 17 * 60 + 30,
             theme: "light".into(),
             adaptive_color: true,
             sidebar_icons: true,

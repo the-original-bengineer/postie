@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use agent::{App, Before, TALK, Writer, door};
+use agent::free::Calendar;
+use agent::{App, Before, ONLY, Reach, TALK, Writer, door};
 use dispatch2::DispatchQueue;
 use engine::changes::Action;
 use engine::compose::Origin;
@@ -36,7 +37,9 @@ thread_local! {
 /// The other half of this, without a window and without mail: it speaks with the agent that started it.
 pub fn talk() {
     let dir = crate::option("--data").map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support").join(crate::ID), PathBuf::from);
-    if let Err(trouble) = agent::talk::run(&dir, std::io::stdin().lock(), std::io::stdout().lock()) {
+    // A name that nobody knows means less, not more.
+    let reach = crate::option(ONLY).map_or(Reach::All, |name| Reach::read(&name).unwrap_or(Reach::Sort));
+    if let Err(trouble) = agent::talk::run(&dir, reach, std::io::stdin().lock(), std::io::stdout().lock()) {
         eprintln!("The agent cannot be heard: {trouble}");
     }
 }
@@ -216,5 +219,18 @@ impl App for Mac {
             });
             with_mails(crate::mails::Mails::counts);
         });
+    }
+
+    fn styled(&self) {
+        DispatchQueue::main().exec_async(|| {
+            crate::style::renew();
+            crate::claude::dress();
+            crate::prefs::updated();
+            toast::show("Claude noted how you write", Some(("Show", Box::new(crate::style::open))), 10.0);
+        });
+    }
+
+    fn calendar(&self, from: u32, till: u32) -> Option<Result<Calendar, String>> {
+        crate::diary::read(from, till)
     }
 }

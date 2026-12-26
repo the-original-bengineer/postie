@@ -71,7 +71,7 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 63] = [
+pub const KEYS: [Key; 64] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
@@ -130,6 +130,7 @@ pub const KEYS: [Key; 63] = [
     key("Selection", "Select all unflagged conversations", "* t", What::Select(Some((FLAGGED, false)))),
     key("Go to", "Go to Inbox", "g i", What::Go(Folder::Inbox)),
     key("Go to", "Go to Needs You", "g n", What::Go(Folder::Needs)),
+    key("Go to", "Go to Follow Up", "g f", What::Go(Folder::Waits)),
     key("Go to", "Go to Flagged", "g s", What::Go(Folder::Flagged)),
     key("Go to", "Go to Sent", "g t", What::Go(Folder::Sent)),
     key("Go to", "Go to Drafts", "g d", What::Go(Folder::Drafts)),

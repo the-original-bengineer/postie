@@ -4,6 +4,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 
 use agent::claude::{self, Question, Said, Stop};
+use agent::{Reach, morning};
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
@@ -26,14 +27,28 @@ const BOX: f64 = 70.0;
 const AIR: f64 = 12.0;
 const ROW: f64 = 34.0;
 
-/// What the person asks most, with whether it is about what is open.
-const USUAL: [(&str, &str, bool); 3] = [
-    ("What needs me today?", "What needs me today? Go through my inbox, sort what waits for me, and tell me what to do first.", false),
-    ("Summarise this", "Summarise this conversation: what it is about, where it stands, and what is asked of me.", true),
-    ("Draft a reply to this", "Draft a reply to this conversation, in the way I usually write.", true),
+/// What the person asks most, whether it is about what is open, and when it is offered.
+type Usual = (&'static str, &'static str, bool, fn() -> bool);
+const USUAL: [Usual; 6] = [
+    ("What needs me today?", "What needs me today? Go through my inbox, sort what waits for me, and tell me what to do first.", false, || true),
+    (
+        "Who hasn't replied?", "Who hasn't replied to me? Go through Follow Up, and sort out what is settled. For at most 5 where I really wait for something, write a short friendly nudge as a draft, unless there is a draft already. \
+         Then tell me whom I wait for, for what and how long.",
+        false, || true,
+    ),
+    ("Summarise this", "Summarise this conversation: what it is about, where it stands, and what is asked of me.", true, || true),
+    ("Draft a reply to this", "Draft a reply to this conversation, in the way I write.", true, || true),
+    (
+        "Suggest times to meet", "Draft a reply to this conversation that suggests two or three times to meet when I am free. If the mail names days or a length, keep to those.",
+        true, || settings::with(|settings| settings.sees_calendar),
+    ),
+    ("Learn how I write", claude::LEARN, false, || !crate::style::is_known()),
 ];
+/// The morning sort may take so long, in milliseconds. And so often somebody looks whether it is time.
+const PATIENCE: u64 = 15 * 60_000;
+const EVERY: u64 = 5 * 60_000;
 
-const HELLO: &str = "Ask about your mail. Claude can search and read it, archive, label, flag and snooze, and write drafts.\n\nIt cannot send or delete, and what it organises can be undone. What it reads goes to Anthropic.";
+const HELLO: &str = "Ask about your mail. Claude can search and read it, archive, label, flag and snooze, and write drafts the way you write.\n\nIt cannot send or delete, and what it organises can be undone. What it reads goes to Anthropic.";
 const CLOSED: &str = "Claude can help with your mail here, but nothing on this Mac may work with it yet.\n\nIf you turn this on, Claude can search and read your mail, archive, label, flag and snooze it, and write drafts. \
     It cannot send or delete. What it reads goes to Anthropic. You can turn it off again in Settings.";
 const MISSING: &str = "Claude Code is not on this Mac. This panel works through it, with your own Claude account. Install it, sign in once in Terminal, and ask again.";
@@ -145,6 +160,9 @@ define_class!(
 thread_local! {
     static PANEL: OnceCell<(Retained<NSViewController>, Retained<Panel>)> = const { OnceCell::new() };
     static OPEN: Cell<bool> = const { Cell::new(false) };
+    /// The morning sort that is going on, and its number.
+    static MORNING: RefCell<Option<Stop>> = const { RefCell::new(None) };
+    static TURN: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn is_open() -> bool {
@@ -201,6 +219,83 @@ pub fn end() {
     with_panel(|panel| if let Some(stop) = panel.ivars().stop.take() {
         stop.now();
     });
+    if let Some(stop) = MORNING.take() {
+        stop.now();
+    }
+}
+
+/// Opens the panel and has Claude make notes about how the person writes.
+pub fn learn() {
+    crate::bring();
+    if !is_open() {
+        toggle();
+    }
+    with_panel(|panel| if panel.ivars().stop.borrow().is_some() { toast::show("Claude is still answering. Try again in a moment.", None, 5.0) } else { panel.ask(claude::LEARN) });
+}
+
+/// From now on looks every few minutes whether it is time for the morning sort. The first time the mail of the night has come by then.
+pub fn mornings() {
+    crate::later(EVERY / 2, look);
+}
+
+fn look() {
+    let (on, hour, nudges) = settings::with(|settings| (settings.agents && settings.sorts_needs, settings.sorts_at, settings.writes_nudges));
+    if on && MORNING.with_borrow(Option::is_none) && crate::has_accounts() {
+        let mut dir = std::path::PathBuf::new();
+        with_mails(|mails| dir = mails.dir().into());
+        let now = engine::when::now();
+        if morning::is_due(&dir, now, hour) && morning::begins(&dir, now) {
+            sort(dir, nudges);
+        }
+    }
+    crate::later(EVERY, look);
+}
+
+/// Has Claude sort what needs the person, with nobody watching. It gets no more tools than that needs.
+fn sort(dir: std::path::PathBuf, nudges: bool) {
+    let (stop, app, turn) = (Stop::default(), agents::way(), TURN.get() + 1);
+    TURN.set(turn);
+    MORNING.set(Some(stop.clone()));
+    crate::later(PATIENCE, move || if TURN.get() == turn && let Some(stop) = MORNING.with_borrow(Clone::clone) {
+        std::thread::spawn(move || stop.now());
+    });
+    let begun = std::thread::Builder::new().name("morning".into()).spawn(move || {
+        let run = || -> Result<bool, String> {
+            let (unsorted, waiting) = morning::work(&dir)?;
+            if unsorted == 0 && (waiting == 0 || !nudges) {
+                return Ok(false);
+            }
+            let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
+            let (mut wrong, mut over) = (None, false);
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: if nudges { Reach::Nudge } else { Reach::Sort }, text: morning::question(nudges) };
+            claude::ask(&question, &stop, |said| match said {
+                Said::Wrong(why) => wrong = Some(why),
+                Said::Done => over = true,
+                _ => {}
+            });
+            match wrong {
+                Some(why) => Err(why),
+                None if over => Ok(true),
+                None => Err("It took too long.".into()),
+            }
+        };
+        let how = run();
+        if how.is_ok() {
+            morning::ends(&dir, engine::when::now());
+        }
+        DispatchQueue::main().exec_async(move || {
+            MORNING.set(None);
+            TURN.set(TURN.get() + 1);
+            match how {
+                Ok(true) => toast::show("Claude sorted what needs you", Some(("Show", Box::new(|| with_window(|w| w.places.choose(crate::mails::Place { account: None, folder: engine::place::Folder::Needs }))))), 10.0),
+                Ok(false) => {}
+                Err(why) => toast::warn(&format!("The morning sort did not work. {why}")),
+            }
+        });
+    });
+    if begun.is_err() {
+        MORNING.set(None);
+    }
 }
 
 /// Shows the conversation of a mail that Claude named: in the list where it stands, in the Inbox, or else in a window of its own.
@@ -277,7 +372,7 @@ impl Panel {
             Button::icon(mtm, (0.0, 0.0), |i| &i.plus, 18.0, "New Conversation", with(Self::begin_again)),
             Button::icon(mtm, (0.0, 0.0), |i| &i.close, 16.0, "Close", || DispatchQueue::main().exec_async(|| if is_open() { toggle() })),
         ];
-        let usual = USUAL.map(|(name, words, needs_open)| {
+        let usual = USUAL.map(|(name, words, needs_open, _)| {
             let owner = owner.clone();
             Button::new(mtm, rect(0.0, 0.0, 200.0, 28.0), None, name, "", Style::Framed, false, move || {
                 if needs_open && agents::before().open.is_none() {
@@ -339,7 +434,7 @@ impl Panel {
         let on = settings::with(|settings| settings.agents);
         let quiet = state.said.borrow().is_empty();
         let show = |all: &[Retained<Button>], there: &dyn Fn(usize) -> bool| all.iter().enumerate().for_each(|(n, button)| button.setHidden(!there(n)));
-        show(&state.usual.borrow(), &|_| on && quiet);
+        show(&state.usual.borrow(), &|n| on && quiet && USUAL[n].3());
         show(&state.help.borrow(), &|n| if n == 0 { !on } else { on && state.is_missing.get() });
         if let (Some(field), Some(send)) = (state.field.get(), state.send.get()) {
             field.setFont(Some(&NSFont::systemFontOfSize(13.0 * panes::zoom())));
@@ -399,7 +494,7 @@ impl Panel {
         let begun = std::thread::Builder::new().name("claude".into()).spawn(move || {
             let tell = move |said: Option<Said>| DispatchQueue::main().exec_async(move || with_panel(|panel| panel.heard(number, said)));
             match claude::find() {
-                Some(program) => claude::ask(&Question { program, at, app, session, text }, &stop, |said| tell(Some(said))),
+                Some(program) => claude::ask(&Question { program, at, app, session, reach: Reach::All, text }, &stop, |said| tell(Some(said))),
                 None => tell(None),
             }
         });

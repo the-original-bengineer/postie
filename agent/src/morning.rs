@@ -40,13 +40,17 @@ pub fn is_due(dir: &Path, now: u32, hour: u8) -> bool {
     clock >= i64::from(hour) && !(is_today && (last["done"] == true || last["tries"].as_u64() >= Some(TRIES) || rests))
 }
 
-/// Writes down that it was tried, and whether it is over for today.
-pub fn tried(dir: &Path, now: u32, done: bool) {
+/// Writes down that it is tried now. Where that cannot be written it may not begin, or it would be tried again and again.
+pub fn begins(dir: &Path, now: u32) -> bool {
     let (day, _) = local(now);
     let last: Value = std::fs::read(file(dir)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     let tries = if last["day"].as_i64() == Some(day) { last["tries"].as_u64().unwrap_or(0) } else { 0 };
-    // Without this file it would be tried again and again, so the folder being full ends it for as long as the app runs. See `is_due`.
-    let _ = std::fs::write(file(dir), json!({ "day": day, "at": now, "tries": tries + 1, "done": done }).to_string());
+    std::fs::write(file(dir), json!({ "day": day, "at": now, "tries": tries + 1, "done": false }).to_string()).is_ok()
+}
+
+/// That is all for today.
+pub fn ends(dir: &Path, now: u32) {
+    let _ = std::fs::write(file(dir), json!({ "day": local(now).0, "at": now, "tries": TRIES, "done": true }).to_string());
 }
 
 /// How many conversations nobody has sorted, and how many wait for others. Without any of these nobody is asked.
@@ -70,12 +74,12 @@ mod tests {
         let at = |text: &str| clock::read(text).unwrap();
         assert!(!is_due(&dir, at("2026-12-28T06:59"), 7) && is_due(&dir, at("2026-12-28T07:00"), 7) && is_due(&dir, at("2026-12-28T15:00"), 7));
         // It did not work, and is tried again after a while, but not for ever.
-        tried(&dir, at("2026-12-28T07:00"), false);
+        assert!(begins(&dir, at("2026-12-28T07:00")));
         assert!(!is_due(&dir, at("2026-12-28T07:20"), 7) && is_due(&dir, at("2026-12-28T07:30"), 7));
-        tried(&dir, at("2026-12-28T07:30"), false);
-        tried(&dir, at("2026-12-28T08:00"), false);
+        assert!(begins(&dir, at("2026-12-28T07:30")) && begins(&dir, at("2026-12-28T08:00")) && !begins(&dir.join("nowhere"), 0));
         assert!(!is_due(&dir, at("2026-12-28T20:00"), 7) && is_due(&dir, at("2026-12-29T07:00"), 7));
-        tried(&dir, at("2026-12-29T07:00"), true);
+        assert!(begins(&dir, at("2026-12-29T07:00")));
+        ends(&dir, at("2026-12-29T07:03"));
         assert!(!is_due(&dir, at("2026-12-29T23:00"), 7) && !is_due(&dir, at("2026-12-30T01:00"), 7) && is_due(&dir, at("2026-12-30T07:01"), 7));
         std::fs::remove_dir_all(&dir).unwrap();
     }

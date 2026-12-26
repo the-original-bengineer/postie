@@ -10,6 +10,7 @@ mod composer;
 mod crowd;
 mod deed;
 mod demo;
+mod diary;
 mod drafts;
 mod draw;
 mod editor;
@@ -57,6 +58,7 @@ mod sidebar;
 mod source;
 mod stack;
 mod strip;
+mod style;
 mod subs;
 mod tile;
 mod tiles;
@@ -215,6 +217,7 @@ impl Window {
             Folder::Sent => nothing(|i| &i.sent, "No Sent Mail", "Mail that you send is listed here."),
             Folder::Subscriptions => nothing(|i| &i.lists, "No Subscriptions", "Mail that you can unsubscribe from is listed here. It stays in your Inbox as well."),
             Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
+            Folder::Waits => nothing(|i| &i.waits, "Nothing to Follow Up", "When you ask somebody something and hear nothing for three days, the conversation is listed here. Archive takes it off this list."),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
         }
     }
@@ -406,6 +409,12 @@ impl Window {
     pub fn act(&self, mails: &[u32], action: Action) {
         self.acting.set(true);
         with_mails(|all| all.act(mails, action));
+        if action == Action::Archive && self.place.get().folder == Folder::Waits && self.header.typed().trim().is_empty() {
+            with_mails(|all| {
+                all.settled(mails);
+                all.list_again(self.place.get(), "");
+            });
+        }
         if matches!(action, Action::Archive | Action::Trash | Action::Spam | Action::Move(..) | Action::Snooze(_)) {
             reader::gone(mails);
         }
@@ -1832,7 +1841,8 @@ fn build(mtm: MainThreadMarker) -> Window {
 /// Pages of this project, and one file inside the app.
 const PAGES: [(&str, &str); 5] = [
     ("Mailwoot Help", "https://github.com/blackshrub/mailwoot#readme"),
-    ("Report a Problem\u{2026}", concat!("https://github.com/blackshrub/mailwoot/issues/new?body=Mailwoot%20", env!("CARGO_PKG_VERSION"), "%0A%0AWhat%20happened%3A%0A%0AWhat%20I%20expected%3A%0A")),
+    // A problem of this version is none of the makers of the original.
+    ("What This Version Adds", "https://github.com/the-original-bengineer/mailwoot/blob/agent/AGENT.md"),
     ("View License", "https://github.com/blackshrub/mailwoot/blob/main/LICENSE"),
     ("Licenses of Its Libraries", "Licences.txt"),
     ("Privacy Policy", "https://mailwoot.com/privacy/"),
@@ -1926,7 +1936,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -1969,6 +1979,7 @@ pub fn menu() {
                             What::Step(by) | What::Hit(by) => if by < 0 { "chevron.up" } else { "chevron.down" },
                             What::Claude => "sparkles",
                             What::Go(Folder::Needs) => "checklist",
+                            What::Go(Folder::Waits) => "hourglass",
                             What::Go(Folder::Inbox) => "tray.2",
                             What::Go(Folder::Unread) => "envelope.badge",
                             _ => "paperplane",
@@ -2153,6 +2164,7 @@ fn main() {
     APART.set(settings::is_apart());
     MAILS.with(|m| m.set(mails).ok());
     agents::settle();
+    claude::mornings();
     dress();
     measure::mark("colours");
     if quiet::on() {
