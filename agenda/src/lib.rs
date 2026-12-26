@@ -9,6 +9,7 @@ pub mod book;
 pub mod clock;
 pub mod grid;
 pub mod line;
+pub mod said;
 pub mod work;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,31 +122,24 @@ impl Event {
     }
 }
 
-/// What the calendars of the guests say about a time, in words for whoever plans it: who is free, who is busy and when, and whose calendar nobody may see.
-pub fn who_can(said: &[(String, Option<Vec<(u32, u32)>>)], from: u32, till: u32) -> String {
-    let (mut free, mut busy, mut hidden) = (vec![], vec![], vec![]);
-    for (name, times) in said {
-        match times {
-            Some(times) => match times.iter().filter(|(start, end)| *start < till && *end > from).copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) {
-                Some((start, end)) => busy.push(format!("{name} is busy from {} to {}.", engine::when::at(start), engine::when::at(end))),
-                None => free.push(name.as_str()),
-            },
-            None => hidden.push(name.as_str()),
-        }
-    }
-    let list = |names: &[&str]| match names {
-        [one] => (*one).to_string(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-        [] => String::new(),
+/// When somebody is busy, or `None` where nobody may see it.
+pub type Busy = Option<Vec<(u32, u32)>>;
+
+/// Whether this time suits these people, in a few words, and whether nobody is known to be busy. The person who plans is "You".
+pub fn suits(all: &[(String, Busy)], from: u32, till: u32) -> (String, bool) {
+    let is_busy = |times: &Busy| times.as_ref().is_some_and(|times| times.iter().any(|(start, end)| *start < till && *end > from));
+    let names = |fits: &dyn Fn(&Busy) -> bool| all.iter().filter(|(_, times)| fits(times)).map(|(name, _)| name.as_str()).collect::<Vec<_>>();
+    let (busy, hidden) = (names(&|times| is_busy(times)), names(&|times| times.is_none()));
+    let words = match (&*busy, &*hidden) {
+        ([one], _) => format!("{one} {} busy", if *one == "You" { "are" } else { "is" }),
+        ([one, two], _) => format!("{one} and {two} are busy"),
+        ([_, _, ..], _) => format!("{} people are busy", busy.len()),
+        ([], [one]) => format!("Can\u{2019}t see {one}\u{2019}s calendar"),
+        ([], [_, _, ..]) => format!("Can\u{2019}t see {} calendars", hidden.len()),
+        ([], []) if all.len() < 2 => "You are free".into(),
+        ([], []) => "Everyone is free".into(),
     };
-    let mut words = busy;
-    if !free.is_empty() {
-        words.push(format!("{} {} free.", list(&free), if free.len() == 1 { "is" } else { "are" }));
-    }
-    if !hidden.is_empty() {
-        words.push(format!("You can\u{2019}t see the calendar of {}.", list(&hidden)));
-    }
-    words.join(" ")
+    (words, busy.is_empty())
 }
 
 /// How often something comes back.
@@ -239,12 +233,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn says_who_can_come() {
+    fn says_whom_a_time_suits() {
         let at = |text| clock::read(text).unwrap();
         let (from, till) = (at("2026-12-28T14:00"), at("2026-12-28T15:00"));
-        let said = |name: &str, busy: Option<Vec<(u32, u32)>>| (name.to_string(), busy);
-        let all = [said("Laura", Some(vec![(till, till + 60)])), said("Tom", Some(vec![(from - 1800, from + 900), (from + 1800, from + 2700)])), said("Ada", Some(vec![])), said("x@y.example", None)];
-        assert_eq!(who_can(&all, from, till), "Tom is busy from 13:30 to 14:45. Laura and Ada are free. You can\u{2019}t see the calendar of x@y.example.");
-        assert_eq!(who_can(&[], from, till), "");
+        let one = |name: &str, busy: Busy| (name.to_string(), busy);
+        let (you, laura) = (one("You", Some(vec![(from - 60, from)])), one("Laura Webb", Some(vec![(till, till + 60)])));
+        let (tom, ada, hidden) = (one("Tom", Some(vec![(from - 1800, from + 900)])), one("Ada", Some(vec![(from, till)])), one("Sam", None));
+        let says = |all: &[&(String, Busy)]| suits(&all.iter().map(|one| (*one).clone()).collect::<Vec<_>>(), from, till);
+        let is = |all: &[&(String, Busy)], words: &str, free: bool| assert_eq!(says(all), (words.to_string(), free));
+        is(&[&you], "You are free", true);
+        is(&[&one("You", Some(vec![(from, till)]))], "You are busy", false);
+        is(&[&you, &laura], "Everyone is free", true);
+        is(&[&you, &tom, &laura, &hidden], "Tom is busy", false);
+        is(&[&you, &tom, &ada], "Tom and Ada are busy", false);
+        is(&[&one("You", Some(vec![(from, till)])), &tom, &ada], "3 people are busy", false);
+        is(&[&you, &hidden], "Can\u{2019}t see Sam\u{2019}s calendar", true);
+        is(&[&you, &hidden, &hidden], "Can\u{2019}t see 2 calendars", true);
     }
 }

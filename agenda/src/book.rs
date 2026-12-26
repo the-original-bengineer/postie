@@ -114,8 +114,13 @@ impl Book {
         if self.accounts().is_empty() || from < self.from || till > self.till {
             return None;
         }
+        Some(self.taken(from, till).map(|one| (one.start, one.end)).collect())
+    }
+
+    /// What the person is busy with in this time, as far as it is known here.
+    pub fn taken(&self, from: u32, till: u32) -> impl Iterator<Item = &Event> {
         let own = self.calendars.iter().filter(|one| one.may_write && (one.is_main || one.shown));
-        Some(own.flat_map(|calendar| self.events.iter().filter(|one| calendar.is(one) && one.is_busy() && one.start < till && one.end > from)).map(|one| (one.start, one.end)).collect())
+        own.flat_map(move |calendar| self.events.iter().filter(move |one| calendar.is(one) && one.is_busy() && one.start < till && one.end > from))
     }
 
     /// Meetings that begin in this time, for a word before each.

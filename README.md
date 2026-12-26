@@ -20,7 +20,7 @@
 | **Needs You** | A list of what waits for your answer, with the reason once Claude has sorted it. |
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
-| **Calendar** | Your week at Google beside your mail, drawn by the app: colleagues' calendars, invites with guests and Google Meet, answers, reminders. |
+| **Calendar** | Your day beside your mail and your week at Google, drawn by the app: colleagues' calendars, events typed in one line, invites with guests and Google Meet, answers, reminders. |
 | **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. |
 | **Morning sort** | Claude sorts what is new once a day. It is off until you turn it on. |
 

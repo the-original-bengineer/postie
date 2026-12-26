@@ -5,7 +5,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - **Needs You** and **Follow Up**, two lists at the top of the sidebar: what waits for you, and whom you wait for.
 - **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
 - **Notes about how you write**, so that drafts sound like you.
-- **Your calendar**, in the same window: your week at Google, the calendars of colleagues, and invites with guests and a video call.
+- **Your calendar**, in the same window: your day beside your mail, your week at Google, the calendars of colleagues, and invites with guests and a video call.
 - **Your free times**, so that Claude can suggest when to meet and prepare an invite.
 - **A morning sort**, if you want one.
 - A way in for Claude in its own app, or any other agent that speaks MCP, while Postie is open.
@@ -51,13 +51,15 @@ Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Setti
 
 ## Your calendar
 
-The calendar button in the toolbar goes there and back to your mail. So do **Calendar** in the sidebar and `G` then `C`. Press **Connect** once for each Google account. Google asks in your browser, and after that everything happens in the app. It needs the key from [Set it up](#set-it-up), with the Google Calendar API turned on.
+The slider at the top of the sidebar goes from **Mail** to **Calendar** and back, and so does `G` then `C`. The calendar button in the toolbar, or `Shift+Cmd+D`, slides **My Day** in and out beside your mail. Press **Connect** once for each Google account. Google asks in your browser, and after that everything happens in the app. It needs the key from [Set it up](#set-it-up), with the Google Calendar API turned on.
 
-- **Look around.** The arrow keys go to the week before and after, `T` to today, `D` and `W` change between a day and a week. The list at the right turns each of your calendars on and off. It needs some room, so make the window wider if you miss it.
-- **Colleagues.** **Add a Colleague's Calendar** takes their address and lays their week over yours. You see what they share with you, which can be only that they are busy.
-- **New event.** Double click an hour, pull over several, press `N`, or `Shift+Cmd+E` from anywhere. With guests it becomes an invite. While you add them the window says who is free then and who is not. **Google Meet** makes the link.
+- **Look around.** The arrow keys go to the week before and after, `T` to today, `D` and `W` change between a day and a week. The small month in the sidebar goes to any day, and the list under it turns each of your calendars on and off.
+- **My Day.** Today, or any day with the arrows at its top, with your own calendars and without those of colleagues. It stays open or closed as you left it.
+- **Colleagues.** **Add a Colleague** under **People** takes their address and lays their week over yours. You see what they share with you, which can be only that they are busy.
+- **New event.** Double click an hour, pull over several, press `N`, or `Shift+Cmd+E` from anywhere. Type it in one line, such as *Final sizes with Laura Webb, Tue 2pm for 45 min*. What the card has understood stands under the line, where you can change it. With guests it becomes an invite: the card shows when each of them is busy, and other times when everybody is free. **More Options** has the calendar, repeats, place and notes.
+- **Names in the line.** Somebody's whole name or address makes them a guest. A first name only offers the people who have it, and you press the right one, so nobody gets an invite because of a name in a title.
 - **From a mail.** `E` invites the people of the open conversation, with its subject as the title.
-- **Answer.** Click an event to accept, decline, join the call, change or delete it. An invite that you answer in the mail is answered in the calendar too. The number in the sidebar is how many wait for your answer.
+- **Answer.** Click an event to accept, decline, join the call, change or delete it. An invite that you answer in the mail is answered in the calendar too. The number on the slider is how many wait for your answer.
 - **Reminders.** 10 minutes before a meeting, or as **Settings, General, Calendar** says.
 
 Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
@@ -72,7 +74,7 @@ Turn on **Let agents see when you are free** in the settings. Then ask *Suggest 
 
 The agent gets gaps such as *Monday 09:00-10:30* within the hours that you set, and no titles, places or people. It can name guests, and then the gaps are when they are free too, as far as you may see their calendars. What is marked as free or declined does not count.
 
-An invite that Claude has filled in opens as a window that says so. Look at the time and the guests, then send it yourself. There is no call with which Claude could send it.
+An invite that Claude has filled in opens as a card that says so. Look at the time and the guests, then send it yourself. There is no call with which Claude could send it.
 
 ## The morning sort
 
@@ -122,7 +124,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    Microsoft works the same way with `microsoft.json`, which holds `{"client_id":"..."}`. iCloud, Yahoo, Fastmail and other IMAP mail need no key.
 
-3. Open the app and add an account. Then press **Calendar** in the sidebar and connect it.
+3. Open the app and add an account. Then press **Calendar** at the top of the sidebar and connect it.
 
 4. Press `Shift+Cmd+K` and **Turn On**. The same switch is in **Settings, General, Agent**. The panel works from here on.
 
@@ -143,11 +145,15 @@ cargo run --release -p email-mac -- --data ~/mailwoot-sample
 
 **Copy Setup** in that window leads to the invented mail. Searching, reading and organising work there. Drafts of answers do not, because the headers of the mail that is answered come from a mail service, and there is none.
 
+## Files in the mail
+
+A picture that stands in the text of a mail is no attachment, whatever its sender calls it. Many services send the logos of a quoted signature along as attachments, and here they stay in the quote. Mail that came before this was so is put right once, in the background.
+
 ## How it works
 
 `agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, and `claude.rs` runs Claude Code. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
-`agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, and `grid.rs` says where each event stands. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `card.rs` is the card of one event, and `plan.rs` the window that invites.
+`agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, `grid.rs` says where each event stands, and `said.rs` reads the line of a new one. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `today.rs` is My Day and `side.rs` its place beside the mail, `switch.rs` is the slider, `shelf.rs` and `month.rs` stand under it, `card.rs` is the card of one event, and `plan.rs` the one that makes and invites.
 
 ```sh
 cargo test -p agent -p agenda

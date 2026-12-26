@@ -35,6 +35,7 @@ mod measure;
 mod mails;
 mod marks;
 mod moment;
+mod month;
 mod net;
 mod notes;
 mod moving;
@@ -58,15 +59,19 @@ mod scenes;
 mod web;
 mod reader;
 mod settings;
+mod shelf;
+mod side;
 mod sidebar;
 mod source;
 mod stack;
 mod strip;
 mod style;
 mod subs;
+mod switch;
 mod tile;
 mod tiles;
 mod toast;
+mod today;
 mod touch;
 mod tray;
 mod tour;
@@ -378,6 +383,7 @@ impl Window {
         reader::all().iter().for_each(|reader| panes::enlarge(&reader.scroll));
         composer::enlarge();
         subs::enlarge();
+        shelf::enlarge();
         if moved {
             // Whoever looks now what is in sight sees the panes as they are, and not as they were.
             self.window.layoutIfNeeded();
@@ -1716,6 +1722,7 @@ fn show(mtm: MainThreadMarker) {
         if let Some(spot) = option("--at") {
             with_window(|w| w.come_back(&spot));
         }
+        side::come_back();
         UNTOLD.take().into_iter().for_each(|word| say(&word.title, &word.text, word.help));
         ask_to_sign_in();
     });
@@ -1844,8 +1851,9 @@ fn build(mtm: MainThreadMarker) -> Window {
         view.setAutoresizingMask(all);
         ground.addSubview(view);
     };
-    let (scroll, places) = Places::new(mtm, rect(0.0, 0.0, sidebar::WIDTH, high));
+    let (scroll, places) = Places::new(mtm, rect(0.0, switch::HIGH, sidebar::WIDTH, high - switch::HIGH));
     add(&at_side, &scroll);
+    at_side.addSubview(&switch::new(mtm, sidebar::WIDTH));
     measure::mark("sidebar");
     let (scroll, list) = List::new(mtm, rect(0.0, 0.0, list::WIDTH, high));
     add(&at_list, &scroll);
@@ -1981,7 +1989,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -2023,6 +2031,7 @@ pub fn menu() {
                             What::Search => "text.magnifyingglass",
                             What::Step(by) | What::Hit(by) => if by < 0 { "chevron.up" } else { "chevron.down" },
                             What::Claude => "sparkles",
+                            What::Day => "calendar.day.timeline.left",
                             What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Waits) => "hourglass",
                             What::Go(Folder::Calendar) => "calendar",

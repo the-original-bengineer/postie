@@ -9,7 +9,7 @@ use objc2_foundation::{NSArray, NSString};
 
 use crate::button::{Button, Style};
 use crate::draw::rect;
-use crate::{composer, touch, update};
+use crate::{composer, shelf, switch, touch, update};
 
 const HIGH: f64 = 32.0;
 const EDGE: f64 = 10.0;
@@ -129,7 +129,9 @@ impl Foot {
         }
         let used = if up == EDGE { 0.0 } else { up - GAP + EDGE };
         let room = ground.bounds().size;
-        self.places.setFrame(rect(0.0, 0.0, room.width, room.height - used));
+        let free = rect(0.0, switch::HIGH, room.width, room.height - switch::HIGH - used);
+        self.places.setFrame(free);
+        shelf::fit(free);
     }
 }
 

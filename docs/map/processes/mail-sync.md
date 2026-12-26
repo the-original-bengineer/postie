@@ -3,14 +3,14 @@ type: process
 universe: live
 status: verified
 verified: 2026-12-27
-revision: 8b991fc
+revision: 27d4f68
 consumes: [../objects/mail.md]
 produces: [../objects/mail.md, ../objects/window.md]
 ---
 
 # From Gmail sync to a conversation row
 
-Reviewed: 6eb8fb56260d561d
+Reviewed: 6905732b5096467d
 Sources: `engine/src/sync.rs`, `engine/src/store.rs`, `engine/src/index.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 ## Input → Movement → Output
@@ -24,8 +24,8 @@ A fetch can be incomplete, delayed or unreadable. The visible list is a projecti
 ## Steps
 
 1. [Sync::next](../../../engine/src/sync.rs#L360) requests work. [Sync::answer](../../../engine/src/sync.rs#L634) processes a numbered reply.
-2. The [fetch path](../../../engine/src/sync.rs#L1092-L1117) moves an unreadable message back in the queue. It can [insert a message](../../../engine/src/store.rs#L790) or [fill an existing one](../../../engine/src/store.rs#L841) and report changes.
-3. [The Mac list query](../../../mac/src/mails.rs#L1243-L1253) selects search hits, Needs You, Follow Up or [ordinary folder rows](../../../engine/src/index.rs#L315). [List::show](../../../mac/src/list.rs#L1277) applies the result.
+2. The [fetch path](../../../engine/src/sync.rs#L1092-L1117) moves an unreadable message back in the queue. It can [insert a message](../../../engine/src/store.rs#L812) or [fill an existing one](../../../engine/src/store.rs#L863) and report changes. Filling also [corrects the names of the files](../../../engine/src/store.rs#L896) of a message that an earlier version read.
+3. [The Mac list query](../../../mac/src/mails.rs#L1248-L1258) selects search hits, Needs You, Follow Up or [ordinary folder rows](../../../engine/src/index.rs#L315). [List::show](../../../mac/src/list.rs#L1277) applies the result.
 
 ## If you change this
 

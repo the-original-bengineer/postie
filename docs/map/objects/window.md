@@ -3,14 +3,14 @@ type: object
 universe: live
 status: verified
 verified: 2026-12-27
-revision: 8b991fc
+revision: 27d4f68
 cluster: mac
 entity: mac/src/main.rs
 ---
 
 # The Mac window and its workers
 
-Reviewed: 7c952d36831c31f5
+Reviewed: dc55c69281507fb6
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,20 +21,22 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2134-L2143) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1673) builds the UI. [Mail requests](../../../mac/src/mails.rs#L624-L635) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
+[Startup](../../../mac/src/main.rs#L2143-L2152) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1679) builds the UI. [Mail requests](../../../mac/src/mails.rs#L624-L635) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
 
 ## Connected to
 
 [Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L130) and the [calendar planner](../../../mac/src/planner.rs#L159) connect the fork's features to the window. Their policies live in the respective crates.
 
+The right side of the window holds one thing at a time, the assistant panel or My Day. [side](../../../mac/src/side.rs) decides which and [Panes::beside](../../../mac/src/panes.rs#L267) slides it. The [slider](../../../mac/src/switch.rs) follows the place that is open and does not decide it.
+
 ## If you change this
 
-- **Hits** — selection, rendering, keyboard handling, asynchronous updates and focus.
+- **Hits** — selection, rendering, keyboard handling, asynchronous updates, focus and the widths that the person gave the panes.
 - **Does not hit** — mail persistence or provider scopes for a layout-only change.
 
 ## Surfaces
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2215-L2217). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2224-L2226). Workers return data to Mac controls.
 
 ## See
 

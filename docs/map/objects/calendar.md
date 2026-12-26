@@ -3,14 +3,14 @@ type: object
 universe: live
 status: verified
 verified: 2026-12-27
-revision: 8b991fc
+revision: 27d4f68
 cluster: calendar
 entity: agenda/src/lib.rs
 ---
 
 # Google events and proposed edits
 
-Reviewed: d48f54b85d9aa836
+Reviewed: 1740467d835b1741
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,7 +21,7 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L81) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L173) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L19-L45) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L82) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L167) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L19-L45) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
@@ -34,7 +34,9 @@ The [Mac planner](../../../mac/src/planner.rs#L100) consumes updates from the wo
 
 ## Surfaces
 
-The worker updates [Book](../../../agenda/src/book.rs#L14). The planner displays it and sends requests back through the worker.
+The worker updates [Book](../../../agenda/src/book.rs#L14). The planner displays it and sends requests back through the worker. The [week](../../../mac/src/week.rs) and [My Day](../../../mac/src/today.rs) draw the same events. The day leaves out the calendars of colleagues.
+
+A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L193). A name in it only makes a guest when [meant](../../../agenda/src/said.rs#L64) is sure of one address.
 
 ## See
 

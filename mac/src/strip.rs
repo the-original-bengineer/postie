@@ -34,7 +34,7 @@ const LEAST: f64 = 140.0;
 const TITLE: f64 = 230.0;
 pub const SEARCH: &str = "Search all mail";
 pub const CLAUDE: &str = "Ask Claude";
-const CALENDAR: &str = "Calendar";
+const DAY: &str = "My Day";
 
 #[derive(Default)]
 pub struct WordsState(RefCell<(String, String)>);
@@ -335,7 +335,7 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
                 header.run(does);
             }
         });
-        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Calendar);
+        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Day);
         button.is_off(needs);
         pill.addSubview(&button);
         all.push((needs, button));
@@ -355,7 +355,7 @@ impl Strip {
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let side = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
-        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (CALENDAR, Do::Calendar, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
+        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
             pill(&[("Mark as Spam", Do::Deed(Deed::Spam), |i| &i.spam), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
             pill(&[("Reply", Do::Deed(Deed::Reply), |i| &i.reply), ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all), ("Forward", Do::Deed(Deed::Forward), |i| &i.forward)]),
@@ -406,7 +406,10 @@ impl Strip {
         // Where the mail stands under the list or over it, its buttons follow those of the list.
         // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
         let calendar = crate::week::is_shown();
-        self.button(CALENDAR).inspect(|button| button.is_on(calendar));
+        self.button(DAY).inspect(|button| {
+            button.is_off(calendar);
+            button.is_on(!calendar && crate::side::open() == Some(crate::side::Side::Day));
+        });
         let beside = panes::kind() == panes::Kind::Right && !calendar;
         let mail = there.get(2).filter(|_| beside).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
@@ -428,7 +431,9 @@ impl Strip {
             x += wide(pill) + 7.0;
             ends.push(x);
         }
-        let right = there.last().filter(|_| crate::claude::is_open()).map_or(size.width, |aside| aside.frame().origin.x) - 8.0;
+        let mut aside = None;
+        crate::with_window(|w| aside = w.panes.aside_edge());
+        let right = aside.unwrap_or(size.width) - 8.0;
         let room = right - x;
         let field = if state.search.ivars().active.get() {
             room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0)

@@ -42,6 +42,8 @@ pub enum What {
     Go(Folder),
     /// The panel of Claude.
     Claude,
+    /// Lets the day of the person come beside their mail, or go.
+    Day,
     /// Something new in the calendar, with nobody or with the people of the open conversation.
     Event,
     Invite,
@@ -74,12 +76,13 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 67] = [
+pub const KEYS: [Key; 68] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
     key("Application", "Check for Mail", "shift+cmd+n", What::Refresh),
     key("Application", "Ask Claude", "shift+cmd+k", What::Claude),
+    key("Application", "Show or Hide My Day", "shift+cmd+d", What::Day),
     key("Application", "New Event", "shift+cmd+e", What::Event),
     key("Application", "Invite to a Meeting", "e", What::Invite),
     key("Application", "Keyboard Shortcuts", "?", What::Keys),
@@ -345,6 +348,7 @@ pub fn run(what: What) {
         What::Leaf(by) => with_window(|w| turn(&w.list, by)),
         What::Hit(by) => crate::reader::with_front(|reader| reader.seek_next(by)),
         What::Claude => crate::claude::toggle(),
+        What::Day => crate::side::toggle(crate::side::Side::Day),
         What::Event => crate::plan::blank(),
         What::Invite => crate::plan::invite(),
         What::Keys => {
@@ -356,13 +360,14 @@ pub fn run(what: What) {
         What::Toggle => with_window(|w| w.list.toggle_open()),
         What::Select(which) => with_window(|w| w.list.select(which)),
         What::None => with_window(|w| _ = w.list.clear()),
+        What::Go(Folder::Calendar) => crate::week::open(),
         What::Go(folder) => with_window(|w| {
             let account = w.place().account;
             let gathered = folder == Folder::Inbox || Folder::GATHERED.contains(&folder);
             // Without an open account the folders that all accounts have together are meant, and the first account for the others.
             let mut first = None;
             with_mails(|mails| first = mails.accounts.borrow().first().map(|own| own.id));
-            let place = if folder == Folder::Calendar || account.is_none() && gathered { Place { folder, ..START } } else { Place { account: account.or(first), folder } };
+            let place = if account.is_none() && gathered { Place { folder, ..START } } else { Place { account: account.or(first), folder } };
             w.places.choose(place);
         }),
         What::Write(_) => {}

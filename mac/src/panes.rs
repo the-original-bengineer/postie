@@ -7,13 +7,14 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions as Fit, NSClipView, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSScrollView, NSScrollerStyle, NSSplitView, NSSplitViewController, NSSplitViewDividerStyle, NSSplitViewItem, NSTitlebarSeparatorStyle,
+    NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSClipView, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSScrollView, NSScrollerStyle, NSSplitView, NSSplitViewController, NSSplitViewDividerStyle, NSSplitViewItem, NSTitlebarSeparatorStyle,
     NSScreen, NSView, NSViewController, NSViewFrameDidChangeNotification, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_graphics::{CGColor, CGPath};
 use objc2_foundation::{NSArray, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, NSUserDefaults};
 
 use crate::draw::themed;
+use crate::touch::glide;
 use crate::{Root, list, settings, sidebar};
 
 /// How round the sheet of the mail is, and the ground that shows beside and under it.
@@ -106,6 +107,8 @@ const MAIL: f64 = 376.0;
 const REST: f64 = 560.0;
 /// The panel at the right edge while it is open.
 const ASIDE: (f64, f64) = (290.0, 520.0);
+/// So long it takes to come and to go, in seconds.
+const SLIDE: f64 = 0.28;
 /// The smallest window in the usual size of the interface.
 const SMALLEST: (f64, f64) = (900.0, 500.0);
 
@@ -113,7 +116,7 @@ const SMALLEST: (f64, f64) = (900.0, 500.0);
 pub fn hold(window: &NSWindow) {
     let screen = window.screen().or_else(|| NSScreen::mainScreen(window.mtm())).map(|screen| screen.visibleFrame());
     let room = screen.map_or(NSSize::new(f64::INFINITY, f64::INFINITY), |area| area.size);
-    let aside = if crate::claude::is_open() { ASIDE.0 } else { 0.0 };
+    let aside = if crate::side::is_there() { ASIDE.0 } else { 0.0 };
     let least = NSSize::new((grown(SMALLEST.0) + aside).min(room.width.max(SMALLEST.0)).round(), grown(SMALLEST.1).min(room.height.max(SMALLEST.1)).round());
     if window.minSize() != least {
         window.setMinSize(least);
@@ -147,6 +150,8 @@ pub struct Panes {
     over: RefCell<Option<Retained<NSViewController>>>,
     /// What stands at the right of everything, while it does.
     aside: RefCell<Option<Retained<NSViewController>>>,
+    /// Counts how often that came and went, so that the end of an older way out takes nothing away.
+    turn: Cell<u32>,
     now: Cell<Kind>,
     /// The sheet under the mail. Made when the look of paper is wanted for the first time.
     leaf: OnceCell<Retained<Leaf>>,
@@ -190,7 +195,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), aside: RefCell::new(None), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
         this.arrange(kind());
         this
     }
@@ -258,9 +263,61 @@ impl Panes {
         self.dress();
     }
 
-    /// Puts something at the right of everything, or takes it away again. Without it all is as if there had never been anything.
+    /// Puts something at the right of everything, or takes it away again, and lets it slide. Without it all is as if there had never been anything.
     pub fn beside(&self, view: Option<Retained<NSViewController>>) {
-        // Else the others would lose the widths that the person gave them without it.
+        let turn = self.turn.get() + 1;
+        self.turn.set(turn);
+        let old = self.aside.borrow().clone();
+        let there = old.as_ref().and_then(|_| self.outer.splitViewItems().lastObject());
+        let is_same = old.as_ref().zip(view.as_ref()).is_some_and(|(old, view)| std::ptr::eq(&**old, &**view));
+        match (there, view) {
+            (None, None) => {}
+            // It was on its way out.
+            (Some(item), Some(_)) if is_same => glide(SLIDE, move || item.animator().setCollapsed(false), || {}),
+            // Something else stands there, and takes the same room at once.
+            (Some(_), Some(view)) => self.set_aside(Some(view)),
+            (None, Some(view)) => {
+                // Else the others would lose the widths that the person gave them without it.
+                self.split().setAutosaveName(None);
+                let item = last(&view);
+                item.setCanCollapse(true);
+                item.setCollapsed(true);
+                self.outer.addSplitViewItem(&item);
+                *self.aside.borrow_mut() = Some(view);
+                self.dress();
+                self.split().layoutSubtreeIfNeeded();
+                glide(SLIDE, move || item.animator().setCollapsed(false), move || crate::with_window(|w| if w.panes.turn.get() == turn { w.panes.remember() }));
+            }
+            (Some(item), None) => {
+                item.setCanCollapse(true);
+                glide(SLIDE, move || item.animator().setCollapsed(true), move || crate::with_window(|w| if w.panes.turn.get() == turn { w.panes.set_aside(None) }));
+            }
+        }
+    }
+
+    /// It stands there now, and from here on macOS keeps the widths that the person gives the panes. The ones from the last time would let them jump.
+    fn remember(&self) {
+        if self.trial {
+            return;
+        }
+        let name = format!("{} aside", self.names()[0]);
+        NSUserDefaults::standardUserDefaults().removeObjectForKey(&NSString::from_str(&format!("NSSplitView Subview Frames {name}")));
+        self.split().setAutosaveName(Some(&NSString::from_str(&name)));
+    }
+
+    /// Under which names the widths of the panes are kept.
+    fn names(&self) -> [&'static str; 2] {
+        match self.now.get() {
+            _ if self.is_covered() => ["calendar", ""],
+            Kind::Right => ["mail", ""],
+            Kind::Bottom => ["mail wide", "mail under"],
+            Kind::Off => ["mail wide", ""],
+        }
+    }
+
+    /// The same at once.
+    pub fn set_aside(&self, view: Option<Retained<NSViewController>>) {
+        self.turn.set(self.turn.get() + 1);
         self.split().setAutosaveName(None);
         if self.aside.take().is_some() && let Some(old) = self.outer.splitViewItems().lastObject() {
             self.outer.removeSplitViewItem(&old);
@@ -272,6 +329,13 @@ impl Panes {
         self.split().layoutSubtreeIfNeeded();
         self.measure();
         self.dress();
+        crate::with_window(|w| w.header.place());
+    }
+
+    /// Where what stands at the right of everything begins, as far as it is to be seen by now.
+    pub fn aside_edge(&self) -> Option<f64> {
+        self.aside.borrow().as_ref()?;
+        self.split().arrangedSubviews().lastObject().filter(|view| !view.isHidden()).map(|view| view.frame().origin.x)
     }
 
     /// Lays the mail on a sheet of its own in the look of paper, or edge to edge. While nothing is open there is no sheet either.
@@ -344,8 +408,7 @@ impl Panes {
         let kept = |name: &str| !self.trial && NSUserDefaults::standardUserDefaults().objectForKey(&NSString::from_str(&format!("NSSplitView Subview Frames {name}"))).is_some();
         let wide = self.split().arrangedSubviews().firstObject().map_or(sidebar::WIDTH, |side| side.frame().size.width);
         let wide = if (grown(SIDE.0)..=grown(SIDE.1)).contains(&wide) { wide } else { sidebar::WIDTH };
-        let names = match self.now.get() { Kind::Right => ["mail", ""], Kind::Bottom => ["mail wide", "mail under"], Kind::Off => ["mail wide", ""] };
-        let names = if self.is_covered() { ["calendar", ""] } else { names };
+        let names = self.names();
         let inner = self.inner.get().filter(|_| self.now.get() == Kind::Bottom && !self.is_covered()).map(|inner| inner.splitView());
         // With one pane more the others have other widths, and those are kept by themselves.
         let aside = self.aside.borrow().is_some();

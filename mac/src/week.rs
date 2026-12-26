@@ -1,16 +1,15 @@
-//! The calendar in the window with the mail: a week or a day, drawn like everything else here, and beside it whose calendars are in it.
+//! The calendar in the window with the mail: a week or a day, drawn like everything else here. `Grid` has the hours, which also stand in the day beside the mail.
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use agenda::grid::{self, Bar, Block};
 use agenda::work::Ask;
-use agenda::{Answer, Calendar, Event, Wish};
-use dispatch2::DispatchQueue;
+use agenda::{Answer, Event, Wish};
 use engine::place::Folder;
 use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSScrollView, NSScrollerStyle, NSView, NSViewController};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
@@ -31,39 +30,39 @@ const ROWS: usize = 4;
 const ROWS_OF_A_DAY: usize = 12;
 /// An hour, and the room for its name.
 const HOUR: f64 = 48.0;
+const HOURS: f64 = 24.0 * HOUR + 1.0;
 const GUTTER: f64 = 58.0;
-/// The list of the calendars. In a narrow window the days have its room.
-const SIDE: f64 = 216.0;
-const LEAST: f64 = 780.0;
-const LINE: f64 = 28.0;
 const NOW: u32 = 0xea4335;
 
 const HELLO: &str = "See your week beside your mail, look into the calendars of your colleagues, and send invites with a video call. Google asks you once in your browser. After that everything is here.";
-const ABOUT_ADD: &str = "Type the email address of a colleague. You see what they share with you, which at most companies is at least when they are busy.";
-
 #[derive(Clone)]
 enum Hit {
     Event(usize),
     Day(u32),
-    Show(String, String, bool),
-    Drop(String, String),
-    Add,
-    Connect(String),
 }
 
-/// What is on the screen now.
+/// What stands in some days.
 #[derive(Default)]
-struct Seen {
+pub struct Seen {
     /// The midnights, and the one after the last day.
-    days: Vec<u32>,
-    events: Vec<(Event, u32)>,
+    pub days: Vec<u32>,
+    pub events: Vec<(Event, u32)>,
     /// For each day what stands on it. `Block::n` counts the events above.
     blocks: Vec<Vec<Block>>,
-    bars: Vec<Bar>,
-    calendars: Vec<Calendar>,
-    /// Those whose access has ended, and those that have none yet.
-    locked: Vec<String>,
-    apart: Vec<String>,
+    pub bars: Vec<Bar>,
+}
+
+impl Seen {
+    /// What the person wants to see of so many days, from the one with this moment on, with the calendars of other people or without.
+    pub fn of(first: u32, count: usize, others: bool) -> Rc<Self> {
+        let days: Vec<u32> = (0..=count as i32).map(|n| when::midnight(first, -n)).collect();
+        let events: Vec<(Event, u32)> = planner::book().seen(days[0], days[count]).into_iter().filter(|(_, calendar)| others || !calendar.is_guest).map(|(event, calendar)| (event.clone(), calendar.color)).collect();
+        let is_long = |event: &Event| event.whole_day || event.end.saturating_sub(event.start) >= 86_400;
+        // An event that belongs to the other kind has no time here, so it stands nowhere.
+        let times = |long: bool| events.iter().map(|(event, _)| if is_long(event) == long { (event.start, event.end) } else { (0, 0) }).collect::<Vec<_>>();
+        let (long, short) = (times(true), times(false));
+        Rc::new(Self { blocks: days[..count].iter().map(|day| grid::day(&short, *day)).collect(), bars: grid::bars(&long, &days), events, days })
+    }
 }
 
 #[derive(Default)]
@@ -75,7 +74,7 @@ pub struct State {
     help: RefCell<Vec<Retained<Button>>>,
     /// Any moment of the first day, and how many there are.
     from: Cell<u32>,
-    seen: RefCell<Seen>,
+    seen: RefCell<Rc<Seen>>,
     hits: RefCell<Vec<(CGRect, String, Hit)>>,
     touch: Touch,
     /// The morning was brought to the top once.
@@ -153,9 +152,9 @@ define_class!(
         #[unsafe(method_id(accessibilityChildren))]
         fn children(&self) -> Option<Retained<NSArray>> {
             let hits = self.ivars().hits.borrow();
-            let all = hits.iter().enumerate().map(|(n, (area, words, hit))| {
+            let all = hits.iter().enumerate().map(|(n, (area, words, _))| {
                 let press: Rc<dyn Fn()> = Rc::new(move || with_board(|board| board.press(n)));
-                About { words: words.clone(), area: *area, is: if let Hit::Show(_, _, on) = hit { Is::Pick(!*on, press) } else { Is::Press(press) } }
+                About { words: words.clone(), area: *area, is: Is::Press(press) }
             }).collect();
             Some(marks::all(self, all))
         }
@@ -164,6 +163,7 @@ define_class!(
 
 #[derive(Default)]
 pub struct GridState {
+    seen: RefCell<Rc<Seen>>,
     touch: Touch,
     /// The person draws a new event: on which day, and from which minute to which.
     making: Cell<Option<(usize, u32, u32)>>,
@@ -193,7 +193,7 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, dirty: NSRect) {
             if let Some(pen) = Pen::current() {
-                themed(|t| with_board(|board| self.paint(&pen, t, dirty, &board.ivars().seen.borrow())));
+                themed(|t| self.paint(&pen, t, dirty, &self.ivars().seen.borrow()));
             }
         }
 
@@ -218,7 +218,7 @@ define_class!(
             if hit.is_none() && let Some((day, minute)) = self.time(event) {
                 if event.clickCount() == 2 {
                     let from = minute / 30 * 30;
-                    return make(day, from, from + 60);
+                    return self.make(day, from, from + 60);
                 }
                 self.ivars().began.set(Some((day, minute)));
             }
@@ -242,7 +242,7 @@ define_class!(
             state.began.set(None);
             if let Some((day, from, till)) = state.making.take() {
                 self.setNeedsDisplay(true);
-                make(day, from, till);
+                self.make(day, from, till);
             } else if let Some(n) = state.touch.up(self, self.hit(event)) {
                 self.press(n);
             }
@@ -258,14 +258,11 @@ define_class!(
 
         #[unsafe(method_id(accessibilityChildren))]
         fn children(&self) -> Option<Retained<NSArray>> {
-            let mut all = vec![];
-            with_board(|board| {
-                let seen = board.ivars().seen.borrow();
-                for (n, (area, event)) in self.areas(&seen).into_iter().enumerate() {
-                    let press: Rc<dyn Fn()> = Rc::new(move || with_board(|board| if let Some(grid) = board.ivars().grid.get() { grid.press(n) }));
-                    all.push(About { words: words(&seen.events[event].0), area, is: Is::Press(press) });
-                }
-            });
+            let seen = self.ivars().seen.borrow().clone();
+            let all = self.areas(&seen).into_iter().enumerate().map(|(n, (area, event))| {
+                let this = self.retain();
+                About { words: words(&seen.events[event].0), area, is: Is::Press(Rc::new(move || this.press(n))) }
+            }).collect();
             Some(marks::all(self, all))
         }
     }
@@ -324,8 +321,10 @@ pub fn show(w: &Window) {
         }).0.clone()
     });
     if !SHOWN.replace(true) {
+        crate::side::make_room(w, true);
         w.panes.cover(Some(keeper), &[]);
         w.header.place();
+        crate::shelf::turn(true);
     }
     renew();
     with_board(|board| {
@@ -345,13 +344,17 @@ pub fn hide(w: &Window) {
     let mut of_mail: Vec<&NSView> = vec![&w.reader.scroll];
     of_mail.extend(page.as_deref());
     w.panes.cover(None, &of_mail);
+    crate::side::make_room(w, false);
     w.header.place();
+    crate::shelf::turn(false);
     w.window.makeFirstResponder(Some(&w.list));
 }
 
 /// Something in the calendars is another one now.
 pub fn renew() {
     with_board(Board::fill);
+    crate::shelf::renew();
+    crate::today::renew();
     if is_shown() {
         with_window(Window::tell);
     }
@@ -359,12 +362,16 @@ pub fn renew() {
 
 /// The time goes on, and with it the line that shows it.
 pub fn tick() {
+    crate::today::tick();
     if is_shown() {
         with_board(|board| if let Some(grid) = board.ivars().grid.get() { grid.setNeedsDisplay(true) });
     }
 }
 
 pub fn dress() {
+    crate::today::dress();
+    crate::shelf::dress();
+    crate::switch::dress();
     with_board(|board| {
         board.setNeedsDisplay(true);
         board.ivars().grid.get().inspect(|grid| grid.setNeedsDisplay(true));
@@ -449,7 +456,7 @@ fn rows() -> usize {
 }
 
 /// On which day the week begins for this Mac, 0 for a Sunday.
-fn first() -> usize {
+pub fn first() -> usize {
     // SAFETY: the methods and their types are those of Apple's headers.
     unsafe {
         let calendar: Retained<AnyObject> = msg_send![objc2::class!(NSCalendar), currentCalendar];
@@ -458,24 +465,15 @@ fn first() -> usize {
     }
 }
 
-/// An event at a time that the person has drawn.
-fn make(day: usize, from: u32, till: u32) {
-    let mut midnight = None;
-    with_board(|board| midnight = board.ivars().seen.borrow().days.get(day).copied());
-    if let Some(midnight) = midnight {
-        plan::begin(Wish { start: when::by_clock(midnight, from), end: when::by_clock(midnight, till), ..Wish::default() });
-    }
-}
-
 /// An event in one line, for whoever listens.
-fn words(event: &Event) -> String {
+pub fn words(event: &Event) -> String {
     let time = if event.whole_day { "All day".to_string() } else { format!("{} to {}", when::at(event.start), when::at(event.end)) };
     let said = match event.said { _ if event.is_mine || event.is_veiled => "", Answer::Open => ", not answered", Answer::Maybe => ", maybe", Answer::No => ", declined", Answer::Yes => "" };
     format!("{}, {time}{said}", event.title)
 }
 
 /// A colour towards black on a light ground, or towards white on a dark one, so that words in it can be read.
-fn ink(hex: u32, dark: bool) -> u32 {
+pub fn ink(hex: u32, dark: bool) -> u32 {
     let part = |shift: u32| {
         let value = hex >> shift & 255;
         (if dark { value + (255 - value) * 6 / 10 } else { value * 55 / 100 }) << shift
@@ -483,8 +481,19 @@ fn ink(hex: u32, dark: bool) -> u32 {
     part(16) | part(8) | part(0)
 }
 
+/// An event over whole days.
+pub fn bar(pen: &Pen, t: &Theme, event: &Event, color: u32, area: CGRect, over: bool) {
+    ground(pen, t, event, color, area, over);
+    pen.text(&t.time, &rgb(ink(color, t.dark)), &event.title, area.origin.x + 9.0, area.origin.y, area.size.height, area.size.width - 14.0);
+}
+
+/// Whether there is any calendar here.
+pub fn is_connected() -> bool {
+    !planner::book().calendars.is_empty()
+}
+
 /// The ground of an event, with the bar at its left, by whether the person comes.
-fn ground(pen: &Pen, t: &Theme, event: &Event, hex: u32, area: CGRect, over: bool) {
+pub fn ground(pen: &Pen, t: &Theme, event: &Event, hex: u32, area: CGRect, over: bool) {
     let line = account(hex, t.dark);
     pen.round(area, 5.0, &t.white);
     let strong = if over { 0.08 } else { 0.0 } + if t.dark { 0.30 } else { 0.18 };
@@ -500,30 +509,21 @@ fn ground(pen: &Pen, t: &Theme, event: &Event, hex: u32, area: CGRect, over: boo
     }
 }
 
-fn is_in(area: &CGRect, at: NSPoint) -> bool {
+pub fn is_in(area: &CGRect, at: NSPoint) -> bool {
     (area.origin.x..area.origin.x + area.size.width).contains(&at.x) && (area.origin.y..area.origin.y + area.size.height).contains(&at.y)
 }
 
 impl Board {
     fn new(mtm: MainThreadMarker, area: NSRect) -> Retained<Self> {
-        // SAFETY: the usual way to make a view, twice.
-        let (this, grid): (Retained<Self>, Retained<Grid>) = unsafe {
-            (
-                msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: area],
-                msg_send![super(Grid::alloc(mtm).set_ivars(GridState::default())), initWithFrame: rect(0.0, 0.0, area.size.width, 24.0 * HOUR + 1.0)],
-            )
-        };
+        // SAFETY: the usual way to make a view.
+        let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: area] };
+        let grid = Grid::new(mtm, area.size.width);
         this.setWantsLayer(true);
         let state = this.ivars();
         state.from.set(when::now());
-        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, BAR + HEAD, area.size.width, 100.0));
-        scroll.setHasVerticalScroller(true);
-        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
-        scroll.setDrawsBackground(false);
-        scroll.setDocumentView(Some(&grid));
+        let scroll = grid.scroll();
         this.addSubview(&scroll);
         Touch::watch(&this, false);
-        Touch::watch(&grid, false);
         let framed = |words: &str, act: fn()| Button::new(mtm, rect(0.0, 0.0, 60.0, 28.0), None, words, "", Style::Framed, false, act);
         let bar = [
             framed("Today", || go(when::now())),
@@ -543,8 +543,7 @@ impl Board {
     /// Brings the working hours into sight, once.
     fn begin(&self) {
         if let (false, Some(grid)) = (self.ivars().has_begun.replace(true), self.ivars().grid.get()) {
-            let hour = f64::from(settings::with(|settings| settings.day_starts)) / 60.0;
-            grid.scrollPoint(NSPoint::new(0.0, ((hour - 1.0).max(0.0) * HOUR).floor()));
+            grid.begin(u32::from(settings::with(|settings| settings.day_starts)).saturating_sub(60));
         }
     }
 
@@ -566,32 +565,13 @@ impl Board {
 
     /// Works out anew what is to be seen.
     fn fill(&self) {
-        let (state, book, count) = (self.ivars(), planner::book(), count());
-        let first = if count == 7 { grid::week(state.from.get(), first()) } else { when::midnight(state.from.get(), 0) };
-        let days: Vec<u32> = (0..=count as i32).map(|n| when::midnight(first, -n)).collect();
-        let found: Vec<(Event, u32)> = book.seen(days[0], days[count]).into_iter().map(|(event, calendar)| (event.clone(), calendar.color)).collect();
-        let is_long = |event: &Event| event.whole_day || event.end.saturating_sub(event.start) >= 86_400;
-        // An event that belongs to the other kind has no time here, so it stands nowhere.
-        let times = |long: bool| found.iter().map(|(event, _)| if is_long(event) == long { (event.start, event.end) } else { (0, 0) }).collect::<Vec<_>>();
-        let (long, short) = (times(true), times(false));
-        let accounts = planner::accounts();
-        *state.seen.borrow_mut() = Seen {
-            blocks: days[..count].iter().map(|day| grid::day(&short, *day)).collect(), bars: grid::bars(&long, &days),
-            locked: book.accounts().into_iter().filter(|one| book.locked.contains(one)).collect(), apart: accounts.into_iter().filter(|one| !planner::is_connected(one)).collect(),
-            calendars: book.calendars.clone(), events: found, days,
-        };
+        let (state, count) = (self.ivars(), count());
+        let from = if count == 7 { grid::week(state.from.get(), first()) } else { state.from.get() };
+        let seen = Seen::of(from, count, true);
+        state.seen.replace(seen.clone());
+        crate::shelf::mark(seen.days[0], seen.days[count]);
+        state.grid.get().inspect(|grid| grid.see(seen));
         self.place();
-        dress();
-    }
-
-    fn is_connected(&self) -> bool {
-        !self.ivars().seen.borrow().calendars.is_empty()
-    }
-
-    /// Where the days end and the list of calendars begins.
-    fn edge(&self) -> f64 {
-        let wide = self.bounds().size.width;
-        if wide < LEAST { wide } else { wide - SIDE }
     }
 
     /// Where the hours begin.
@@ -604,9 +584,9 @@ impl Board {
     fn place(&self) {
         let state = self.ivars();
         let (Some(scroll), Some(grid)) = (state.scroll.get(), state.grid.get()) else { return };
-        let (NSSize { width, height }, edge, top, there) = (self.bounds().size, self.edge(), self.top(), self.is_connected());
+        let (NSSize { width, height }, edge, top, there) = (self.bounds().size, self.bounds().size.width, self.top(), is_connected());
         scroll.setFrame(rect(0.0, top, edge, (height - top).max(10.0)));
-        grid.setFrameSize(NSSize::new(edge, 24.0 * HOUR + 1.0));
+        grid.stretch(edge);
         scroll.setHidden(!there);
         let bar = state.bar.borrow();
         if let [today, back, on, day, week, new] = &**bar {
@@ -635,7 +615,7 @@ impl Board {
         if there {
             return;
         }
-        let accounts = self.ivars().seen.borrow().apart.clone();
+        let accounts = planner::accounts();
         let mtm = self.mtm();
         let make = |words: &str, act: Box<dyn Fn()>| Button::new(mtm, rect(0.0, 0.0, 200.0, 32.0), None, words, "", Style::Full, false, act);
         if accounts.is_empty() {
@@ -671,10 +651,10 @@ impl Board {
     /// Everything that can be pressed here, with where it is.
     fn aim(&self) {
         let (state, seen, mut hits) = (self.ivars(), self.ivars().seen.borrow(), vec![]);
-        if seen.calendars.is_empty() {
+        if !is_connected() {
             return drop(state.hits.replace(hits));
         }
-        let edge = self.edge();
+        let edge = self.bounds().size.width;
         let column = (edge - GUTTER) / (seen.days.len().max(2) - 1) as f64;
         if seen.days.len() > 2 {
             for (n, day) in seen.days[..seen.days.len() - 1].iter().enumerate() {
@@ -684,32 +664,6 @@ impl Board {
         for bar in seen.bars.iter().filter(|bar| bar.row < rows()) {
             let area = rect(GUTTER + bar.first as f64 * column + 1.0, BAR + HEAD + bar.row as f64 * ROW, (bar.last - bar.first + 1) as f64 * column - 4.0, ROW - 2.0);
             hits.push((area, words(&seen.events[bar.n].0), Hit::Event(bar.n)));
-        }
-        if self.bounds().size.width > edge {
-            let (left, wide, mut y) = (edge + 8.0, SIDE - 16.0, BAR + 8.0);
-            let mut account = "";
-            for one in &seen.calendars {
-                if one.account != account {
-                    y += if account.is_empty() { 0.0 } else { 14.0 };
-                    account = &one.account;
-                    y += LINE - 4.0;
-                    if seen.locked.contains(&one.account) {
-                        hits.push((rect(left, y, wide, LINE), format!("Connect {account} again"), Hit::Connect(account.into())));
-                        y += LINE;
-                    }
-                }
-                if one.is_guest {
-                    hits.push((rect(left + wide - 26.0, y + 2.0, 24.0, LINE - 4.0), format!("Remove {}", one.name), Hit::Drop(one.account.clone(), one.id.clone())));
-                }
-                hits.push((rect(left, y, wide - if one.is_guest { 28.0 } else { 0.0 }, LINE), one.name.clone(), Hit::Show(one.account.clone(), one.id.clone(), !one.shown)));
-                y += LINE;
-            }
-            hits.push((rect(left, y + 8.0, wide, LINE), "Add a Colleague\u{2019}s Calendar".into(), Hit::Add));
-            y += LINE + 20.0;
-            for address in &seen.apart {
-                hits.push((rect(left, y, wide, LINE), format!("Connect {address}"), Hit::Connect(address.clone())));
-                y += LINE;
-            }
         }
         state.hits.replace(hits);
     }
@@ -732,18 +686,14 @@ impl Board {
                 self.ivars().from.set(day);
                 days(1);
             }
-            Hit::Show(account, id, on) => planner::ask(Ask::Show { account, id, on }),
-            Hit::Drop(account, address) => planner::ask(Ask::Drop { account, address }),
-            Hit::Connect(address) => planner::connect(&address),
-            Hit::Add => add(),
         }
     }
 
     fn paint(&self, pen: &Pen, t: &Theme) {
         let (state, NSSize { width, height }) = (self.ivars(), self.bounds().size);
         pen.fill(self.bounds(), &t.white);
-        let (seen, edge, top, now) = (state.seen.borrow(), self.edge(), self.top(), when::now());
-        if seen.calendars.is_empty() {
+        let (seen, edge, top, now) = (state.seen.borrow(), width, self.top(), when::now());
+        if !is_connected() {
             let (wide, middle) = (420.0_f64.min(width - 60.0), height / 2.0);
             pen.icon(&t.icons.today, (width - 40.0) / 2.0, middle - 100.0, 40.0, &t.grey);
             let words = "Your Calendar";
@@ -777,70 +727,67 @@ impl Board {
         if !seen.bars.is_empty() {
             pen.text(&t.tag, &t.grey, &if more > 0 { format!("+{more}") } else { "All day".into() }, 10.0, BAR + HEAD, ROW - 2.0, GUTTER - 12.0);
         }
-        for (n, (area, words, hit)) in state.hits.borrow().iter().enumerate() {
-            let (x, y, wide, high) = (area.origin.x, area.origin.y, area.size.width, area.size.height);
-            let over = state.touch.behind(n) != crate::touch::Behind::Nothing;
-            if !matches!(hit, Hit::Event(_)) {
-                state.touch.draw(pen, t, n, *area, 7.0);
-            }
+        for (n, (area, _, hit)) in state.hits.borrow().iter().enumerate() {
             match hit {
-                Hit::Event(n) => {
-                    let (event, color) = &seen.events[*n];
-                    ground(pen, t, event, *color, *area, over);
-                    pen.text(&t.time, &rgb(ink(*color, t.dark)), &event.title, x + 9.0, y, high, wide - 14.0);
+                Hit::Event(event) => {
+                    let (event, color) = &seen.events[*event];
+                    self::bar(pen, t, event, *color, *area, state.touch.behind(n) != crate::touch::Behind::Nothing);
                 }
-                Hit::Day(_) => {}
-                Hit::Show(account, id, _) => if let Some(one) = seen.calendars.iter().find(|one| one.account == *account && one.id == *id) {
-                    let color = crate::draw::account(one.color, t.dark);
-                    let tick = rect(x + 8.0, y + 7.0, 14.0, 14.0);
-                    if one.shown {
-                        pen.round(tick, 4.0, &color);
-                        pen.icon(&t.icons.check, x + 10.0, y + 9.0, 10.0, &t.white);
-                    } else {
-                        pen.border(tick, 4.0, &color);
-                    }
-                    let grey = !one.shown || !one.trouble.is_empty();
-                    pen.text(&t.side, if grey { &t.grey } else { &t.text }, words, x + 30.0, y, high, wide - 36.0);
-                },
-                Hit::Drop(..) => if over {
-                    pen.icon(&t.icons.close, x + 6.0, y + 6.0, 12.0, &t.grey);
-                },
-                Hit::Add => {
-                    pen.icon(&t.icons.plus, x + 7.0, y + 6.0, 16.0, &t.accent);
-                    pen.text(&t.side, &t.accent, words, x + 30.0, y, high, wide - 34.0);
-                }
-                Hit::Connect(_) => _ = pen.text(&t.side, &t.accent, words, x + 8.0, y, high, wide - 14.0),
+                Hit::Day(_) => state.touch.draw(pen, t, n, *area, 7.0),
             }
-        }
-        // The address over the calendars of each account.
-        let mut account = "";
-        for (area, _, hit) in state.hits.borrow().iter() {
-            let (Hit::Show(one, ..) | Hit::Connect(one)) = hit else { continue };
-            if *one != account && let Some(known) = seen.calendars.iter().find(|own| own.account == *one) {
-                account = &known.account;
-                pen.text(&t.tag, &t.grey, account, area.origin.x + 8.0, area.origin.y - LINE + 4.0, LINE - 4.0, SIDE - 32.0);
-            }
-        }
-        if width > edge {
-            pen.fill(rect(edge, BAR, 1.0, height - BAR), &t.line);
         }
         pen.fill(rect(0.0, top - 1.0, edge, 1.0), &t.line);
     }
 }
 
-fn add() {
-    let Some(account) = planner::book().accounts().into_iter().next() else { return };
-    crate::prompt_with(ABOUT_ADD, "Add a colleague\u{2019}s calendar", "", "Add", move |address| {
-        if engine::compose::is_address(&address) {
-            planner::ask(Ask::Add { account: account.clone(), address });
-        } else {
-            let words = format!("{address} is no email address");
-            DispatchQueue::main().exec_async(move || crate::toast::warn(&words));
-        }
-    });
-}
-
 impl Grid {
+    pub fn new(mtm: MainThreadMarker, wide: f64) -> Retained<Self> {
+        // SAFETY: the usual way to make a view.
+        let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(GridState::default())), initWithFrame: rect(0.0, 0.0, wide, HOURS)] };
+        this.setWantsLayer(true);
+        Touch::watch(&this, false);
+        this
+    }
+
+    /// Puts the hours into a view that scrolls.
+    pub fn scroll(&self) -> Retained<NSScrollView> {
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(self.mtm()), rect(0.0, 0.0, self.frame().size.width, 100.0));
+        scroll.setHasVerticalScroller(true);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+        scroll.setDrawsBackground(false);
+        scroll.setDocumentView(Some(self));
+        scroll
+    }
+
+    pub fn see(&self, seen: Rc<Seen>) {
+        self.ivars().seen.replace(seen);
+        self.setNeedsDisplay(true);
+    }
+
+    pub fn stretch(&self, wide: f64) {
+        self.setFrameSize(NSSize::new(wide, HOURS));
+        self.setNeedsDisplay(true);
+    }
+
+    /// Brings these minutes of the day to the top.
+    pub fn begin(&self, minutes: u32) {
+        self.scrollPoint(NSPoint::new(0.0, (f64::from(minutes) / 60.0 * HOUR).floor()));
+    }
+
+    /// An event at a time that the person has drawn, beside where they drew it.
+    fn make(&self, day: usize, from: u32, till: u32) {
+        let midnight = self.ivars().seen.borrow().days.get(day).copied();
+        let column = self.column();
+        let area = rect(GUTTER + day as f64 * column, f64::from(from) / 60.0 * HOUR, column, f64::from(till - from) / 60.0 * HOUR);
+        if let Some(midnight) = midnight {
+            plan::begin_at(Wish { start: when::by_clock(midnight, from), end: when::by_clock(midnight, till), ..Wish::default() }, (area, self));
+        }
+    }
+
+    fn column(&self) -> f64 {
+        (self.bounds().size.width - GUTTER) / self.ivars().seen.borrow().blocks.len().max(1) as f64
+    }
+
     /// Where each event stands, and which one it is. The later ones lie over the ones before.
     fn areas(&self, seen: &Seen) -> Vec<(CGRect, usize)> {
         let column = (self.bounds().size.width - GUTTER) / seen.blocks.len().max(1) as f64;
@@ -854,24 +801,19 @@ impl Grid {
 
     fn hit(&self, event: &NSEvent) -> Option<usize> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        let mut hit = None;
-        with_board(|board| hit = self.areas(&board.ivars().seen.borrow()).iter().rposition(|(area, _)| is_in(area, at)));
-        hit
+        self.areas(&self.ivars().seen.borrow()).iter().rposition(|(area, _)| is_in(area, at))
     }
 
     /// The day and the minute under the pointer.
     fn time(&self, event: &NSEvent) -> Option<(usize, u32)> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        let column = (self.bounds().size.width - GUTTER) / count() as f64;
-        (at.x >= GUTTER).then(|| ((((at.x - GUTTER) / column) as usize).min(count() - 1), (at.y / HOUR * 60.0).clamp(0.0, 1439.0) as u32))
+        let last = self.ivars().seen.borrow().blocks.len().max(1) - 1;
+        (at.x >= GUTTER).then(|| ((((at.x - GUTTER) / self.column()) as usize).min(last), (at.y / HOUR * 60.0).clamp(0.0, 1439.0) as u32))
     }
 
     fn press(&self, n: usize) {
-        let mut found = None;
-        with_board(|board| {
-            let seen = board.ivars().seen.borrow();
-            found = self.areas(&seen).get(n).map(|(area, event)| (*area, seen.events[*event].clone()));
-        });
+        let seen = self.ivars().seen.borrow().clone();
+        let found = self.areas(&seen).get(n).map(|(area, event)| (*area, seen.events[*event].clone()));
         if let Some((area, (event, color))) = found {
             card::show(&event, color, area, self);
         }

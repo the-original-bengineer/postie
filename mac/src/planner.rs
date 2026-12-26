@@ -183,7 +183,7 @@ fn heard(tell: Tell) {
         }
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),
         Tell::Unsaved(wish, why) => {
-            crate::plan::open(*wish);
+            crate::plan::open_again(*wish);
             crate::ask("The event was not saved", &why, &[], |_| {});
         }
     }

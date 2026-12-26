@@ -18,6 +18,7 @@ use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSMutableD
 
 use crate::button::{Button, Style};
 use crate::draw::{Pen, rect, themed};
+use crate::side::{self, Side};
 use crate::{agents, panes, settings, toast, with_mails, with_window};
 
 const WIDE: f64 = 340.0;
@@ -164,14 +165,13 @@ define_class!(
 
 thread_local! {
     static PANEL: OnceCell<(Retained<NSViewController>, Retained<Panel>)> = const { OnceCell::new() };
-    static OPEN: Cell<bool> = const { Cell::new(false) };
     /// The morning sort that is going on, and its number.
     static MORNING: RefCell<Option<Stop>> = const { RefCell::new(None) };
     static TURN: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn is_open() -> bool {
-    OPEN.get()
+    side::open() == Some(Side::Claude)
 }
 
 fn with_panel(f: impl FnOnce(&Panel)) {
@@ -183,35 +183,28 @@ fn with_panel(f: impl FnOnce(&Panel)) {
 
 /// Opens the panel, or closes it. What was said in it stays until the app ends.
 pub fn toggle() {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let open = !OPEN.get();
-    with_window(|w| {
-        let keeper = PANEL.with(|panel| {
-            let (keeper, _) = panel.get_or_init(|| {
-                let (keeper, ground) = crate::pane(mtm, WIDE, w.window.frame().size.height);
-                let panel = Panel::new(mtm, ground.bounds());
-                panel.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
-                ground.addSubview(&panel);
-                (keeper, panel)
-            });
-            keeper.clone()
+    side::toggle(Side::Claude);
+}
+
+pub fn keeper(w: &crate::Window) -> Retained<NSViewController> {
+    PANEL.with(|panel| {
+        let (keeper, _) = panel.get_or_init(|| {
+            let mtm = w.window.mtm();
+            let (keeper, ground) = crate::pane(mtm, WIDE, w.window.frame().size.height);
+            let panel = Panel::new(mtm, ground.bounds());
+            panel.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+            ground.addSubview(&panel);
+            (keeper, panel)
         });
-        OPEN.set(open);
-        if !open {
-            // The keys may not stay in something that is gone.
-            w.window.makeFirstResponder(Some(&w.list));
-        }
-        panes::hold(&w.window);
-        w.panes.beside(open.then_some(keeper));
-        w.window.layoutIfNeeded();
-        w.header.place();
+        keeper.clone()
+    })
+}
+
+pub fn opened() {
+    with_panel(|panel| {
+        panel.renew();
+        panel.focus();
     });
-    if open {
-        with_panel(|panel| {
-            panel.renew();
-            panel.focus();
-        });
-    }
 }
 
 /// The look or a setting is another one.

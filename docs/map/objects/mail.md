@@ -3,14 +3,14 @@ type: object
 universe: live
 status: verified
 verified: 2026-12-27
-revision: 8b991fc
+revision: 27d4f68
 cluster: mail
 entity: engine/src/store.rs
 ---
 
 # A message and its list row
 
-Reviewed: db065093e99ef9de
+Reviewed: 8da101df7610058f
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.
@@ -38,7 +38,7 @@ Engine transactions write messages. Mac and assistant readers query the stored d
 
 ## See
 
-[Store insertion](../../../engine/src/store.rs#L790) and [folder selection](../../../engine/src/index.rs#L315).
+[Store insertion](../../../engine/src/store.rs#L812) and [folder selection](../../../engine/src/index.rs#L315).
 
 ## Verification
 

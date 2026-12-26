@@ -89,6 +89,22 @@ pub fn bars(times: &[(u32, u32)], midnights: &[u32]) -> Vec<Bar> {
     }).collect()
 }
 
+/// The six weeks that a leaf with the month of `time` shows, as their midnights, and which of them are of that month.
+pub fn month(time: u32, first: usize) -> Vec<(u32, bool)> {
+    let (_, day) = when::leaf(time);
+    let begin = when::midnight(time, day.parse::<i32>().unwrap_or(1) - 1);
+    let name = when::month(begin);
+    let start = week(begin, first);
+    (0..42).map(|n| when::midnight(start, -n)).map(|day| (day, when::month(day) == name)).collect()
+}
+
+/// The first day of the month before the one of `time`, or of the one after it.
+pub fn other_month(time: u32, later: bool) -> u32 {
+    let days = month(time, 0);
+    let (first, last) = (days.iter().find(|day| day.1).map_or(time, |day| day.0), days.iter().rfind(|day| day.1).map_or(time, |day| day.0));
+    if later { when::midnight(last, -1) } else { let end = when::midnight(first, 1); month(end, 0).iter().find(|day| day.1).map_or(end, |day| day.0) }
+}
+
 /// The first day of the week with this moment, where weeks begin on the day with this number and 0 is a Sunday.
 pub fn week(time: u32, first: usize) -> u32 {
     when::midnight(time, ((when::weekday(time) + 7 - first % 7) % 7) as i32)
@@ -112,6 +128,30 @@ pub fn next(now: u32, busy: &[(u32, u32)], minutes: u32, (starts, ends): (u32, u
         }
     }
     soon.next_multiple_of(1800)
+}
+
+/// Other times when nobody is busy: up to `count`, each on a day of its own where there are enough days, and none that meets the one that is chosen already.
+pub fn others(now: u32, busy: &[(u32, u32)], minutes: u32, hours: (u32, u32), chosen: (u32, u32), count: usize) -> Vec<u32> {
+    let mut found: Vec<u32> = vec![];
+    let mut taken = busy.to_vec();
+    taken.push(chosen);
+    let mut at = now;
+    while found.len() < count {
+        let from = next(at, &taken, minutes, hours);
+        let end = from + minutes * 60;
+        // Nothing is free in two weeks, and `next` has only named a moment that is soon.
+        if from > now + 14 * 86_400 || taken.iter().any(|(start, till)| *start < end && *till > from) || when::minute(from) < hours.0 || when::minute(from) + minutes > hours.1 {
+            break;
+        }
+        found.push(from);
+        at = when::midnight(from, -1);
+    }
+    found
+}
+
+/// The whole hours that a row with the times of a day shows, in minutes: those of work, and the event as well.
+pub fn hours((starts, ends): (u32, u32), (from, till): (u32, u32)) -> (u32, u32) {
+    (starts.min(from) / 60 * 60, ends.max(till).next_multiple_of(60).min(1440))
 }
 
 #[cfg(test)]
@@ -143,6 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn shows_a_month() {
+        let days = month(at("2026-12-27T15:00"), 1);
+        assert_eq!((days.len(), days[0], days[1], days[31].1, days[32].1), (42, (at("2026-11-30T00:00"), false), (at("2026-12-01T00:00"), true), true, false));
+        assert_eq!((other_month(at("2026-12-27T15:00"), true), other_month(at("2026-12-27T15:00"), false)), (at("2027-01-01T00:00"), at("2026-11-01T00:00")));
+        assert_eq!((other_month(at("2027-01-31T15:00"), true), other_month(at("2027-03-31T15:00"), false)), (at("2027-02-01T00:00"), at("2027-02-01T00:00")));
+    }
+
+    #[test]
+    fn a_row_shows_work_and_the_event() {
+        assert_eq!([hours((540, 1050), (600, 630)), hours((540, 1050), (435, 450)), hours((540, 1020), (1370, 1500))], [(540, 1080), (420, 1080), (540, 1440)]);
+    }
+
+    #[test]
     fn begins_the_week_and_finds_a_time() {
         assert_eq!((week(at("2026-12-27T15:00"), 1), week(at("2026-12-28T15:00"), 1), week(at("2026-12-27T15:00"), 0)), (at("2026-12-21T00:00"), at("2026-12-28T00:00"), at("2026-12-27T00:00")));
         let hours = (9 * 60, 17 * 60);
@@ -150,6 +203,9 @@ mod tests {
         assert_eq!(next(at("2026-12-26T10:00"), &[], 30, hours), at("2026-12-28T09:00"));
         assert_eq!(next(at("2026-12-28T10:05"), &[(at("2026-12-28T10:30"), at("2026-12-28T11:15"))], 60, hours), at("2026-12-28T11:30"));
         assert_eq!(next(at("2026-12-28T16:45"), &[], 30, hours), at("2026-12-29T09:00"));
+        let chosen = (at("2026-12-29T09:00"), at("2026-12-29T10:00"));
+        assert_eq!(others(at("2026-12-28T16:45"), &[(at("2026-12-29T10:00"), at("2026-12-29T11:00"))], 60, hours, chosen, 2), [at("2026-12-29T11:00"), at("2026-12-30T09:00")]);
+        assert!(others(at("2026-12-28T10:05"), &[(0, u32::MAX)], 60, hours, chosen, 2).is_empty());
         // Nothing is free in two weeks, so it is only soon.
         assert_eq!(next(at("2026-12-28T10:05"), &[(0, u32::MAX)], 60, hours) - at("2026-12-28T10:05"), 55 * 60);
     }
