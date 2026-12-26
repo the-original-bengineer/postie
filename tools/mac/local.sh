@@ -28,7 +28,11 @@ new="$built/$name.app"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp "$root/target/release/email" "$new/Contents/MacOS/email"
 cp mac/Info.plist "$new/Contents/Info.plist"
-cp mac/Icon.icns LICENSE NOTICE "$new/Contents/Resources/"
+cp mac/IconLight.icns mac/IconDark.icns LICENSE NOTICE "$new/Contents/Resources/"
+# While the app is closed macOS shows this one. The app itself changes it as long as it runs.
+if [ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" = Dark ]; then look=Dark; else look=Light; fi
+cp "mac/Icon$look.icns" "$new/Contents/Resources/Icon.icns"
+plutil -insert PostieIcon -string "$look" "$new/Contents/Info.plist"
 # The program that asks the model of macOS for drafts. Without Xcode 26 the app has the other model for that.
 mkdir "$new/Contents/Helpers"
 if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$new/Contents/Helpers/apple" 2>/dev/null; then

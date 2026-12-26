@@ -184,6 +184,8 @@ pub struct Settings {
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
+    /// The same for the icon in the Dock, where `auto` goes by the Mac and not by the theme.
+    pub icon: String,
     /// Mails take on the colours of a dark window.
     pub adaptive_color: bool,
     pub sidebar_icons: bool,
@@ -272,6 +274,7 @@ impl Default for Settings {
             day_starts: 9 * 60,
             day_ends: 17 * 60 + 30,
             theme: "light".into(),
+            icon: "auto".into(),
             adaptive_color: true,
             sidebar_icons: true,
             attachment_cards: true,

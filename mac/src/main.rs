@@ -14,6 +14,7 @@ mod diary;
 mod drafts;
 mod draw;
 mod editor;
+mod emblem;
 mod faces;
 mod files;
 mod find;
@@ -1214,6 +1215,12 @@ define_class!(
             with_mails(|mails| mails.tell(Event::Woke));
         }
 
+        /// The Mac has become light or dark. What it says about itself may still be the old thing for a moment.
+        #[unsafe(method(shaded:))]
+        fn shaded(&self, _note: &NSNotification) {
+            later(300, emblem::show);
+        }
+
         /// The person has chosen another accent colour for their Mac.
         #[unsafe(method(recoloured:))]
         fn recoloured(&self, _note: &NSNotification) {
@@ -1570,6 +1577,7 @@ pub fn dress() {
 /// A setting was changed: everything that hangs on one looks at it again.
 pub fn settle() {
     dress();
+    emblem::show();
     number();
     with_mails(Mails::dress);
     menu();
@@ -2174,6 +2182,7 @@ fn main() {
     measure::mark("mail opened");
     APART.set(settings::is_apart());
     MAILS.with(|m| m.set(mails).ok());
+    emblem::show();
     agents::settle();
     claude::mornings();
     dress();
@@ -2197,6 +2206,9 @@ fn main() {
             NSNotificationCenter::defaultCenter().addObserver_selector_name_object(&delegate, sel!(keyed:), Some(change), None);
         }
         NSNotificationCenter::defaultCenter().addObserver_selector_name_object(&delegate, sel!(recoloured:), Some(NSSystemColorsDidChangeNotification), None);
+        // This one goes to all programs, so it has a centre of its own.
+        let everybody: Retained<NSObject> = msg_send![objc2::class!(NSDistributedNotificationCenter), defaultCenter];
+        let () = msg_send![&everybody, addObserver: &*delegate, selector: sel!(shaded:), name: ns_string!("AppleInterfaceThemeChangedNotification"), object: None::<&NSObject>];
         NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(&delegate, sel!(woke:), Some(NSWorkspaceDidWakeNotification), None);
         NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(&delegate, sel!(another:), Some(NSWorkspaceDidActivateApplicationNotification), None);
     }

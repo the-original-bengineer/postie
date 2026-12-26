@@ -1749,6 +1749,10 @@ fn appearance(form: &mut Form, now: &Settings) {
     }, |settings, value| settings.theme = value.into());
     form.check("Adapt messages to the dark theme", now.adaptive_color, |on| set(|settings| settings.adaptive_color = on));
     form.say("Messages take on dark colors, so that white pages do not glare. Without it every message stands on white paper.", form.wide());
+    form.head("App Icon");
+    let names = crate::emblem::ALL.map(|one| one.1.to_string());
+    let now = crate::emblem::ALL.iter().position(|one| one.0 == now.icon).unwrap_or(0);
+    form.choice("Icon in the Dock", &names, now, |n| set(|settings| settings.icon = crate::emblem::ALL[n].0.into()));
 }
 
 fn actions(form: &mut Form, now: &Settings) {

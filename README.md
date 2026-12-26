@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/images/postie.png" width="160" height="160" alt="The icon of Postie: a blue letter in front of an orange one, on white"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/postie-dark.png">
+    <img src="docs/images/postie-light.png" width="180" height="180" alt="The icon of Postie: a letter of frosted glass in front of an orange one">
+  </picture>
+</p>
 
 <h1 align="center">Postie</h1>
 

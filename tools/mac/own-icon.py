@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Draws the icon of this version of the app. usage: own-icon.py <1-4> <icon.icns> [icon.png]
-1 a letterbox on a post, which is also a P, on lime   2 the same on coral   3 a letter with the sun in it, on mint   4 two letters on white
-Two or three filled shapes that lie over each other, clear edges, and nothing that is lost at 16 points."""
-import subprocess
-import sys
-import tempfile
+"""Draws the icon of this version of the app, for a light Mac and for a dark one: a letter of frosted glass before one that is lit.
+usage: own-icon.py   writes mac/IconLight.icns, mac/IconDark.icns and the pictures of both for the README. Needs: pip install pillow numpy opencv-python-headless cairosvg
+
+Each layer is a slab with a round rim. The rim bends what lies behind it and catches the light, and glass blurs what is behind it."""
+import io
 from pathlib import Path
+import cairosvg
+import cv2
+import numpy as np
 from PIL import Image
 
 LEFT, SIDE, RADIUS = 100, 824, 185.4
+# Drawn at twice the size.
+S = 2
+N = 1024 * S
+Y, X = np.mgrid[0:N, 0:N].astype(np.float32)
 
 
 def shape():
@@ -24,63 +30,101 @@ def shape():
     return path + 'Z'
 
 
-def fade(name, first, last, x1=0, y1=0, x2=0, y2=1):
-    return f'<linearGradient id="{name}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}"><stop stop-color="{first}"/><stop offset="1" stop-color="{last}"/></linearGradient>'
+def mask(art):
+    png = cairosvg.svg2png(bytestring=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="{N}" height="{N}">{art}</svg>'.encode())
+    return np.asarray(Image.open(io.BytesIO(png)).convert('RGBA'))[..., 3].astype(np.float32) / 255
 
 
-def icon(ground, shadow, art, *fades):
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><defs><clipPath id="shape"><path d="{shape()}"/></clipPath>
-{fade('ground', *ground)}{''.join(fade(*one) for one in fades)}
-<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset=".22" stop-color="#fff" stop-opacity="0"/><stop offset=".85" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".22"/></linearGradient>
-<filter id="under" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-opacity=".26"/></filter>
-<filter id="lift" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="{shadow}" flood-opacity=".28"/></filter></defs>
-<g filter="url(#under)"><g clip-path="url(#shape)"><rect width="1024" height="1024" fill="url(#ground)"/>{art}</g><path d="{shape()}" fill="none" stroke="url(#rim)" stroke-width="7" clip-path="url(#shape)"/></g></svg>'''
+def color(text):
+    """In the light itself, not as a screen counts it."""
+    return np.array([int(text[i:i + 2], 16) / 255 for i in (1, 3, 5)], np.float32) ** 2.2
 
 
-def letterbox(ground, box, post, fold, shadow):
-    art = f'''<path d="M268 334H408V756A70 70 0 0 1 268 756Z" fill="url(#post)" filter="url(#lift)"/>
-<rect x="268" y="222" width="508" height="372" rx="112" fill="url(#box)" filter="url(#lift)"/>
-<path d="M372 340L492 437.6Q522 462 552 437.6L672 340" fill="none" stroke="{fold}" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>'''
-    return icon(ground, shadow, art, ('box', *box), ('post', *post))
+def flat(text):
+    return np.broadcast_to(color(text), (N, N, 3)).astype(np.float32)
 
 
-def sunrise():
-    x, y, w, h, r, dip, soft = 222, 450, 580, 372, 104, 214, 64
-    m, k = x + w / 2, dip / (w / 2)
-    front = (f'M{x} {y + r}Q{x} {y} {x + r * .95} {y + r * .62}L{m - soft} {y + dip - soft * k}Q{m} {y + dip + 4} {m + soft} {y + dip - soft * k}L{x + w - r * .95} {y + r * .62}Q{x + w} {y} {x + w} {y + r}'
-             f'V{y + h - r}Q{x + w} {y + h} {x + w - r} {y + h}H{x + r}Q{x} {y + h} {x} {y + h - r}Z')
-    art = f'''<rect x="222" y="452" width="580" height="370" rx="104" fill="#fff" fill-opacity=".4"/><circle cx="512" cy="398" r="166" fill="url(#sun)" filter="url(#lift)"/>
-<path d="{front}" fill="url(#front)" filter="url(#lift)"/>'''
-    return icon(('#3ce8b8', '#0a9db8', .1, 0, .7, 1), '#04505f', art, ('sun', '#ffe873', '#ffc02e'), ('front', '#ffffff', '#eefaf8'))
+def fade(first, last, start, end):
+    way = np.array(end, np.float32) - np.array(start, np.float32)
+    t = np.clip(((X / S - start[0]) * way[0] + (Y / S - start[1]) * way[1]) / (way @ way), 0, 1)[..., None]
+    t = t * t * (3 - 2 * t)
+    return color(first) * (1 - t) + color(last) * t
 
 
-def letters():
-    art = '''<rect x="352" y="214" width="430" height="330" rx="92" fill="url(#back)" transform="rotate(12 567 379)" filter="url(#lift)"/>
-<g transform="rotate(-5 500 556)"><rect x="246" y="368" width="508" height="376" rx="104" fill="url(#front)" filter="url(#lift)"/>
-<path d="M330 500L458 594Q500 624 542 594L670 500" fill="none" stroke="#fff" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/></g>'''
-    return icon(('#ffffff', '#eaeef6'), '#20306a', art, ('back', '#ffcf4a', '#ff9d2e'), ('front', '#5a7dff', '#3448ee'))
+def blur(image, much):
+    return cv2.GaussianBlur(image, (0, 0), much * S) if much else image
 
 
-ALL = {
-    '1': lambda: letterbox(('#d4fb5e', '#7ee04a', .15, 0, .75, 1), ('#17402f', '#0a2419'), ('#2f7446', '#1f5a36'), '#dcff70', '#0b3d1f'),
-    '2': lambda: letterbox(('#ff9f63', '#ff3d6e', .15, 0, .75, 1), ('#ffffff', '#fff1ef'), ('#ffd9cf', '#ffc2bd'), '#ff5a66', '#8a1033'),
-    '3': sunrise,
-    '4': letters,
-}
+def glow(image, text, x, y, wide, much):
+    return image + color(text) * np.exp(-(((X / S - x) ** 2 + (Y / S - y) ** 2) / (2 * wide * wide)))[..., None] * much
 
 
-def draw(svg):
-    browser = next(name for name in ('chromium', 'google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') if subprocess.run(['which', name], capture_output=True).returncode == 0)
-    with tempfile.TemporaryDirectory() as folder:
-        page, shot = Path(folder, 'icon.html'), Path(folder, 'icon.png')
-        page.write_text(f'<body style="margin:0;font:0/0 a">{svg}')
-        subprocess.run([browser, '--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--default-background-color=00000000',
-                        '--window-size=1024,1024', f'--screenshot={shot}', f'file://{page}'], check=True, capture_output=True, timeout=60)
-        return Image.open(shot).convert('RGBA')
+def facing(m, bevel):
+    """Which way the surface looks, from a rim that is a quarter of a circle."""
+    # A slanted edge is a stair in a mask, and light shows each step. What the mask says about half points and a little blur take them away.
+    far = blur(np.maximum(cv2.distanceTransform((m > .5).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE) - 1 + np.clip(m, .5, 1), 0) / S, 1.2)
+    t = np.clip(far / bevel, 0, 1)
+    high = blur(np.sqrt(np.clip(1 - (1 - t) ** 2, 0, 1)) * bevel, 2.4)
+    across, down = (cv2.Sobel(high, cv2.CV_32F, *way, ksize=3) / 8 * S for way in ((1, 0), (0, 1)))
+    k = 1 / np.sqrt(across * across + down * down + 1)
+    return -across * k, -down * k, k, t
 
 
-full = draw(ALL[sys.argv[1]]())
-sizes = {n: full.resize((n, n), Image.LANCZOS) for n in (16, 32, 64, 128, 256, 512)}
-full.save(sys.argv[2], append_images=[sizes[n] for n in (32, 64, 128, 256, 512)])
-if len(sys.argv) > 3:
-    sizes[512].save(sys.argv[3], optimize=True)
+def shine(n, lamp, sharp):
+    lamp = np.array(lamp, np.float32)
+    half = lamp / np.linalg.norm(lamp) + np.array([0, 0, 1], np.float32)
+    half /= np.linalg.norm(half)
+    return np.clip(n[0] * half[0] + n[1] * half[1] + n[2] * half[2], 0, 1) ** sharp
+
+
+def slab(image, art, paint, tint=1.0, frost=0, bevel=20, bend=26, shade=.4, light=.8, rim=.55, shadow=(16, 22, .45), dark='#000000'):
+    """Lays a layer on the image. `tint` is how much of it is paint and not glass, and `frost` how much it blurs what is behind."""
+    m = mask(art)
+    down, soft, much = shadow
+    under = blur(np.roll(m, int(down * S), 0), soft)[..., None] * much
+    out = image * (1 - under) + color(dark) * under
+    nx, ny, nz, t = n = facing(m, bevel)
+    behind = cv2.remap(blur(image, frost), X - nx * bend * S, Y - ny * bend * S, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    base = (behind * (1 - tint) + paint * tint) * (1 + shade * (nx * -.35 + ny * -.85 + nz * .55 - .55)[..., None])
+    base = base + (shine(n, (-.45, -1, .55), 38) * light + shine(n, (.5, 1, .5), 46) * light * .38)[..., None]
+    base = base + ((1 - t) ** 5 * rim * np.clip(.35 - ny * .9 - nx * .35, .05, 1))[..., None] * .5
+    return out * (1 - m[..., None]) + base * m[..., None]
+
+
+def finish(image, rim):
+    s = mask(f'<path d="{shape()}"/>')
+    _, ny, _, t = facing(s, 10)
+    image = image + ((1 - t) ** 4 * rim * np.clip(-ny + .12 + ny * ny * .35, 0, 1))[..., None] * .6
+    # A little grain, or the dark would show steps.
+    seen = np.clip(np.clip(image, 0, 1) ** (1 / 2.2) + np.random.default_rng(1).normal(0, .0035, (N, N, 1)), 0, 1)
+    alpha = s + blur(np.roll(s, 10 * S, 0), 12) * .3 * (1 - s)
+    out = np.dstack([seen * (s / np.maximum(alpha, 1e-6))[..., None], alpha])
+    return Image.fromarray((np.clip(out, 0, 1) * 255 + .5).astype(np.uint8), 'RGBA').resize((1024, 1024), Image.LANCZOS)
+
+
+def letters(ground, warm, back, front, tick, rim):
+    lean = 'transform="rotate(-5 500 566)"'
+    image = glow(fade(*ground, (300, 100), (620, 930)), *warm)
+    image = slab(image, '<rect x="356" y="222" width="436" height="330" rx="92" transform="rotate(12 574 387)"/>', fade('#ffc04d', '#ff6a1f', (420, 210), (700, 560)), **back)
+    image = slab(image, f'<rect x="238" y="372" width="524" height="388" rx="108" {lean}/>', bevel=26, bend=40, frost=22, **front)
+    fold = 'M326 508L465.2 613.6Q500 640 534.8 613.6L674 508'
+    image = slab(image, f'<path d="{fold}" {lean} fill="none" stroke="#000" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>', bevel=12, rim=0, **tick)
+    return finish(image, rim)
+
+
+def night():
+    return letters(('#2b3048', '#0b0d15'), ('#ff8a2a', 600, 360, 190, .20), dict(shade=.5, light=.75, shadow=(18, 26, .5)),
+                   dict(paint=flat('#aebcff'), tint=.10, shade=.35, light=1.0, rim=.9, shadow=(22, 30, .5)), dict(paint=flat('#ffffff'), shade=.25, light=.25, shadow=(5, 8, .28)), .35)
+
+
+def day():
+    return letters(('#fdfdff', '#d5d9e6'), ('#ff9a4a', 600, 360, 200, .10), dict(shade=.42, light=.75, shadow=(18, 28, .30), dark='#7a3a10'),
+                   dict(paint=flat('#f3f5fd'), tint=.37, shade=.46, light=.9, rim=.35, shadow=(24, 32, .31), dark='#2a3050'),
+                   dict(paint=fade('#343a55', '#12141f', (360, 500), (640, 640)), shade=.3, light=.22, shadow=(4, 7, .20), dark='#2a3050'), .2)
+
+
+root = Path(__file__).resolve().parents[2]
+for name, full in (('Light', day()), ('Dark', night())):
+    small = {n: full.resize((n, n), Image.LANCZOS) for n in (32, 64, 128, 256, 512)}
+    full.save(root / f'mac/Icon{name}.icns', append_images=list(small.values()))
+    small[512].save(root / f'docs/images/postie-{name.lower()}.png', optimize=True)
