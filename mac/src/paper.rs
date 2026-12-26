@@ -1242,7 +1242,7 @@ impl Paper {
 
     /// Whether these are the mails that are on the paper already.
     pub fn has(&self, talk: &Talk) -> bool {
-        let seen = |letter: &Letter| (letter.id, letter.fate, letter.waits.clone(), letter.meeting.clone(), letter.missing, letter.crowd.known);
+        let seen = |letter: &Letter| (letter.id, letter.fate, letter.waits.clone(), letter.meeting.clone(), letter.missing, letter.crowd.known, letter.files.clone());
         self.ivars().parts.borrow().iter().map(|part| &part.letter).map(seen).eq(talk.mails.iter().map(seen))
     }
 
@@ -1256,7 +1256,10 @@ impl Paper {
         let state = self.ivars();
         let mut old = state.parts.take();
         let parts = talk.mails.into_iter().map(|letter| match old.iter().position(|part| part.letter.id == letter.id) {
-            Some(n) => Part { letter, ..old.swap_remove(n) },
+            Some(n) => {
+                files::renamed(letter.id, &letter.files);
+                Part { letter, ..old.swap_remove(n) }
+            }
             None => Part { open: true, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) },
         });
         let parts = parts.collect();

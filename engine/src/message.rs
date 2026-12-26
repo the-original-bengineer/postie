@@ -106,6 +106,16 @@ pub fn unpacked(raw: &[u8]) -> Option<Begun> {
     Some((mail.origin(), mail.letter(), files))
 }
 
+/// Whether the text has a picture with this name in it.
+fn names(html: &str, id: &str) -> bool {
+    let is_one = |name: &str| html.match_indices(name).any(|(at, _)| {
+        let before = at.checked_sub(4).and_then(|from| html.get(from..at)).is_some_and(|word| word.eq_ignore_ascii_case("cid:"));
+        // "cid:logo1" is not in "cid:logo12".
+        before && html[at + name.len()..].chars().next().is_none_or(|next| !next.is_alphanumeric() && !"-_.@%$+=".contains(next))
+    });
+    !id.is_empty() && (is_one(id) || id.contains('@') && is_one(&id.replace('@', "%40")))
+}
+
 impl Part<'_> {
     fn header(&self, name: &str) -> &str {
         self.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map_or("", |h| &h.value)
@@ -114,6 +124,15 @@ impl Part<'_> {
     fn all<'a>(&'a self, into: &mut Vec<&'a Self>) {
         into.push(self);
         self.parts.iter().for_each(|part| part.all(into));
+    }
+
+    /// What the text calls it after `cid:`, or nothing for a file of its own. Many mail services say "attachment" also for a picture that stands in the text, such
+    /// as the logo of a signature in the quote under an answer. Then the text decides, and a document that it names stays a file.
+    fn inside(&self, html: &str) -> &str {
+        let id = self.header("Content-ID").trim().trim_matches(['<', '>']);
+        let beside = self.header("Content-Disposition").trim_start().to_ascii_lowercase().starts_with("attachment");
+        let is_picture = self.mime_type.get(..6).is_some_and(|kind| kind.eq_ignore_ascii_case("image/"));
+        if beside && !(is_picture && names(html, id)) { "" } else { id }
     }
 
     fn is_file(&self) -> bool {
@@ -249,15 +268,14 @@ impl Message<'_> {
     pub fn files(&self) -> Vec<Attached> {
         let mut parts = vec![];
         self.payload.all(&mut parts);
+        let html = self.html();
         let files = parts.into_iter().filter(|part| !part.body.attachment_id.is_empty() || part.is_file());
         files.map(|part| {
-            let beside = part.header("Content-Disposition").trim_start().to_ascii_lowercase().starts_with("attachment");
-            let id = part.header("Content-ID").trim().trim_matches(['<', '>']);
             // Calendars often send an invitation without a name, and a copy that goes on needs one.
             let nameless = part.filename.is_empty() && part.mime_type.eq_ignore_ascii_case("text/calendar");
             Attached {
                 name: if nameless { "invite.ics".into() } else { words(&part.filename) }, kind: part.mime_type.clone(), size: part.body.size,
-                id: if beside { String::new() } else { id.into() }, at: part.body.attachment_id.clone(),
+                id: part.inside(&html).into(), at: part.body.attachment_id.clone(),
                 here: if part.body.attachment_id.is_empty() { BASE64URL.decode(&*part.body.data).unwrap_or_default() } else { vec![] },
             }
         }).collect()
@@ -296,7 +314,7 @@ impl Message<'_> {
         // Pictures inside the text are not files to a person, and an invitation shows as one of its own.
         let (files, sizes): (Vec<String>, Vec<u32>) = parts.iter()
             .filter(|part| part.is_file() && !part.mime_type.eq_ignore_ascii_case("text/calendar"))
-            .filter(|part| part.header("Content-ID").is_empty() || part.header("Content-Disposition").trim_start().to_ascii_lowercase().starts_with("attachment"))
+            .filter(|part| part.inside(&body).is_empty())
             .map(|part| (words(&part.filename).replace('\n', " "), part.body.size))
             .filter(|(name, _)| !name.is_empty())
             .unzip();
@@ -338,6 +356,26 @@ mod tests {
         assert!(matches!(mail.picture("ii_1"), Some((_, Picture::There(at))) if at == "X1"));
         assert!(mail.picture("ii_2").is_none());
         assert_eq!(attached(br#"{"size":2,"data":"AQI"}"#), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn a_picture_in_the_quote_is_no_attachment() {
+        let part = |kind: &str, name: &str, id: &str, how: &str| format!(
+            r#"{{"mimeType":"{kind}","filename":"{name}","headers":[{{"name":"Content-ID","value":"<{id}>"}},{{"name":"Content-Disposition","value":"{how}; filename=x"}}],"body":{{"size":9,"attachmentId":"A-{id}"}}}}"#
+        );
+        let html = r#"<p>Fine</p><blockquote><img src="cid:logo1"> <img src='CID:old%40b.example'> <object data="cid:doc"></object> <img src="cid:other12"></blockquote>"#;
+        let json = format!(
+            r#"{{"id":"1","threadId":"1","payload":{{"mimeType":"multipart/mixed","parts":[{{"mimeType":"text/html","body":{{"data":"{}"}}}},{},{},{},{},{}]}}}}"#, BASE64URL.encode(html),
+            part("image/png", "image.png", "logo1", "attachment"), part("image/gif", "Image.gif", "old@b.example", "Attachment"), part("application/pdf", "offer.pdf", "doc", "attachment"),
+            part("image/jpeg", "site.jpg", "other1", "attachment"), part("image/png", "badge.png", "badge", "inline"),
+        );
+        let message: Message = serde_json::from_str(&json).unwrap();
+        let files = message.files();
+        assert_eq!(files.iter().map(|file| file.id.as_str()).collect::<Vec<_>>(), ["logo1", "old@b.example", "", "", "badge"]);
+        assert_eq!(message.read(0, 0, vec![]).unwrap().head.files, "offer.pdf\nsite.jpg");
+        // Without a text that names it, a picture is a file.
+        let alone = json.replace(&BASE64URL.encode(html), &BASE64URL.encode("<p>Fine</p>"));
+        assert_eq!(serde_json::from_str::<Message>(&alone).unwrap().read(0, 0, vec![]).unwrap().head.files, "image.png\nImage.gif\noffer.pdf\nsite.jpg");
     }
 
     #[test]

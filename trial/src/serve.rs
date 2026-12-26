@@ -930,6 +930,54 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The logo of a quoted signature comes marked as an attachment, as many services send it. It stays in the text, also in mail that an earlier version of the app has read.
+    #[test]
+    fn a_logo_in_a_quote_is_no_file() {
+        let (mut world, store, back, dir) = world("quoted", Server::shown(1, 5, START), 1);
+        world.pass(30_000);
+        let file = |name: &str, id: &str| File { name: name.into(), kind: kind_of(name).into(), id: id.into(), bytes: b"\x89PNG".to_vec() };
+        let came = |world: &mut World, subject: &str, files| {
+            let letter = Letter {
+                from: "Budi <budi@mail.example>".into(), to: "user0@mail.example".into(), subject: subject.into(), html: "<p>Baik.</p><blockquote><img src=\"cid:logo@sign\"></blockquote>".into(), files, ..Letter::default()
+            };
+            let raw = String::from_utf8(letter.raw(&format!("{subject}@mail.example"), (START / 1000) as u32)).unwrap();
+            world.server.accounts[0].gmail.arrive(&["INBOX"], &raw.replace("Content-Disposition: inline", "Content-Disposition: attachment"), None);
+        };
+        came(&mut world, "Balasan", vec![file("logo.png", "logo@sign")]);
+        came(&mut world, "Penawaran", vec![file("logo.png", "logo@sign"), file("denah.png", "")]);
+        world.pass(60_000);
+        let of = |subject: &str| (1..200).find(|id| store.head(*id).is_ok_and(|head| head.subject == subject)).unwrap();
+        let (reply, offer) = (of("Balasan"), of("Penawaran"));
+        let files = || [reply, offer].map(|mail| (store.head(mail).unwrap().files, store.mail(mail).unwrap().flags & engine::index::FILES != 0));
+        let right = [(String::new(), false), ("denah.png".to_string(), true)];
+        assert_eq!(files(), right);
+
+        // As the version before this one left them.
+        let old = rusqlite::Connection::open(dir.join("mail.db")).unwrap();
+        old.execute_batch(&format!("DROP TABLE mended; UPDATE heads SET files = 'logo.png' WHERE mail = {reply}; UPDATE heads SET files = 'logo.png' || char(10) || 'denah.png' WHERE mail = {offer};
+            UPDATE mails SET flags = flags | {} WHERE id = {reply};", engine::index::FILES)).unwrap();
+        assert_eq!(files().map(|one| one.1), [true, true]);
+        let (sent, told) = (world.sent.clone(), world.told.clone());
+        let around = Around {
+            send: Box::new(move |request, done| sent.borrow_mut().push((request, done))),
+            tell: Box::new(move |tell| told.borrow_mut().push(tell)),
+            keep: Box::new(|_| true),
+            trust: |_, _| false,
+            microsoft: None,
+            dir: dir.clone(),
+            read: None,
+        };
+        let again = || Store::open(&dir.join("mail.db")).unwrap();
+        world.told.take();
+        world.worker = Worker::new(again(), world.words.clone(), Google::read(&dir.join("google.json")), Keys::from([("user0@mail.example".into(), "key-0".into())]), around, back.clone()).unwrap();
+        world.pass(120_000);
+        assert_eq!(files(), right);
+        // The window hears of both, so that the cards go.
+        let filled: Vec<u32> = world.told.take().into_iter().filter_map(|tell| if let Tell::News(news) = tell { Some(news.filled) } else { None }).flatten().collect();
+        assert!(filled.contains(&reply) && filled.contains(&offer), "{filled:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// An account that cannot be reached does not keep the files of the others from being read, and neither does one that leaves the app.
     #[test]
     fn one_account_away_does_not_stop_the_files_of_another() {

@@ -328,6 +328,28 @@ impl Store {
         })
     }
 
+    /// Once: mail whose files may be pictures of its text is fetched again after everything that is still to come, the newest first, and `fill` puts it right. This has no
+    /// number in `user_version`, because the next one there belongs to Mailwoot.
+    pub(crate) fn mend(&mut self) -> Result<()> {
+        if self.0.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'mended')", [], |row| row.get(0))? {
+            return Ok(());
+        }
+        self.step(|step| {
+            let mut filed = step.prepare("SELECT account, gmail, thread, files, packed FROM heads JOIN bodies USING (mail) JOIN mails ON id = mail WHERE files != '' AND flags & ? = 0 ORDER BY date DESC")?;
+            let mut rows = filed.query([DRAFT])?;
+            let mut next = crate::sync::TEXT;
+            while let Some(row) = rows.next()? {
+                let is_picture = |name: &str| matches!(&*crate::line::kind(name), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "tif" | "tiff" | "heic");
+                if row.get_ref(3)?.as_str()?.lines().any(is_picture) && unpack(row.get_ref(4)?.as_blob()?).to_ascii_lowercase().contains("cid:") {
+                    step.prepare_cached("INSERT OR IGNORE INTO unfetched (account, gmail, rank, thread, files) VALUES (?, ?, ?, ?, 0)")?
+                        .execute(params![row.get::<_, u16>(0)?, row.get::<_, i64>(1)?, next, row.get::<_, i64>(2)?])?;
+                    next += 1;
+                }
+            }
+            step.execute_batch("CREATE TABLE mended (what TEXT PRIMARY KEY) WITHOUT ROWID; INSERT INTO mended VALUES ('files');")
+        })
+    }
+
     /// How many mails of all accounts are still to be fetched, how many are here, and whether Gmail has yet to name more of them. Mails of which
     /// only the text is still to come count as here.
     pub fn progress(&self) -> Result<(u64, u64, bool)> {
@@ -858,7 +880,7 @@ pub(crate) fn fill(step: &Transaction, id: u32, new: &New) -> Result<bool> {
         return Ok(begins);
     };
     if step.prepare_cached("INSERT INTO bodies VALUES (?, ?) ON CONFLICT DO NOTHING")?.execute(params![id, pack(text)])? == 0 {
-        return Ok(begins);
+        return Ok(name_files(step, id, new)? || begins);
     }
     step.prepare_cached("UPDATE heads SET files = ? WHERE mail = ?")?.execute(params![new.head.files, id])?;
     step.prepare_cached("UPDATE mails SET flags = (flags & ~?1) | ?2 WHERE id = ?3")?.execute(params![FILES, new.mail.flags & FILES, id])?;
@@ -868,6 +890,18 @@ pub(crate) fn fill(step: &Transaction, id: u32, new: &New) -> Result<bool> {
     }
     step.prepare_cached("INSERT OR IGNORE INTO unread_words VALUES (?)")?.execute([id])?;
     Ok(true)
+}
+
+/// The text was here, and its files are others than an earlier version of the app thought, which took the pictures of a quote for files. Says whether they were.
+fn name_files(step: &Transaction, id: u32, new: &New) -> Result<bool> {
+    let other = step.prepare_cached("UPDATE heads SET files = ?1 WHERE mail = ?2 AND files != ?1")?.execute(params![new.head.files, id])? > 0;
+    if other {
+        step.prepare_cached("UPDATE mails SET flags = (flags & ~?1) | ?2 WHERE id = ?3")?.execute(params![FILES, new.mail.flags & FILES, id])?;
+        if new.sizes.is_empty() {
+            step.prepare_cached("DELETE FROM sizes WHERE mail = ?")?.execute([id])?;
+        }
+    }
+    Ok(other)
 }
 
 /// The files of a mail that came with its text are read later. What the person is still writing is not.
@@ -1174,6 +1208,40 @@ mod tests {
         let waits = store.0.prepare("SELECT gmail FROM unfetched WHERE rank > ? ORDER BY rank").unwrap().query_map([crate::sync::LAST], |row| row.get::<_, i64>(0)).unwrap().collect::<Result<Vec<_>>>().unwrap();
         assert_eq!(waits, [4, 3, 1]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pictures_of_a_quote_stop_being_files() {
+        let path = std::env::temp_dir().join(format!("email-quote-{}.db", std::process::id()));
+        let clean = || ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+        clean();
+        let mut store = Store::open(&path).unwrap();
+        store.add_account(&Account { id: 2, name: "a".into(), address: "a@mail.example".into(), color: 0, service: String::new() }).unwrap();
+        let filed = |gmail: u64, body: &str, files: &str| {
+            let mut one = new(gmail, "Sizes", body);
+            (one.head.files, one.mail.flags, one.sizes) = (files.into(), one.mail.flags | FILES, files.lines().map(|_| 9).collect());
+            one
+        };
+        let quote = "<p>Fine</p><blockquote><img src=\"cid:logo\"></blockquote>";
+        let mut mails = [filed(1, quote, "image.png"), filed(2, quote, "image.png\noffer.pdf"), filed(3, "<p>Photos</p>", "site.jpg"), filed(4, quote, "offer.pdf"), new(5, "Plan", quote)];
+        store.add(&mut mails).unwrap();
+        let id = |n: usize| mails[n].mail.id;
+        store.mend().unwrap();
+        let waits = |store: &Store| store.0.prepare("SELECT gmail FROM unfetched ORDER BY gmail").unwrap().query_map([], |row| row.get::<_, i64>(0)).unwrap().collect::<Result<Vec<_>>>().unwrap();
+        assert_eq!(waits(&store), [1, 2]);
+        // The mail comes again, now read with the right eyes. Its text stays as it is.
+        let again = |gmail, files: &str| New { sizes: files.lines().map(|_| 7).collect(), head: Head { files: files.into(), ..new(gmail, "Sizes", quote).head }, ..new(gmail, "Sizes", quote) };
+        assert!(store.step(|step| fill(step, id(0), &again(1, ""))).unwrap() && !store.step(|step| fill(step, id(0), &again(1, ""))).unwrap());
+        let mut left = again(2, "offer.pdf");
+        left.mail.flags |= FILES;
+        assert!(store.step(|step| fill(step, id(1), &left)).unwrap());
+        let about = |n: usize| (store.head(id(n)).unwrap().files, store.mail(id(n)).unwrap().flags & FILES != 0, store.sizes(id(n)).unwrap());
+        assert_eq!([about(0), about(1), about(2)], [(String::new(), false, vec![]), ("offer.pdf".into(), true, vec![7]), ("site.jpg".into(), true, vec![9])]);
+        // Only once.
+        store.0.execute_batch("DELETE FROM unfetched").unwrap();
+        store.mend().unwrap();
+        assert!(waits(&store).is_empty());
+        clean();
     }
 
     #[test]

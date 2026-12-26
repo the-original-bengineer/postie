@@ -143,6 +143,7 @@ pub fn learn(mail: u32) {
     if !LEARNED.with_borrow_mut(|learned| learned.insert(mail)) {
         return;
     }
+    NAMED.with_borrow_mut(|known| _ = known.entry(mail).or_insert_with(|| named(mail)));
     let mut sizes = vec![];
     with_mails(|mails| sizes = mails.sizes(mail));
     if !sizes.is_empty() {
@@ -156,6 +157,7 @@ pub fn learn(mail: u32) {
         let files = whole.map(shown);
         DispatchQueue::main().exec_async(move || match files {
             Some(files) => {
+                same(mail, &files);
                 note(mail, &files);
                 crate::reader::all().iter().for_each(|reader| reader.paper.sized(mail));
             }
@@ -286,6 +288,40 @@ fn shown(whole: &engine::message::Message) -> Vec<Attached> {
     whole.files().into_iter().filter(|file| file.id.is_empty() && !file.name.is_empty() && !file.kind.eq_ignore_ascii_case("text/calendar")).collect()
 }
 
+/// The names on the cards of a mail, as the store has them.
+fn named(mail: u32) -> Vec<String> {
+    let mut names = vec![];
+    with_mails(|mails| names = mails.files(mail));
+    names
+}
+
+/// Whether these files are the ones that the cards of the mail stood for until now. An earlier version of the app counted pictures of a quote among them. Then what is known
+/// by the old numbers belongs to other files, and is forgotten.
+fn same(mail: u32, files: &[Attached]) -> bool {
+    let names: Vec<String> = files.iter().map(|file| file.name.replace('\n', " ")).collect();
+    let before = NAMED.with_borrow_mut(|named| named.insert(mail, names.clone()));
+    if before.is_none_or(|before| before == names) {
+        return true;
+    }
+    forget(mail);
+    false
+}
+
+/// The cards of a mail have these names now. The first ones may have been others.
+pub fn renamed(mail: u32, names: &[String]) {
+    if NAMED.with_borrow_mut(|named| named.insert(mail, names.to_vec())).is_some_and(|before| before != names) {
+        forget(mail);
+        LEARNED.with_borrow_mut(|learned| _ = learned.remove(&mail));
+    }
+}
+
+fn forget(mail: u32) {
+    TOLD.with_borrow_mut(|told| told.retain(|(one, _), _| *one != mail));
+    HERE.with_borrow_mut(|here| here.retain(|(one, _), _| *one != mail));
+    PHOTOS.with_borrow_mut(|photos| photos.retain(|(one, _), _| *one != mail));
+    SEEN.with_borrow_mut(|seen| seen.retain(|(one, _)| *one != mail));
+}
+
 fn note(mail: u32, files: &[Attached]) {
     files.iter().enumerate().for_each(|(n, file)| tell(mail, n, |told| (told.size, told.at) = (file.size, file.at.clone())));
 }
@@ -380,11 +416,27 @@ fn fetch(mail: u32, n: usize, want: Want) {
     if matches!(want, Want::Ready | Want::Look | Want::Open) {
         COMING.with_borrow_mut(|coming| coming.insert((mail, n), want));
     }
+    // The card that the person means, by what is on it and not only by its number.
+    let names = named(mail);
+    let card = names.get(n).cloned();
+    NAMED.with_borrow_mut(|known| _ = known.entry(mail).or_insert(names));
     with_mails(|mails| mails.tell(Event::Whole(mail, Box::new(move |whole| {
         let files = whole.map(shown);
         DispatchQueue::main().exec_async(move || {
             let Some(files) = files else { return failed(mail, n, want) };
+            let is_same = same(mail, &files);
             note(mail, &files);
+            let n = if is_same || want == Want::SaveAll {
+                n
+            } else {
+                COMING.with_borrow_mut(|coming| coming.remove(&(mail, n)));
+                // A picture in the text has no card any more, and shows where it stands.
+                let Some(now) = files.iter().position(|file| Some(&file.name) == card.as_ref()) else { return };
+                if matches!(want, Want::Ready | Want::Look | Want::Open) {
+                    COMING.with_borrow_mut(|coming| coming.insert((mail, now), want));
+                }
+                now
+            };
             if want == Want::SaveAll && !files.is_empty() {
                 COUNT.set((files.len(), vec![], None));
                 (0..files.len()).for_each(|n| coming(mail, n));
@@ -408,6 +460,8 @@ thread_local! {
     static OPEN: RefCell<Open> = RefCell::default();
     /// The mails whose files were asked for their size.
     static LEARNED: RefCell<HashSet<u32>> = RefCell::default();
+    /// The names of the files that all these numbers count.
+    static NAMED: RefCell<HashMap<u32, Vec<String>>> = RefCell::default();
     /// The photos that were asked for because their cards were in sight, and the ones that are here.
     static SEEN: RefCell<HashSet<(u32, usize)>> = RefCell::default();
     static PHOTOS: RefCell<HashMap<(u32, usize), CFRetained<CGImage>>> = RefCell::default();

@@ -634,6 +634,11 @@ impl Mails {
         self.send(Ask::List { number: self.number.get(), place, text: text.into() });
     }
 
+    /// The names of the files that hang on a mail, in the order of their cards.
+    pub fn files(&self, mail: u32) -> Vec<String> {
+        self.store.head(mail).map(|head| head.files.lines().map(String::from).collect()).unwrap_or_default()
+    }
+
     /// How large the files of a mail are, if that is known here.
     pub fn sizes(&self, mail: u32) -> Vec<u32> {
         self.store.sizes(mail).unwrap_or_default()

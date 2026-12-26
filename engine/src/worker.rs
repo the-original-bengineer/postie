@@ -415,6 +415,8 @@ impl Worker {
         if this.words.is_new() {
             this.store.feed_all()?;
         }
+        // Nothing waits for this. What did not work now is done at the next start.
+        _ = this.store.mend();
         let known = this.store.accounts()?;
         this.enter_all(known)?;
         if !this.each.is_empty() && (this.google.is_some() || this.each.iter().any(|own| own.pass.is_some())) {
