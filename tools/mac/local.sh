@@ -28,7 +28,7 @@ new="$built/$name.app"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp "$root/target/release/email" "$new/Contents/MacOS/email"
 cp mac/Info.plist "$new/Contents/Info.plist"
-cp mac/Postbag.icns LICENSE NOTICE "$new/Contents/Resources/"
+cp mac/Icon.icns LICENSE NOTICE "$new/Contents/Resources/"
 # The program that asks the model of macOS for drafts. Without Xcode 26 the app has the other model for that.
 mkdir "$new/Contents/Helpers"
 if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$new/Contents/Helpers/apple" 2>/dev/null; then

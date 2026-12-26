@@ -1,6 +1,6 @@
 # Postie
 
-A changed version of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, with Claude in it. It adds to the app:
+A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, with Claude in it. It adds to the app:
 
 - **Needs You** and **Follow Up**, two lists at the top of the sidebar: what waits for you, and whom you wait for.
 - **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
@@ -80,7 +80,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    It goes to `~/Applications/Postie.app`. It has its own mail, settings and keys, so it can stand beside the original. If you built it when it was called Mailwoot Agent, this takes its place and your mail and settings stay.
 
-   Another name: write it into `mac/NAME` and run the script again. Another icon: change `mac/Postbag.icns`, which `tools/mac/own-icon.py` draws.
+   Another name: write it into `mac/NAME` and run the script again. Another icon: `tools/mac/own-icon.py 2 mac/Icon.icns` draws the second of four, and any other `mac/Icon.icns` does as well.
 
    macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
 
@@ -134,6 +134,7 @@ This needs no Mac. It runs an agent against the real engine with invented mail.
 
 ```sh
 git remote add upstream https://github.com/blackshrub/mailwoot   # once
+git config merge.ours.driver true                                # once, so that the README of this version stays
 git fetch upstream && git merge upstream/main
 cargo test -p agent && tools/mac/local.sh
 ```

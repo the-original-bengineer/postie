@@ -1853,7 +1853,7 @@ const PAGES: [(&str, &str); 5] = [
     // Written so that it keeps its name when `tools/mac/named.sh` gives this version another one.
     ("The Original, Mail\u{77}oot", "https://github.com/blackshrub/mailwoot#readme"),
     // A problem of this version is none of the makers of the original.
-    ("What This Version Adds", "https://github.com/the-original-bengineer/mailwoot/blob/agent/AGENT.md"),
+    ("What This Version Adds", "https://github.com/the-original-bengineer/postie/blob/main/AGENT.md"),
     ("View License", "https://github.com/blackshrub/mailwoot/blob/main/LICENSE"),
     ("Licenses of Its Libraries", "Licences.txt"),
     ("Privacy Policy", "https://mailwoot.com/privacy/"),
