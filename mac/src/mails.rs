@@ -379,9 +379,16 @@ impl Mails {
 
     /// Lets the person sign in with Google in their browser, with this address if it is known. The account comes by itself after that.
     pub fn sign_in(&self, address: Option<&str>) -> Result<(), String> {
-        let google = google(&self.dir)
-            .ok_or_else(|| format!("This app needs a key of your own from Google first. The file AGENT.md says how to get it, in the menu Help under What This Version Adds. Then put it at {}", self.dir.join("google.json").display()))?;
+        let google = self.google().ok_or_else(|| self.no_google())?;
         self.in_browser("Google", |random| google.door(address, random, net::sha256), { let google = google.clone(); move |code| Event::Code(google, code) })
+    }
+
+    pub fn google(&self) -> Option<Google> {
+        google(&self.dir)
+    }
+
+    pub fn no_google(&self) -> String {
+        format!("This app needs a key of your own from Google first. The file AGENT.md says how to get it, in the menu Help under What This Version Adds. Then put it at {}", self.dir.join("google.json").display())
     }
 
     /// The same at Microsoft.
@@ -834,6 +841,12 @@ impl Mails {
         // Most conversations have no invitation, and then nothing more is read.
         self.around(mail).iter().any(|(one, _)| self.store.event(one.id).is_some()).then_some(())?;
         self.talk(mail, false).mails.into_iter().rev().find_map(|letter| letter.meeting.filter(|meeting| meeting.asks).map(|meeting| (letter.id, meeting.said)))
+    }
+
+    /// The account that a mail with an invitation came to, and the name of the meeting in every calendar.
+    pub fn meets(&self, mail: u32) -> Option<(String, String)> {
+        let (invite, account) = (invite::read(&self.store.event(mail)?.0)?, self.store.mail(mail).ok()?.account);
+        Some((self.accounts.borrow().iter().find(|own| own.id == account)?.address.clone(), invite.uid().to_string()))
     }
 
     /// The mail that tells an organizer whether the person comes, and the account that it leaves from.

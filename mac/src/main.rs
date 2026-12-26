@@ -5,6 +5,7 @@ mod blank;
 mod bulk;
 mod button;
 mod capsule;
+mod card;
 mod claude;
 mod composer;
 mod crowd;
@@ -47,6 +48,8 @@ mod paper;
 mod picker;
 mod pictures;
 mod place;
+mod plan;
+mod planner;
 mod prefs;
 mod preview;
 mod print;
@@ -69,6 +72,7 @@ mod tray;
 mod tour;
 mod update;
 mod visit;
+mod week;
 mod welcome;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -160,6 +164,9 @@ impl Window {
                 }
             });
         }
+        if week::is_shown() {
+            return self.header.tell(&if doing.offline { "Offline".into() } else { week::told() });
+        }
         let unread = self.places.number(self.place()).filter(|n| *n > 0).map(|n| format!("{} unread", grouped(n.into())));
         let state = if doing.offline {
             Some("Offline".to_string())
@@ -219,6 +226,7 @@ impl Window {
             Folder::Subscriptions => nothing(|i| &i.lists, "No Subscriptions", "Mail that you can unsubscribe from is listed here. It stays in your Inbox as well."),
             Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
             Folder::Waits => nothing(|i| &i.waits, "Nothing to Follow Up", "When you ask somebody something and hear nothing for three days, the conversation is listed here. Archive takes it off this list."),
+            Folder::Calendar => nothing(|i| &i.today, "Your Calendar", ""),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
         }
     }
@@ -243,6 +251,9 @@ impl Window {
         self.place.set(place);
         self.before.set(None);
         self.header.write("");
+        if place.folder == Folder::Calendar {
+            return week::show(self);
+        }
         with_mails(|mails| {
             self.header.name(&mails.title(place));
             mails.list(place, "");
@@ -261,6 +272,10 @@ impl Window {
     /// Shows what fits the text. Without a text the place from before comes back.
     pub fn search(&self, text: &str) {
         let place = self.place.get();
+        if text.trim().is_empty() && place.folder == Folder::Calendar {
+            self.before.set(None);
+            return week::show(self);
+        }
         if text.trim().is_empty() {
             // What is open in the results, or else what was open before them, stays chosen in the list.
             let open = self.before.take().and_then(|before| self.reader.opened().or(before));
@@ -311,6 +326,7 @@ impl Window {
 
     /// The person wants to see another list, so no mail may lie over it.
     fn uncover(&self) {
+        week::hide(self);
         if panes::kind() == panes::Kind::Off && self.reader.opened().is_some() {
             self.reader.close(None);
         }
@@ -374,7 +390,7 @@ impl Window {
         let mut conversation = None;
         with_mails(|mails| conversation = mail.and_then(|mail| mails.conversation(mail)));
         let Some((account, mails)) = conversation else { return };
-        if let Some(n) = self.list.find(&mails) {
+        if let Some(n) = self.list.find(&mails).filter(|_| !week::is_shown()) {
             self.open(n);
         } else {
             *self.wanted.borrow_mut() = mails;
@@ -985,7 +1001,9 @@ pub fn with_mails(f: impl FnOnce(&Mails)) {
 pub fn relist() {
     with_window(|w| {
         let (place, typed) = (w.place(), w.header.typed());
-        with_mails(|mails| mails.list_again(place, typed.trim()));
+        if !week::is_shown() {
+            with_mails(|mails| mails.list_again(place, typed.trim()));
+        }
     });
     with_mails(Mails::counts);
 }
@@ -1138,6 +1156,7 @@ define_class!(
             // SAFETY: the delegate watches from its first moment on.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(self) };
             claude::end();
+            planner::end();
             drafts::leave();
             update::install();
             if RESTARTS.get() && !quiet::open_again() {
@@ -1647,6 +1666,7 @@ pub fn redraw() {
     composer::arrange();
     reader::all().iter().for_each(|reader| reader.redress());
     claude::dress();
+    week::dress();
 }
 
 /// Puts the window on the screen. macOS takes a tenth of a second to get an app going, so this happens before that and not after it.
@@ -1749,9 +1769,15 @@ pub fn ask(title: &str, text: &str, buttons: &[String], then: impl Fn(usize) + '
 
 /// Asks for a line of text.
 pub fn prompt(title: &str, value: &str, button: &str, then: impl Fn(String) + 'static) {
+    prompt_with("", title, value, button, then);
+}
+
+/// The same with a word about what it is for.
+pub fn prompt_with(about: &str, title: &str, value: &str, button: &str, then: impl Fn(String) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(about));
     alert.addButtonWithTitle(&NSString::from_str(button));
     alert.addButtonWithTitle(&NSString::from_str("Cancel"));
     let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), rect(0.0, 0.0, 260.0, 24.0));
@@ -1955,7 +1981,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -1999,6 +2025,9 @@ pub fn menu() {
                             What::Claude => "sparkles",
                             What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Waits) => "hourglass",
+                            What::Go(Folder::Calendar) => "calendar",
+                            What::Event => "calendar.badge.plus",
+                            What::Invite => "person.badge.plus",
                             What::Go(Folder::Inbox) => "tray.2",
                             What::Go(Folder::Unread) => "envelope.badge",
                             _ => "paperplane",
@@ -2185,6 +2214,7 @@ fn main() {
     emblem::show();
     agents::settle();
     claude::mornings();
+    later(3_000, planner::start);
     dress();
     measure::mark("colours");
     if quiet::on() {

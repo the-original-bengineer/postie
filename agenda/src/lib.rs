@@ -121,6 +121,33 @@ impl Event {
     }
 }
 
+/// What the calendars of the guests say about a time, in words for whoever plans it: who is free, who is busy and when, and whose calendar nobody may see.
+pub fn who_can(said: &[(String, Option<Vec<(u32, u32)>>)], from: u32, till: u32) -> String {
+    let (mut free, mut busy, mut hidden) = (vec![], vec![], vec![]);
+    for (name, times) in said {
+        match times {
+            Some(times) => match times.iter().filter(|(start, end)| *start < till && *end > from).copied().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))) {
+                Some((start, end)) => busy.push(format!("{name} is busy from {} to {}.", engine::when::at(start), engine::when::at(end))),
+                None => free.push(name.as_str()),
+            },
+            None => hidden.push(name.as_str()),
+        }
+    }
+    let list = |names: &[&str]| match names {
+        [one] => (*one).to_string(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        [] => String::new(),
+    };
+    let mut words = busy;
+    if !free.is_empty() {
+        words.push(format!("{} {} free.", list(&free), if free.len() == 1 { "is" } else { "are" }));
+    }
+    if !hidden.is_empty() {
+        words.push(format!("You can\u{2019}t see the calendar of {}.", list(&hidden)));
+    }
+    words.join(" ")
+}
+
 /// How often something comes back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Repeat {
@@ -183,5 +210,20 @@ impl Wish {
             return Some("Choose a calendar for it.".into());
         }
         self.guests.iter().find(|one| !engine::compose::is_address(one)).map(|one| format!("{one} is no email address."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_who_can_come() {
+        let at = |text| clock::read(text).unwrap();
+        let (from, till) = (at("2026-12-28T14:00"), at("2026-12-28T15:00"));
+        let said = |name: &str, busy: Option<Vec<(u32, u32)>>| (name.to_string(), busy);
+        let all = [said("Laura", Some(vec![(till, till + 60)])), said("Tom", Some(vec![(from - 1800, from + 900), (from + 1800, from + 2700)])), said("Ada", Some(vec![])), said("x@y.example", None)];
+        assert_eq!(who_can(&all, from, till), "Tom is busy from 13:30 to 14:45. Laura and Ada are free. You can\u{2019}t see the calendar of x@y.example.");
+        assert_eq!(who_can(&[], from, till), "");
     }
 }

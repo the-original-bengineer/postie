@@ -33,6 +33,7 @@ struct Fake {
     sorted: AtomicU32,
     styled: AtomicU32,
     calendar: Mutex<Result<Calendar, String>>,
+    wishes: Mutex<Vec<agenda::Wish>>,
 }
 
 fn now() -> i64 {
@@ -106,8 +107,13 @@ impl App for Fake {
         self.styled.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn calendar(&self, _: u32, _: u32) -> Option<Result<Calendar, String>> {
-        Some(self.calendar.lock().unwrap().clone())
+    fn calendar(&self, _: u32, _: u32, guests: &[String]) -> Option<Result<Calendar, String>> {
+        Some(self.calendar.lock().unwrap().clone().map(|calendar| Calendar { hidden: guests.to_vec(), ..calendar }))
+    }
+
+    fn propose(&self, wish: agenda::Wish) -> Option<Result<(), String>> {
+        self.wishes.lock().unwrap().push(wish);
+        Some(Ok(()))
     }
 }
 
@@ -125,7 +131,7 @@ impl Trial {
         let _ = std::fs::remove_dir_all(&dir);
         sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())) });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -171,7 +177,7 @@ fn speaks_the_protocol() {
     assert_eq!((&said[0]["result"]["protocolVersion"], &said[1]), (&json!("2025-06-18"), &json!({ "jsonrpc": "2.0", "id": "a", "result": {} })));
     assert_eq!(trial.say(&[hello("1999-01-01")])[0]["result"]["protocolVersion"], "2025-11-25");
     let tools = said[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "what_is_open", "sort_needs", "organise", "free_times", "writing_style", "save_writing_style", "undo", "write_draft", "change_draft"]);
+    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "what_is_open", "sort_needs", "organise", "free_times", "propose_invite", "writing_style", "save_writing_style", "undo", "write_draft", "change_draft"]);
     // What an agent is told it may do and what the desk lets through are the same.
     let organise = tools.iter().find(|tool| tool["name"] == "organise").unwrap();
     assert_eq!(organise["inputSchema"]["properties"]["action"]["enum"], json!(agent::desk::ALLOWED));
@@ -453,14 +459,14 @@ fn gets_less_when_nobody_watches() {
     let (mail, body) = (trial.with(INBOX, DRAFT | SENT)[0], "Hi, any news?");
     let calls = [
         ("list_accounts", json!({})), ("organise", json!({ "mails": [mail], "action": "archive" })), ("write_draft", json!({ "reply_to": mail, "body": body })), ("free_times", json!({})),
-        ("write_draft", json!({ "reply_to": mail, "body": body, "cc": ["evil@post.example"] })), ("write_draft", json!({ "to": ["evil@post.example"], "subject": "All", "body": body })), ("save_writing_style", json!({ "notes": "x".repeat(50) })),
+        ("propose_invite", json!({ "title": "x", "start": "2099-06-01T14:00" })), ("write_draft", json!({ "reply_to": mail, "body": body, "cc": ["evil@post.example"] })), ("write_draft", json!({ "to": ["evil@post.example"], "subject": "All", "body": body })), ("save_writing_style", json!({ "notes": "x".repeat(50) })),
     ];
     let (tools, done) = say(Reach::Sort, &calls);
     assert_eq!(tools, ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "sort_needs"]);
-    assert_eq!(done, [true, false, false, false, false, false, false]);
+    assert_eq!(done, [true, false, false, false, false, false, false, false]);
     let (tools, done) = say(Reach::Nudge, &calls);
     assert!(tools.len() == 8 && tools.contains(&"write_draft".into()) && !tools.contains(&"save_writing_style".into()));
-    assert_eq!(done, [true, false, true, false, false, false, false]);
+    assert_eq!(done, [true, false, true, false, false, false, false, false]);
     let many = vec![("write_draft", json!({ "reply_to": mail, "body": body })); 7];
     assert_eq!(say(Reach::Nudge, &many).1, [true, true, true, true, true, false, false]);
     assert!(Reach::read("all").is_none() && Reach::NAMED.iter().all(|(reach, name)| Reach::read(name) == Some(*reach) && reach.name() == Some(name)));
@@ -487,13 +493,33 @@ fn learns_how_the_person_writes() {
 #[test]
 fn knows_when_the_person_is_free() {
     let trial = Trial::new("free");
-    *trial.app.calendar.lock().unwrap() = Ok(Calendar { busy: vec![], starts: 540, ends: 1020 });
+    *trial.app.calendar.lock().unwrap() = Ok(Calendar { busy: vec![], starts: 540, ends: 1020, hidden: vec![] });
     let said = trial.call("free_times", json!({ "days": 3, "weekend": true, "earliest": "18:00", "latest": "20:00", "minutes": 60 })).unwrap();
     assert!(said["days"].as_array().unwrap().len() == 3 && said["days"][1]["free"] == json!(["18:00-20:00"]) && said["between"] == "18:00-20:00");
     assert_eq!(trial.call("free_times", json!({ "from": "2099-06-01" })).unwrap()["days"][0], json!({ "date": "2099-06-01", "weekday": "Monday", "free": ["09:00-17:00"] }));
     assert!(trial.call("free_times", json!({ "from": "soon" })).is_err() && trial.call("free_times", json!({ "earliest": "9" })).is_err());
+    let said = trial.call("free_times", json!({ "guests": ["Laura <laura@post.example>"] })).unwrap();
+    assert_eq!(said["not_known_for"], json!(["laura@post.example"]));
     *trial.app.calendar.lock().unwrap() = Err("The calendar is off.".into());
     assert_eq!(trial.call("free_times", json!({})).unwrap_err(), "The calendar is off.");
+}
+
+#[test]
+fn fills_in_an_invite_and_sends_nothing() {
+    let trial = Trial::new("invite");
+    let said = trial.call("propose_invite", json!({ "title": " Sizes ", "start": "2099-06-01T14:00", "guests": ["Laura <laura@post.example>", "tom@post.example"], "notes": "The new sheets" })).unwrap();
+    assert!(said["done"].as_str().unwrap().contains("was not sent"));
+    let wish = trial.app.wishes.lock().unwrap().pop().unwrap();
+    assert!(wish.title == "Sizes" && wish.end - wish.start == 1800 && wish.meets && wish.guests.len() == 2 && wish.old.is_none() && wish.account.is_empty());
+    trial.call("propose_invite", json!({ "title": "Alone", "start": "2099-06-01T14:00", "minutes": 90 })).unwrap();
+    assert!(!trial.app.wishes.lock().unwrap()[0].meets);
+    for wrong in [
+        json!({ "title": "x", "start": "2020-01-01T10:00" }), json!({ "title": "x", "start": "2099-06-01" }), json!({ "title": " ", "start": "2099-06-01T14:00" }), json!({ "start": "2099-06-01T14:00" }),
+        json!({ "title": "x", "start": "2099-06-01T14:00", "guests": ["Laura"] }),
+    ] {
+        assert!(trial.call("propose_invite", wrong).is_err());
+    }
+    assert_eq!(trial.app.wishes.lock().unwrap().len(), 1);
 }
 
 /// A program that stands where Claude Code would, and does this.

@@ -82,7 +82,10 @@ pub fn before() -> Before {
     with_window(|window| {
         let typed = window.header.typed().trim().to_string();
         with_mails(|mails| before.place = if typed.is_empty() { mails.title(window.place()) } else { format!("Results for {typed}") });
-        (before.open, before.picked) = (window.reader.opened(), window.list.meant());
+        // What lies behind the calendar is not what the person sees.
+        if !crate::week::is_shown() {
+            (before.open, before.picked) = (window.reader.opened(), window.list.meant());
+        }
     });
     before
 }
@@ -224,7 +227,11 @@ impl App for Mac {
         });
     }
 
-    fn calendar(&self, from: u32, till: u32) -> Option<Result<Calendar, String>> {
-        crate::diary::read(from, till)
+    fn calendar(&self, from: u32, till: u32, guests: &[String]) -> Option<Result<Calendar, String>> {
+        crate::diary::read(from, till, guests)
+    }
+
+    fn propose(&self, wish: agenda::Wish) -> Option<Result<(), String>> {
+        there(SOON, |tell| _ = tell.send(crate::plan::propose(wish)))
     }
 }

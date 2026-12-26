@@ -108,6 +108,8 @@ pub trait App: Send + Sync {
     fn sorted(&self);
     /// An agent has noted how the person writes, and they should know.
     fn styled(&self);
-    /// When something stands in the person's calendar between these two moments. In words for the agent why that cannot be said.
-    fn calendar(&self, from: u32, till: u32) -> Option<Result<free::Calendar, String>>;
+    /// When something stands in the calendar of the person, or of one of these others, between these two moments. In words for the agent why that cannot be said.
+    fn calendar(&self, from: u32, till: u32, guests: &[String]) -> Option<Result<free::Calendar, String>>;
+    /// Shows the person an invite that is filled in, which only they can send. In words for the agent why that cannot be done.
+    fn propose(&self, wish: agenda::Wish) -> Option<Result<(), String>>;
 }

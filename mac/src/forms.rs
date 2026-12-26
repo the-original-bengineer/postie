@@ -74,6 +74,8 @@ pub struct State {
     keys: RefCell<Option<Then<Option<Retained<NSEvent>>>>>,
     /// What Return does where the main button is one that we draw ourselves.
     main: RefCell<Option<Rc<dyn Fn()>>>,
+    /// What Escape does where it does not close a window.
+    escape: RefCell<Option<Rc<dyn Fn()>>>,
     /// The page ends here, whatever stands on it.
     ends: Cell<f64>,
 }
@@ -121,7 +123,11 @@ define_class!(
         /// Escape closes the window, as in the system's own settings.
         #[unsafe(method(cancelOperation:))]
         fn cancel(&self, _sender: Option<&objc2::runtime::AnyObject>) {
-            self.window().inspect(|window| window.performClose(None));
+            let escape = self.ivars().escape.borrow().clone();
+            match escape {
+                Some(escape) => escape(),
+                None => _ = self.window().inspect(|window| window.performClose(None)),
+            }
         }
 
         #[unsafe(method(mouseMoved:))]
@@ -224,6 +230,10 @@ impl Page {
     /// Return does this until the page is built again.
     pub fn on_return(&self, then: impl Fn() + 'static) {
         self.ivars().main.replace(Some(Rc::new(then)));
+    }
+
+    pub fn on_escape(&self, then: impl Fn() + 'static) {
+        self.ivars().escape.replace(Some(Rc::new(then)));
     }
 
     /// Takes everything away.

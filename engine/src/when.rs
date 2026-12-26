@@ -154,6 +154,28 @@ pub fn leaf(time: u32) -> (String, String) {
 
 pub const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+/// "December 2026".
+pub fn month(time: u32) -> String {
+    let t = local(time);
+    format!("{} {}", MONTHS[t.tm_mon as usize], t.tm_year + 1900)
+}
+
+/// 0 for a Sunday.
+pub fn weekday(time: u32) -> usize {
+    local(time).tm_wday as usize
+}
+
+/// So many minutes after midnight by the hands of the clock.
+pub fn minute(time: u32) -> u32 {
+    let t = local(time);
+    (t.tm_hour * 60 + t.tm_min) as u32
+}
+
+/// The moment when the clock shows so many minutes after midnight on the day of `time`.
+pub fn by_clock(time: u32, minutes: u32) -> u32 {
+    if minutes >= 1440 { midnight(time, -1) } else { on_day(time, 0, minutes as u16) }
+}
+
 /// By the hands of the clock, also on a day when the clock changes: so many days after today, and minutes after midnight.
 fn on_day(now: u32, days: i32, minutes: u16) -> u32 {
     let mut time = local(midnight(now, -days));

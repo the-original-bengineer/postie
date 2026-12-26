@@ -207,6 +207,23 @@ const NOT_THERE: i32 = -25300;
 /// each time it is read. So it is asked once: after that the entry is made anew and belongs to this signature. Without `asks` no question comes up,
 /// and `None` also means that the Mac is locked.
 pub fn keys(asks: bool) -> Option<Keys> {
+    all_keys(asks).map(|keys| keys.into_iter().filter(|(name, _)| !name.starts_with(CALENDAR)).collect())
+}
+
+/// Before the address of a calendar's key. They stand beside the ones for mail, so that macOS asks for both at once, and mail never sees them.
+const CALENDAR: &str = "calendar ";
+
+/// The keys of the calendars, by address. `None` while the Mac is locked.
+pub fn calendars() -> Option<Keys> {
+    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    known.or_else(|| all_keys(false)).map(|keys| keys.into_iter().filter_map(|(name, key)| Some((name.strip_prefix(CALENDAR)?.to_string(), key))).collect())
+}
+
+pub fn keep_calendar(address: &str, key: &str) -> bool {
+    keep(&Keys::from([(format!("{CALENDAR}{address}"), key.to_string())]))
+}
+
+fn all_keys(asks: bool) -> Option<Keys> {
     if is_trial() {
         return Some(KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default());
     }
@@ -280,11 +297,11 @@ fn read() -> (i32, Option<Keys>) {
 
 /// Adds these to the ones that are kept already, and takes those out that are empty. Says no when macOS did not take them.
 pub fn keep(more: &Keys) -> bool {
-    let (code, found) = if is_trial() { (0, keys(false)) } else { without_question(read) };
+    let (code, found) = if is_trial() { (0, all_keys(false)) } else { without_question(read) };
     let is_ours = code == 0 || code == NOT_THERE;
     let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
     // Never over keys that could not be read: every one of them would mean signing in again.
-    let Some(mut keys) = (if is_ours { found } else { known().or_else(|| keys(true)) }) else { return false };
+    let Some(mut keys) = (if is_ours { found } else { known().or_else(|| all_keys(true)) }) else { return false };
     keys.extend(more.clone());
     keys.retain(|_, key| !key.is_empty());
     let done = is_trial() || if is_ours { change(&keys) || add(&keys) } else { renew(&keys) };

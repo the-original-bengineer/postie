@@ -202,7 +202,7 @@ impl Drop for Trial {
 }
 
 fn given(id: &str, title: &str, from: u32, more: Value) -> Value {
-    let time = |at: u32| json!({ "dateTime": format!("{}:00Z", &clock::written(at - when::offset(at) as u32)) });
+    let time = |at: u32| json!({ "dateTime": format!("{}:00Z", &clock::written(at.wrapping_sub(when::offset(at) as u32))) });
     let mut all = json!({ "id": id, "iCalUID": format!("uid-{id}"), "etag": "\"0\"", "summary": title, "start": time(from), "end": time(from + 3600), "organizer": { "self": true, "email": ME } });
     more.as_object().unwrap().iter().for_each(|(name, value)| all[name] = value.clone());
     all

@@ -181,6 +181,10 @@ pub struct Settings {
     pub sees_calendar: bool,
     pub day_starts: u16,
     pub day_ends: u16,
+    /// How many days the calendar shows: 1 or 7.
+    pub calendar_days: u8,
+    /// So many minutes before a meeting the person hears of it, or 0.
+    pub event_reminder: u16,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -273,6 +277,8 @@ impl Default for Settings {
             sees_calendar: false,
             day_starts: 9 * 60,
             day_ends: 17 * 60 + 30,
+            calendar_days: 7,
+            event_reminder: 10,
             theme: "light".into(),
             icon: "auto".into(),
             adaptive_color: true,

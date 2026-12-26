@@ -29,7 +29,7 @@ const ROW: f64 = 34.0;
 
 /// What the person asks most, whether it is about what is open, and when it is offered.
 type Usual = (&'static str, &'static str, bool, fn() -> bool);
-const USUAL: [Usual; 6] = [
+const USUAL: [Usual; 7] = [
     ("What needs me today?", "What needs me today? Go through my inbox, sort what waits for me, and tell me what to do first.", false, || true),
     (
         "Who hasn't replied?", "Who hasn't replied to me? Go through Follow Up, and sort out what is settled. For at most 5 where I really wait for something, write a short friendly nudge as a draft, unless there is a draft already. \
@@ -41,6 +41,11 @@ const USUAL: [Usual; 6] = [
     (
         "Suggest times to meet", "Draft a reply to this conversation that suggests two or three times to meet when I am free. If the mail names days or a length, keep to those.",
         true, || settings::with(|settings| settings.sees_calendar),
+    ),
+    (
+        "Set up a meeting", "Prepare an invite with propose_invite for a meeting with the people of this conversation. Take the time that we agreed on. If there is none, take the next one in my hours \
+         when I and they are free, from free_times with them as guests. Then tell me in a line which time you took and why.",
+        true, || !crate::planner::book().calendars.is_empty(),
     ),
     ("Learn how I write", claude::LEARN, false, || !crate::style::is_known()),
 ];
@@ -306,7 +311,7 @@ fn go_to(mail: u32) {
         inbox = mails.is_in_inbox(mail);
     });
     let Some((_, all)) = there else { return toast::show("This conversation is not here any more", None, 5.0) };
-    with_window(|w| match w.list.find(&all) {
+    with_window(|w| match w.list.find(&all).filter(|_| !crate::week::is_shown()) {
         Some(n) => w.open(n),
         None if inbox => w.come_up(Some(mail)),
         None => DispatchQueue::main().exec_async(move || crate::reader::popout(mail)),

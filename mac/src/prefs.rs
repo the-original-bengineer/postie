@@ -1481,7 +1481,8 @@ fn agents(form: &mut Form, now: &Settings) {
         form.check("Let agents see when you are free", now.sees_calendar, |on| {
             set(|settings| settings.sees_calendar = on);
             again();
-            if on {
+            // The calendars that are connected here need no word of macOS.
+            if on && crate::planner::book().calendars.is_empty() {
                 crate::diary::ask(|yes| if !yes {
                     set(|settings| settings.sees_calendar = false);
                     again();
@@ -1494,12 +1495,9 @@ fn agents(form: &mut Form, now: &Settings) {
             }
         });
         if now.sees_calendar {
-            let halves: Vec<u16> = (0..48).map(|n| n * 30).collect();
-            let names: Vec<String> = halves.iter().map(|minutes| clock(*minutes)).collect();
-            form.choice("Your day starts at", &names, among(&halves, &now.day_starts), |n| set(|settings| settings.day_starts = n as u16 * 30));
-            form.choice("Your day ends at", &names, among(&halves, &now.day_ends), |n| set(|settings| settings.day_ends = n as u16 * 30));
             form.row();
-            form.say("They get the free times from the calendars in the Calendar app, and no titles, places or people.", WIDE - 2.0 * LEFT);
+            let from = if crate::planner::book().calendars.is_empty() { "the calendars in the Calendar app" } else { "your Google calendar" };
+            form.say(&format!("They get the free times from {from}, and no titles, places or people."), WIDE - 2.0 * LEFT);
         }
         form.row();
         let known = crate::style::is_known();
@@ -1516,9 +1514,36 @@ fn agents(form: &mut Form, now: &Settings) {
     }
 }
 
+/// The calendars at Google, and the day of the person.
+fn calendar(form: &mut Form, now: &Settings) {
+    form.head("Calendar");
+    let locked = crate::planner::book().locked.clone();
+    for address in crate::planner::accounts() {
+        form.row();
+        form.before(&address);
+        if !crate::planner::is_connected(&address) || locked.contains(&address) {
+            let words = if locked.contains(&address) { "Connect Again" } else { "Connect Google Calendar" };
+            press(form, WIDE - LEFT, form.y - 3.0, true, words, move || crate::planner::connect(&address));
+        } else {
+            press(form, WIDE - LEFT, form.y - 3.0, true, "Disconnect", move || {
+                let own = address.clone();
+                crate::ask(&format!("Disconnect the calendar of {address}?"), "It goes from this Mac. At Google everything stays as it is.", &["Disconnect".into()], move |_| crate::planner::disconnect(&own));
+            });
+        }
+        form.y += STEP;
+    }
+    let halves: Vec<u16> = (0..48).map(|n| n * 30).collect();
+    let names: Vec<String> = halves.iter().map(|minutes| when::at(when::by_clock(when::now(), (*minutes).into()))).collect();
+    form.choice("Your day starts at", &names, among(&halves, &now.day_starts), |n| set(|settings| settings.day_starts = n as u16 * 30));
+    form.choice("Your day ends at", &names, among(&halves, &now.day_ends), |n| set(|settings| settings.day_ends = n as u16 * 30));
+    let (minutes, names): (Vec<u16>, Vec<String>) = crate::planner::REMINDERS.iter().map(|(minutes, name)| (*minutes, name.to_string())).unzip();
+    form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
+}
+
 fn general(form: &mut Form, now: &Settings) {
     updates(form, now);
     agents(form, now);
+    calendar(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");
         form.row();

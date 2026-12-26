@@ -56,7 +56,7 @@ pub struct Line {
     pub home: String,
     /// How the time zone of this Mac is called, such as Australia/Melbourne.
     pub zone: String,
-    send: Box<dyn Fn(Request, Done) + Send>,
+    send: Box<dyn Fn(Request, Done)>,
     /// The key of each address that stays.
     pub keys: BTreeMap<String, String>,
     /// And the one that is good for an hour, with its end.
@@ -205,7 +205,7 @@ pub fn body(wish: &Wish, zone: &str, random: &str) -> Value {
 }
 
 impl Line {
-    pub fn new(google: Google, zone: String, keys: BTreeMap<String, String>, send: impl Fn(Request, Done) + Send + 'static) -> Self {
+    pub fn new(google: Google, zone: String, keys: BTreeMap<String, String>, send: impl Fn(Request, Done) + 'static) -> Self {
         // A trial brings a Google of its own.
         let home = if google.api_uri == "https://gmail.googleapis.com" { HOME.into() } else { format!("{}/calendar/v3", google.api_uri) };
         Self { google, home, zone, send: Box::new(send), keys, tokens: HashMap::new() }

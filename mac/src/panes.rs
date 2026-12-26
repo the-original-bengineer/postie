@@ -143,6 +143,8 @@ pub struct Panes {
     inner: OnceCell<Retained<NSSplitViewController>>,
     list: (Retained<NSViewController>, Retained<Root>),
     mail: (Retained<NSViewController>, Retained<Root>),
+    /// What stands in the place of the list and the mail, while it does.
+    over: RefCell<Option<Retained<NSViewController>>>,
     /// What stands at the right of everything, while it does.
     aside: RefCell<Option<Retained<NSViewController>>>,
     now: Cell<Kind>,
@@ -188,7 +190,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, aside: RefCell::new(None), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), aside: RefCell::new(None), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
         this.arrange(kind());
         this
     }
@@ -216,7 +218,11 @@ impl Panes {
             inner.splitViewItems().to_vec().iter().for_each(|old| inner.removeSplitViewItem(old));
         }
         let (list, mail) = (&self.list.0, &self.mail.0);
+        if let Some(over) = &*self.over.borrow() {
+            outer.addSplitViewItem(&item(content, over, grown(REST), None));
+        }
         match kind {
+            _ if self.is_covered() => {}
             Kind::Right => {
                 outer.addSplitViewItem(&item(listing, list, grown(LIST.0), Some(grown(LIST.1))));
                 outer.addSplitViewItem(&item(content, mail, grown(MAIL), None));
@@ -233,6 +239,23 @@ impl Panes {
             outer.addSplitViewItem(&last(aside));
         }
         self.now.set(kind);
+    }
+
+    pub fn is_covered(&self) -> bool {
+        self.over.borrow().is_some()
+    }
+
+    /// Puts something in the place of the list and the mail, or brings those back. They stay as they are meanwhile. Without it all is as if there had never been anything.
+    pub fn cover(&self, view: Option<Retained<NSViewController>>, of_mail: &[&NSView]) {
+        self.split().setAutosaveName(None);
+        *self.over.borrow_mut() = view;
+        self.arrange(self.now.get());
+        self.split().layoutSubtreeIfNeeded();
+        if !self.is_covered() {
+            self.hang(of_mail);
+        }
+        self.measure();
+        self.dress();
     }
 
     /// Puts something at the right of everything, or takes it away again. Without it all is as if there had never been anything.
@@ -322,7 +345,8 @@ impl Panes {
         let wide = self.split().arrangedSubviews().firstObject().map_or(sidebar::WIDTH, |side| side.frame().size.width);
         let wide = if (grown(SIDE.0)..=grown(SIDE.1)).contains(&wide) { wide } else { sidebar::WIDTH };
         let names = match self.now.get() { Kind::Right => ["mail", ""], Kind::Bottom => ["mail wide", "mail under"], Kind::Off => ["mail wide", ""] };
-        let inner = self.inner.get().filter(|_| self.now.get() == Kind::Bottom).map(|inner| inner.splitView());
+        let names = if self.is_covered() { ["calendar", ""] } else { names };
+        let inner = self.inner.get().filter(|_| self.now.get() == Kind::Bottom && !self.is_covered()).map(|inner| inner.splitView());
         // With one pane more the others have other widths, and those are kept by themselves.
         let aside = self.aside.borrow().is_some();
         for (split, name, more) in [(Some(self.split()), names[0], aside), (inner, names[1], false)] {
@@ -357,10 +381,10 @@ impl Panes {
         let (split, items) = (self.split(), self.outer.splitViewItems().to_vec());
         let panes = split.arrangedSubviews().to_vec();
         if let Some(rest) = items.iter().rev().nth(usize::from(self.aside.borrow().is_some())) {
-            rest.setMinimumThickness(grown(if self.now.get() == Kind::Right { MAIL } else { REST }));
+            rest.setMinimumThickness(grown(if self.now.get() == Kind::Right && !self.is_covered() { MAIL } else { REST }));
         }
         let mut end = 0.0;
-        for (n, (least, usual)) in [SIDE, LIST].into_iter().enumerate().take(if self.now.get() == Kind::Right { 2 } else { 1 }) {
+        for (n, (least, usual)) in [SIDE, LIST].into_iter().enumerate().take(if self.now.get() == Kind::Right && !self.is_covered() { 2 } else { 1 }) {
             let (Some(item), Some(pane)) = (items.get(n), panes.get(n)) else { return };
             // The least may never be more than the most, not for a moment either.
             item.setMinimumThickness(0.0);

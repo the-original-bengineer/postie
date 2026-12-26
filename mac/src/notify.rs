@@ -274,6 +274,11 @@ pub fn lost(address: &str) {
     show("sign in", "Sign in again", address, "Until then no new mail comes for this account.", "");
 }
 
+/// A meeting begins soon.
+pub fn meeting(title: &str, time: &str, place: &str) {
+    show(&format!("meeting {title} {time}"), title, time, place, "");
+}
+
 /// A mail did not leave, and there is no window that could say so.
 pub fn unsent(to: &str, subject: &str) {
     show("unsent", "Message not sent", to, subject, "");

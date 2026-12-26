@@ -401,10 +401,11 @@ impl Strip {
         let there = state.split.arrangedSubviews().to_vec();
         let Some(list) = there.get(1).map(|list| list.frame().origin.x) else { return };
         let (mut over, wide_list) = (false, state.list.frame().size.width - 2.0 * EDGE);
-        crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some());
+        crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some() && !crate::week::is_shown());
         // Where the mail stands under the list or over it, its buttons follow those of the list.
         // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
-        let beside = panes::kind() == panes::Kind::Right;
+        let calendar = crate::week::is_shown();
+        let beside = panes::kind() == panes::Kind::Right && !calendar;
         let mail = there.get(2).filter(|_| beside).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
@@ -441,7 +442,7 @@ impl Strip {
         }
         state.search.arrange();
         // Whoever types in a narrow window sees the words, not the buttons.
-        state.mail.iter().zip(ends).for_each(|(pill, end)| pill.setHidden(end > right - field + 1.0));
+        state.mail.iter().zip(ends).for_each(|(pill, end)| pill.setHidden(calendar || end > right - field + 1.0));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));

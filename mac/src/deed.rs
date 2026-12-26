@@ -218,6 +218,10 @@ pub fn chosen() -> Vec<u32> {
         return vec![mail];
     }
     let mut mails = vec![];
+    // Behind the calendar a mail may still be chosen, and nobody sees which.
+    if crate::week::is_shown() {
+        return mails;
+    }
     with_window(|w| if w.window.isKeyWindow() || w.window.isMainWindow() { mails = w.list.meant() });
     mails
 }
@@ -648,6 +652,11 @@ thread_local! {
 fn say(mail: u32, said: Said) {
     reader::all().iter().for_each(|reader| reader.paper.say(mail, said));
     with_mails(|mails| mails.tell(Event::Said(mail, said)));
+    let mut meets = None;
+    with_mails(|mails| meets = mails.meets(mail));
+    if let Some((account, uid)) = meets {
+        crate::planner::mailed(&account, &uid, said);
+    }
 }
 
 /// Tells the organizer whether the person comes. Until it leaves, it can be taken back, and another answer takes its place.

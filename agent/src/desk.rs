@@ -96,6 +96,18 @@ fn cut(text: &str, most: usize) -> (&str, bool) {
     text.char_indices().nth(most).map_or((text, false), |(at, _)| (&text[..at], true))
 }
 
+/// The addresses of whoever is to come.
+fn guests(given_: &Map<String, Value>) -> Done<Vec<String>> {
+    let all: Vec<String> = given(given_, "guests", Value::as_array)?.into_iter().flatten().filter_map(Value::as_str).map(|one| one.trim().to_string()).collect();
+    if all.len() > 50 {
+        return Err("That are more than 50 guests.".into());
+    }
+    match all.iter().find(|one| !is_address(one)) {
+        Some(one) => Err(format!("{one} is no email address.")),
+        None => Ok(all),
+    }
+}
+
 impl Desk {
     pub fn open(dir: &Path, app: Arc<dyn App>) -> Done<Self> {
         Ok(Self { dir: dir.into(), store: Store::open(&dir.join("mail.db")).map_err(broken)?, app })
@@ -120,6 +132,7 @@ impl Desk {
             "what_is_open" => self.before(),
             "sort_needs" => self.sort(given),
             "free_times" => self.free(given),
+            "propose_invite" => self.propose(given),
             "writing_style" => self.style(given),
             "save_writing_style" => self.note_style(given),
             "organise" => self.organise(given),
@@ -388,15 +401,37 @@ impl Desk {
             typed => clock::read(typed).ok_or("Give \"from\" as a date, such as 2026-12-28.")?.max(when::midnight(now, 0)),
         };
         let (days, minutes) = (given(given_, "days", number)?.unwrap_or(7).clamp(1, 31), given(given_, "minutes", number)?.unwrap_or(30).clamp(15, 720));
-        let mut calendar = self.app.calendar(when::midnight(from, 0), when::midnight(from, 0).saturating_add((days + 1) * 86_400)).ok_or(SLOW)??;
+        let guests: Vec<String> = guests(given_)?.iter().flat_map(|one| addresses(one)).map(|one| one.1).collect();
+        let mut calendar = self.app.calendar(when::midnight(from, 0), when::midnight(from, 0).saturating_add((days + 1) * 86_400), &guests).ok_or(SLOW)??;
         for (name, time) in [("earliest", &mut calendar.starts), ("latest", &mut calendar.ends)] {
             let typed = text(given_, name)?;
             if !typed.is_empty() {
                 *time = free::minutes(typed).ok_or_else(|| format!("Give \"{name}\" as a time, such as 18:00."))?;
             }
         }
-        self.note(&format!("free_times: {days} days"));
+        self.note(&format!("free_times: {days} days{}", if guests.is_empty() { String::new() } else { format!(", with {}", guests.join(", ")) }));
         Ok(free::free(&calendar, Wish { from, days, minutes, weekend: given(given_, "weekend", Value::as_bool)?.unwrap_or(false) }, now))
+    }
+
+    /// Fills in an invite and shows it to the person. It goes nowhere from here.
+    fn propose(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let (title, start) = (text(given_, "title")?.trim(), text(given_, "start")?);
+        if title.is_empty() {
+            return Err("Give the invite a \"title\".".into());
+        }
+        let start = clock::read(start).filter(|_| start.contains(['T', ' '])).ok_or("Give \"start\" as a local time, such as 2026-12-28T14:00.")?;
+        if start < when::now() {
+            return Err("That time is over already.".into());
+        }
+        let minutes = given(given_, "minutes", number)?.unwrap_or(30).clamp(5, 1440);
+        let guests = guests(given_)?;
+        let wish = agenda::Wish {
+            title: cut(title, 300).0.into(), start, end: start + minutes * 60, meets: given(given_, "video_call", Value::as_bool)?.unwrap_or(!guests.is_empty()), guests,
+            place: cut(text(given_, "place")?, 500).0.into(), about: cut(text(given_, "notes")?, 5_000).0.into(), ..agenda::Wish::default()
+        };
+        self.note(&format!("propose_invite: {} guests, nothing sent", wish.guests.len()));
+        self.app.propose(wish).ok_or(SLOW)??;
+        Ok(json!({ "done": "The invite is open in the app and filled in. It was not sent, and nothing is in the calendar yet. The person looks at it and sends it themselves." }))
     }
 
     /// The notes about how the person writes, and what they have sent when an agent is to make some.

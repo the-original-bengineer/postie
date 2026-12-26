@@ -334,6 +334,11 @@ pub fn in_greenwich(time: u32) -> String {
 
 impl Invite {
     /// Whether both are about the same meeting, or the same one of a meeting that repeats.
+    /// The name that every calendar and every mail has for it.
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
     pub fn is_same(&self, other: &Self) -> bool {
         let which = |one: &Self| one.same.iter().find(|line| line.starts_with("RECURRENCE-ID")).cloned();
         self.uid == other.uid && which(self) == which(other)

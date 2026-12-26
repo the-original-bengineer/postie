@@ -47,16 +47,21 @@ pub fn ask(then: fn(bool)) {
     unsafe { msg_send![&store, requestFullAccessToEventsWithCompletion: &*block] }
 }
 
-/// What stands in the calendars between these moments, and when the person works. In words for the agent why that cannot be said.
-pub fn read(from: u32, till: u32) -> Option<Result<Calendar, String>> {
+/// What stands in the calendars between these moments, and when the person works. Those of Google that are connected here count, and without them the ones of macOS.
+/// In words for the agent why that cannot be said.
+pub fn read(from: u32, till: u32, guests: &[String]) -> Option<Result<Calendar, String>> {
     let (tell, told) = channel();
     // The settings belong to the thread of the window.
-    DispatchQueue::main().exec_async(move || _ = tell.send(settings::with(|settings| (settings.sees_calendar, settings.day_starts, settings.day_ends))));
-    let (is_on, starts, ends) = told.recv_timeout(Duration::from_secs(10)).ok()?;
+    DispatchQueue::main().exec_async(move || _ = tell.send((settings::with(|settings| (settings.sees_calendar, settings.day_starts, settings.day_ends)), !crate::planner::book().accounts().is_empty())));
+    let ((is_on, starts, ends), is_connected) = told.recv_timeout(Duration::from_secs(10)).ok()?;
     if !is_on {
         return Some(Err(OFF.into()));
     }
-    Some(busy(from, till).map(|busy| Calendar { busy, starts, ends }).ok_or_else(|| "macOS does not let this app read the calendars. The person can allow it in System Settings, Privacy & Security, Calendars.".into()))
+    if is_connected {
+        let found = crate::planner::busy(from, till, guests);
+        return Some(found.map(|(busy, hidden)| Calendar { busy, starts, ends, hidden }).ok_or_else(|| "The calendar could not be read right now. Ask the person for times.".into()));
+    }
+    Some(busy(from, till).map(|busy| Calendar { busy, starts, ends, hidden: guests.to_vec() }).ok_or_else(|| "macOS does not let this app read the calendars. The person can allow it in System Settings, Privacy & Security, Calendars.".into()))
 }
 
 fn busy(from: u32, till: u32) -> Option<Vec<(u32, u32)>> {

@@ -16,6 +16,8 @@ pub struct Calendar {
     /// When their day begins and ends, in minutes since midnight.
     pub starts: u16,
     pub ends: u16,
+    /// Those of the guests that were asked for whose calendar the person may not see.
+    pub hidden: Vec<String>,
 }
 
 /// What the agent wants to know.
@@ -72,10 +74,14 @@ pub fn free(calendar: &Calendar, wish: Wish, now: u32) -> Value {
         let times: Vec<String> = gaps(&calendar.busy, from.max(now + SOON), till, wish.minutes * 60).into_iter().map(|(from, till)| format!("{}-{}", hours(from), hours(till))).collect();
         all.push(json!({ "date": date, "weekday": DAYS[day], "free": times }));
     }
-    json!({
+    let mut said = json!({
         "now": clock::written(now), "between": format!("{}-{}", on_the_clock(calendar.starts), on_the_clock(calendar.ends)), "days": all,
         "note": "These are gaps of at least the wished length. What the person does then is not known here. Nothing was put into the calendar.",
-    })
+    });
+    if !calendar.hidden.is_empty() {
+        said["not_known_for"] = calendar.hidden.clone().into();
+    }
+    said
 }
 
 #[cfg(test)]
@@ -96,7 +102,7 @@ mod tests {
 
     #[test]
     fn says_when_somebody_is_free() {
-        let calendar = Calendar { busy: vec![(at("2026-12-28T10:00"), at("2026-12-28T11:30")), (at("2026-12-29T00:00"), at("2026-12-30T00:00"))], starts: 9 * 60, ends: 17 * 60 + 30 };
+        let calendar = Calendar { busy: vec![(at("2026-12-28T10:00"), at("2026-12-28T11:30")), (at("2026-12-29T00:00"), at("2026-12-30T00:00"))], starts: 9 * 60, ends: 17 * 60 + 30, hidden: vec![] };
         let wish = Wish { from: at("2026-12-26T23:30"), days: 5, minutes: 30, weekend: false };
         let said = free(&calendar, wish, at("2026-12-26T20:00"));
         // The 26th and the 27th are a weekend.

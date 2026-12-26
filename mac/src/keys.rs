@@ -42,6 +42,9 @@ pub enum What {
     Go(Folder),
     /// The panel of Claude.
     Claude,
+    /// Something new in the calendar, with nobody or with the people of the open conversation.
+    Event,
+    Invite,
     /// In the window for writing, by the name of the method there.
     Write(&'static str),
 }
@@ -71,12 +74,14 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 64] = [
+pub const KEYS: [Key; 67] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
     key("Application", "Check for Mail", "shift+cmd+n", What::Refresh),
     key("Application", "Ask Claude", "shift+cmd+k", What::Claude),
+    key("Application", "New Event", "shift+cmd+e", What::Event),
+    key("Application", "Invite to a Meeting", "e", What::Invite),
     key("Application", "Keyboard Shortcuts", "?", What::Keys),
     key("Actions", "Reply", "r,cmd+r", What::Deed(Deed::Reply)),
     key("Actions", "Reply All", "a,shift+cmd+r", What::Deed(Deed::ReplyAll)),
@@ -131,6 +136,7 @@ pub const KEYS: [Key; 64] = [
     key("Go to", "Go to Inbox", "g i", What::Go(Folder::Inbox)),
     key("Go to", "Go to Needs You", "g n", What::Go(Folder::Needs)),
     key("Go to", "Go to Follow Up", "g f", What::Go(Folder::Waits)),
+    key("Go to", "Go to Calendar", "g c", What::Go(Folder::Calendar)),
     key("Go to", "Go to Flagged", "g s", What::Go(Folder::Flagged)),
     key("Go to", "Go to Sent", "g t", What::Go(Folder::Sent)),
     key("Go to", "Go to Drafts", "g d", What::Go(Folder::Drafts)),
@@ -298,12 +304,18 @@ pub fn turn(view: &NSView, by: isize) {
 }
 
 pub fn run(what: What) {
+    if crate::week::takes(what) {
+        return;
+    }
     match what {
         What::New => composer::open(Start::New),
         What::Search => with_window(|w| w.header.focus()),
         // First what the note under the list tells about, which can be a mail that is about to leave.
         What::Undo => if !crate::toast::undo() { with_mails(|mails| mails.tell(Event::Undo)) },
-        What::Refresh => with_mails(|mails| mails.tell(Event::Check)),
+        What::Refresh => {
+            with_mails(|mails| mails.tell(Event::Check));
+            crate::planner::ask(agenda::work::Ask::Look);
+        }
         What::Deed(deed) => deed::run(deed, &deed::chosen()),
         What::Important(on) => {
             let chosen = deed::chosen();
@@ -328,6 +340,8 @@ pub fn run(what: What) {
         What::Leaf(by) => with_window(|w| turn(&w.list, by)),
         What::Hit(by) => crate::reader::with_front(|reader| reader.seek_next(by)),
         What::Claude => crate::claude::toggle(),
+        What::Event => crate::plan::blank(),
+        What::Invite => crate::plan::invite(),
         What::Keys => {
             if let Some(mtm) = MainThreadMarker::new() {
                 // SAFETY: the delegate has this method, and it takes any sender or none.
@@ -343,7 +357,7 @@ pub fn run(what: What) {
             // Without an open account the folders that all accounts have together are meant, and the first account for the others.
             let mut first = None;
             with_mails(|mails| first = mails.accounts.borrow().first().map(|own| own.id));
-            let place = if account.is_none() && gathered { Place { folder, ..START } } else { Place { account: account.or(first), folder } };
+            let place = if folder == Folder::Calendar || account.is_none() && gathered { Place { folder, ..START } } else { Place { account: account.or(first), folder } };
             w.places.choose(place);
         }),
         What::Write(_) => {}
