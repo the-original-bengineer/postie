@@ -909,7 +909,8 @@ mod tests {
             write!(browser, "GET /?code=once&state={state} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
             let from = browser.peer_addr().unwrap();
             let answer = std::io::read_to_string(browser).unwrap();
-            assert!(answer.contains("Location: https://mailwoot.com/signed-in/"), "{here} at {from} said: {answer}");
+            // The page is the program's own, and the code is not in it.
+            assert!(answer.starts_with("HTTP/1.1 200 OK") && answer.contains("signed in</h1>") && !answer.contains("once"), "{here} at {from} said: {}", answer.lines().next().unwrap_or_default());
             let code = door.join().unwrap().unwrap().unwrap();
             self.app.send(Event::Admit(microsoft(), way, code));
         }

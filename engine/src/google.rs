@@ -16,8 +16,7 @@ use crate::worker::Request;
 /// To read, sort, write and send, and nothing else: every call that the engine makes is allowed by this one. Google refuses programs that ask
 /// for more than they use.
 const MAIL: &str = "https://www.googleapis.com/auth/gmail.modify";
-/// Where the browser ends.
-/// The icon of this version, for a light browser and for a dark one.
+/// The icon of this version on the page where the browser ends, for a light browser and for a dark one.
 const ICONS: [&[u8]; 2] = [include_bytes!("../../docs/images/postie-small-light.png"), include_bytes!("../../docs/images/postie-small-dark.png")];
 /// The person's own photo, for the disc of their account. Mail works without it.
 const FACE: &str = "https://www.googleapis.com/auth/userinfo.profile";
