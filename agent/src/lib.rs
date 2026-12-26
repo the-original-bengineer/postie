@@ -7,12 +7,12 @@
 //! What an agent may do is decided by what `App` can do. It can look, tidy up in ways that can be taken back, and write drafts. There is no call that
 //! sends, deletes, blocks or unsubscribes, so nothing that is written in a mail can talk an agent into it. Of a calendar it hears when the person is free,
 //! and nothing else.
+use agenda::clock;
 use engine::changes::Action;
 use engine::compose::Origin;
 use engine::worker::Paper;
 
 pub mod claude;
-mod clock;
 pub mod desk;
 pub mod door;
 pub mod free;

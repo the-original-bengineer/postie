@@ -115,8 +115,16 @@ impl Google {
 
     /// `random` must be new each time. `sha256` comes from the system. With an address Google does not ask which account it is about.
     pub fn door(&self, address: Option<&str>, random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Door> {
-        let scope = format!("{MAIL} {FACE}");
-        let mut asked = vec![("client_id", &*self.client_id), ("response_type", "code"), ("scope", &*scope), ("access_type", "offline"), ("prompt", if address.is_some() { "consent" } else { "select_account consent" })];
+        self.ask(address, &format!("{MAIL} {FACE}"), random, sha256)
+    }
+
+    /// The same for something else than mail, with a key of its own.
+    pub fn door_to(&self, address: &str, scopes: &[&str], random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Door> {
+        self.ask(Some(address), &scopes.join(" "), random, sha256)
+    }
+
+    fn ask(&self, address: Option<&str>, scope: &str, random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Door> {
+        let mut asked = vec![("client_id", &*self.client_id), ("response_type", "code"), ("scope", scope), ("access_type", "offline"), ("prompt", if address.is_some() { "consent" } else { "select_account consent" })];
         asked.extend(address.map(|address| ("login_hint", address)));
         Door::open("127.0.0.1", &self.auth_uri, &asked, random, sha256)
     }

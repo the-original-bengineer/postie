@@ -6,6 +6,7 @@ license = "GPL-3.0-only"
 description = "Lets an agent such as Claude work with the mail of this app, over the Model Context Protocol (MCP). Runs on any system, so it is tested without a Mac"
 
 [dependencies]
+agenda = { path = "../agenda" }
 engine = { path = "../engine" }
 serde_json = "1"
 

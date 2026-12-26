@@ -1,0 +1,340 @@
+//! The calendar from the sign-in to the last change, with a Google that is made up here: the real requests, and answers as Google writes them.
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+
+use agenda::book::Book;
+use agenda::line::{Line, SCOPES, Trouble};
+use agenda::work::{Ask, Tell, Work};
+use agenda::{Answer, Event, Repeat, Wish, clock};
+use engine::google::Google;
+use engine::sync::{Method, Reply};
+use engine::when;
+use engine::worker::Request;
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct Cloud {
+    /// By calendar.
+    events: BTreeMap<String, Vec<Value>>,
+    count: u32,
+    /// What was asked: the way, the path and the body.
+    asked: Vec<(String, String, Value)>,
+    is_away: bool,
+    is_off: bool,
+    refuses: bool,
+    expired: bool,
+}
+
+const ME: &str = "ben@northlane.example";
+const LAURA: &str = "laura@northlane.example";
+
+/// Google says each time with its own zone.
+fn zoned(event: &mut Value) {
+    for side in ["start", "end"] {
+        if let Some(time) = event[side]["dateTime"].as_str().filter(|time| time.len() == 19).map(String::from) {
+            let far = when::offset(clock::read(&time).unwrap());
+            event[side]["dateTime"] = format!("{time}{}{:02}:{:02}", if far < 0 { '-' } else { '+' }, far.abs() / 3600, far.abs() / 60 % 60).into();
+        }
+    }
+}
+
+impl Cloud {
+    fn error(code: u16, reason: &str) -> Reply {
+        Reply::Answer(code, json!({ "error": { "code": code, "message": format!("No: {reason}"), "errors": [{ "reason": reason }] } }).to_string().into_bytes())
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        if self.is_away {
+            return Reply::Unsent;
+        }
+        let ok = |value: Value| Reply::Answer(200, value.to_string().into_bytes());
+        let body = request.body.clone().unwrap_or_default();
+        if request.url.ends_with("/token") {
+            let form = String::from_utf8(body).unwrap();
+            if self.refuses {
+                return Reply::Answer(400, br#"{"error":"invalid_grant"}"#.to_vec());
+            }
+            return ok(json!({ "access_token": "hour", "expires_in": 3600, "refresh_token": if form.contains("authorization_code") { "stays" } else { "" }, "scope": SCOPES.join(" ") }));
+        }
+        let path = request.url.strip_prefix("https://cloud.example/calendar/v3").expect("nothing goes anywhere else");
+        let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+        self.asked.push((format!("{:?}", request.method), path.into(), body.clone()));
+        if std::mem::take(&mut self.expired) || request.token != "hour" {
+            return Self::error(401, "authError");
+        }
+        if self.is_off {
+            return Self::error(403, "accessNotConfigured");
+        }
+        if path.starts_with("/users/me/calendarList") {
+            return ok(json!({ "items": [
+                { "id": "holidays#x", "summary": "Holidays", "accessRole": "reader", "backgroundColor": "#0b8043", "selected": true },
+                { "id": ME, "summary": ME, "summaryOverride": "Ben", "accessRole": "owner", "backgroundColor": "#3f7cf4", "primary": true, "selected": true },
+                { "id": "team", "summary": "Team", "accessRole": "writer", "backgroundColor": "#8e24aa" },
+            ] }));
+        }
+        if path == "/freeBusy" {
+            let calendars: serde_json::Map<String, Value> = body["items"].as_array().unwrap().iter().map(|one| {
+                let id = one["id"].as_str().unwrap();
+                (id.to_string(), if id == LAURA { json!({ "busy": [{ "start": body["timeMin"], "end": body["timeMax"] }] }) } else { json!({ "errors": [{ "reason": "notFound" }], "busy": [] }) })
+            }).collect();
+            return ok(json!({ "calendars": calendars }));
+        }
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        let mut parts = path.strip_prefix("/calendars/").unwrap().split('/');
+        let calendar = parts.next().unwrap().replace("%40", "@").replace("%23", "#");
+        assert_eq!(parts.next(), Some("events"));
+        let id = parts.next().map(String::from);
+        let Some(events) = self.events.get_mut(&calendar) else { return Self::error(404, "notFound") };
+        self.count += 1;
+        let etag = format!("\"{}\"", self.count);
+        match (request.method, id) {
+            (Method::Get, None) => {
+                let uid = query.strip_prefix("iCalUID=");
+                ok(json!({ "items": events.iter().filter(|one| uid.is_none_or(|uid| one["iCalUID"] == uid)).collect::<Vec<_>>() }))
+            }
+            (Method::Post, None) => {
+                assert!(query.contains("sendUpdates=all") && query.contains("conferenceDataVersion=1"));
+                let mut new = body;
+                (new["id"], new["iCalUID"], new["etag"]) = (format!("e{etag}").replace('"', "").into(), format!("u{etag}").replace('"', "").into(), etag.into());
+                new["organizer"] = json!({ "email": calendar, "self": true });
+                zoned(&mut new);
+                for one in new["attendees"].as_array_mut().into_iter().flatten() {
+                    if one["email"] == ME { one["self"] = true.into() }
+                }
+                if new["conferenceData"]["createRequest"].is_object() {
+                    new["conferenceData"] = json!({ "entryPoints": [{ "entryPointType": "video", "uri": "https://meet.google.com/new" }] });
+                }
+                events.push(new.clone());
+                ok(new)
+            }
+            (method, Some(id)) => {
+                let Some(at) = events.iter().position(|one| one["id"] == *id) else { return Self::error(410, "deleted") };
+                if request.more.iter().any(|(name, value)| *name == "If-Match" && events[at]["etag"] != **value) {
+                    return Self::error(412, "conditionNotMet");
+                }
+                match method {
+                    Method::Get => ok(events[at].clone()),
+                    Method::Delete => {
+                        events.remove(at);
+                        events.retain(|one| one["recurringEventId"] != *id);
+                        Reply::Answer(204, vec![])
+                    }
+                    _ => {
+                        for (name, value) in body.as_object().unwrap() {
+                            events[at][name] = value.clone();
+                        }
+                        events[at]["etag"] = etag.into();
+                        zoned(&mut events[at]);
+                        ok(events[at].clone())
+                    }
+                }
+            }
+            _ => panic!("nobody asks this"),
+        }
+    }
+}
+
+fn at(text: &str) -> u32 {
+    clock::read(text).unwrap()
+}
+
+struct Trial {
+    cloud: Arc<Mutex<Cloud>>,
+    told: Arc<Mutex<Vec<String>>>,
+    work: Work<Box<dyn Fn(Tell)>>,
+}
+
+impl Trial {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("agenda-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("google.json"), r#"{"installed":{"client_id":"ours","client_secret":"s","auth_uri":"https://login.example/a","token_uri":"https://cloud.example/token","api_uri":"https://cloud.example"}}"#).unwrap();
+        let google = Google::read(&dir.join("google.json")).unwrap();
+        let (cloud, told) = (Arc::new(Mutex::new(Cloud::default())), Arc::new(Mutex::new(vec![])));
+        let (sky, words) = (cloud.clone(), told.clone());
+        let line = Line::new(google, "Australia/Melbourne".into(), BTreeMap::new(), move |request, done| done(sky.lock().unwrap().answer(&request)));
+        let tell: Box<dyn Fn(Tell)> = Box::new(move |tell| words.lock().unwrap().push(match tell {
+            Tell::Book(_) | Tell::Busy(_) => return,
+            Tell::Done(words) => words,
+            Tell::Key(account, key) => format!("key {account} {key}"),
+            Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
+            Tell::Unsaved(wish, why) => format!("unsaved {} {why}", wish.title),
+        }));
+        Self { cloud, told, work: Work { line, book: Book::open(&dir), dir, tell } }
+    }
+
+    fn connect(&mut self) {
+        let door = self.work.line.google.door_to(ME, &SCOPES, &[7; 48], |_| [0; 32]).unwrap();
+        assert!(door.page.contains("calendar.events%20https") && door.page.contains("login_hint=ben%40northlane.example") && !door.page.contains("gmail"), "{}", door.page);
+        let of = |name: &str| door.page.split('&').find_map(|part| part.strip_prefix(name)).unwrap().to_string();
+        let (place, state) = (of("redirect_uri=http%3A%2F%2F").replace("%3A", ":"), of("state="));
+        let browser = std::thread::spawn(move || {
+            let mut browser = TcpStream::connect(place).unwrap();
+            write!(browser, "GET /?state={state}&code=c HTTP/1.1\r\n\r\n").unwrap();
+            browser.read_to_string(&mut String::new()).unwrap();
+        });
+        let code = door.wait().unwrap().unwrap();
+        browser.join().unwrap();
+        self.work.do_it(Ask::Enter(code));
+    }
+
+    fn told(&self) -> Vec<String> {
+        std::mem::take(&mut self.told.lock().unwrap())
+    }
+
+    fn asked(&self) -> Vec<(String, String, Value)> {
+        std::mem::take(&mut self.cloud.lock().unwrap().asked)
+    }
+
+    fn event(&self, title: &str) -> Event {
+        self.work.book.events.iter().find(|one| one.title == title).unwrap_or_else(|| panic!("{title} is not there")).clone()
+    }
+}
+
+impl Drop for Trial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.work.dir);
+    }
+}
+
+fn given(id: &str, title: &str, from: u32, more: Value) -> Value {
+    let time = |at: u32| json!({ "dateTime": format!("{}:00Z", &clock::written(at - when::offset(at) as u32)) });
+    let mut all = json!({ "id": id, "iCalUID": format!("uid-{id}"), "etag": "\"0\"", "summary": title, "start": time(from), "end": time(from + 3600), "organizer": { "self": true, "email": ME } });
+    more.as_object().unwrap().iter().for_each(|(name, value)| all[name] = value.clone());
+    all
+}
+
+#[test]
+fn connects_and_shows_the_week() {
+    let mut trial = Trial::new("connects");
+    let today = when::midnight(when::now(), 0);
+    {
+        let mut cloud = trial.cloud.lock().unwrap();
+        cloud.events.insert(ME.into(), vec![given("a", "Plan", today + 9 * 3600, json!({})), given("b", "Off", today, json!({ "status": "cancelled" }))]);
+        cloud.events.insert("holidays#x".into(), vec![]);
+        cloud.events.insert("team".into(), vec![]);
+    }
+    trial.connect();
+    assert_eq!(trial.told(), [format!("key {ME} stays"), format!("The calendar of {ME} is connected")]);
+    let book = &trial.work.book;
+    assert_eq!(book.calendars.iter().map(|one| (&*one.name, one.shown, one.may_write)).collect::<Vec<_>>(), [("Ben", true, true), ("Team", false, true), ("Holidays", true, false)]);
+    assert_eq!(book.seen(today, today + 86_400).iter().map(|(one, calendar)| (&*one.title, calendar.color)).collect::<Vec<_>>(), [("Plan", 0x3f7cf4)]);
+    assert_eq!(book.busy(today, today + 86_400), Some(vec![(today + 9 * 3600, today + 10 * 3600)]));
+    // The one that nobody looks at was not asked for.
+    assert!(trial.asked().iter().all(|one| !one.1.contains("/calendars/team/")));
+
+    // A colleague who shows only when they are busy, and somebody who shows nothing.
+    trial.work.do_it(Ask::Add { account: ME.into(), address: " Laura@Northlane.example ".into() });
+    assert!(trial.told().is_empty() && trial.work.book.events.iter().any(|one| one.calendar == LAURA && one.is_veiled && one.title == "Busy"));
+    trial.work.do_it(Ask::Add { account: ME.into(), address: "nobody@else.example".into() });
+    assert_eq!(trial.told(), ["trouble true nobody@else.example: This calendar is not shared with you."]);
+    trial.work.do_it(Ask::Drop { account: ME.into(), address: "nobody@else.example".into() });
+    assert_eq!(trial.work.book.calendars.len(), 4);
+    let (tell, told) = channel();
+    trial.work.do_it(Ask::Busy { account: ME.into(), ids: vec![LAURA.into(), "nobody@else.example".into()], from: today, till: today + 60, tell });
+    assert_eq!(told.recv().unwrap(), [(LAURA.to_string(), Some(vec![(today, today + 60)])), ("nobody@else.example".into(), None)]);
+
+    // Without a network everything stays, and after a restart it is there at once.
+    trial.cloud.lock().unwrap().is_away = true;
+    let before = trial.work.book.clone();
+    trial.work.do_it(Ask::Look);
+    assert_eq!(trial.work.book, before);
+    assert_eq!(Book::open(&trial.work.dir), before);
+    // And away with it all.
+    trial.work.do_it(Ask::Forget(ME.into()));
+    assert!(trial.told().contains(&format!("key {ME} ")) && Book::open(&trial.work.dir).calendars.is_empty());
+}
+
+#[test]
+fn invites_changes_and_cancels() {
+    let mut trial = Trial::new("invites");
+    trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);
+    trial.connect();
+    trial.told();
+    let day = clock::written(when::now() + 3 * 86_400)[..10].to_string();
+    let wish = Wish {
+        account: ME.into(), calendar: ME.into(), title: "Sizes".into(), start: at(&format!("{day}T14:00")), end: at(&format!("{day}T14:30")), guests: vec![format!("Laura <{LAURA}>"), "tom@post.example".into()],
+        meets: true, ..Wish::default()
+    };
+    trial.asked();
+    trial.work.do_it(Ask::Save { wish: Box::new(wish.clone()), random: "r1".into() });
+    assert_eq!(trial.told(), ["Invites sent to 2 people"]);
+    let made = trial.event("Sizes");
+    assert_eq!((made.start, made.end, &*made.call, made.others().count(), made.may_change, made.said), (wish.start, wish.end, "https://meet.google.com/new", 2, true, Answer::Yes));
+
+    // One change by the person, and one that somebody else was faster with.
+    let changed = Wish { title: "Final sizes".into(), start: wish.start + 1800, end: wish.end + 1800, ..Wish::of(&made) };
+    trial.asked();
+    trial.work.do_it(Ask::Save { wish: Box::new(changed), random: "r2".into() });
+    assert_eq!(trial.told(), ["Event changed, and its guests were told"]);
+    let (way, path, body) = trial.asked().remove(0);
+    assert!(way == "Patch" && path.contains("sendUpdates=all") && body["attendees"].is_null() && body["conferenceData"].is_null(), "{body}");
+    assert_eq!(trial.event("Final sizes").start, wish.start + 1800);
+    trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Late".into(), ..Wish::of(&made) }), random: "r3".into() });
+    assert!(trial.told()[0].starts_with("unsaved Late Somebody has changed this event"));
+
+    trial.work.do_it(Ask::Remove { event: Box::new(trial.event("Final sizes")), all: false });
+    assert_eq!(trial.told(), ["Event canceled, and its guests were told"]);
+    assert!(trial.work.book.events.is_empty() && trial.asked().iter().any(|one| one.0 == "Delete" && one.1.ends_with("?sendUpdates=all")));
+
+    trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Gym".into(), guests: vec![], meets: false, repeats: Repeat::Workdays, ..wish }), random: "r".into() });
+    assert_eq!(trial.told(), ["Added to your calendar"]);
+    assert!(trial.asked().iter().any(|one| one.2["recurrence"] == json!(["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"])));
+}
+
+#[test]
+fn answers_an_invitation() {
+    let mut trial = Trial::new("answers");
+    let from = when::midnight(when::now(), 0) + 2 * 86_400 + 10 * 3600;
+    let guests = json!([{ "email": LAURA, "organizer": true, "responseStatus": "accepted" }, { "email": ME, "self": true, "responseStatus": "needsAction", "comment": "kept" }]);
+    let more = json!({ "organizer": { "email": LAURA, "displayName": "Laura" }, "attendees": guests, "recurringEventId": "series" });
+    trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![given("one", "Weekly", from, more.clone()), given("series", "Series", from + 7 * 86_400, more)]), ("holidays#x".into(), vec![])]);
+    trial.connect();
+    trial.told();
+    let event = trial.event("Weekly");
+    assert!(event.said == Answer::Open && !event.may_change && event.host == "Laura");
+    trial.asked();
+    trial.work.do_it(Ask::Answer { event: Box::new(event.clone()), said: Answer::Yes, all: false });
+    assert_eq!((trial.told(), trial.event("Weekly").said), (vec!["Accepted".to_string()], Answer::Yes));
+    let patch = trial.asked().into_iter().find(|one| one.0 == "Patch").unwrap();
+    assert!(patch.1.contains("/events/one?sendUpdates=all") && patch.2["attendees"][1]["comment"] == "kept" && patch.2["attendees"][0]["responseStatus"] == "accepted");
+    trial.work.do_it(Ask::Answer { event: Box::new(event), said: Answer::No, all: true });
+    assert!(trial.asked().iter().any(|one| one.0 == "Patch" && one.1.contains("/events/series?")) && trial.event("Series").said == Answer::No);
+    trial.told();
+    // The mail was answered, so Google is told without a second letter to the host.
+    trial.work.do_it(Ask::Mailed { account: ME.into(), uid: "uid-one".into(), said: Answer::Maybe });
+    assert!(trial.told().is_empty() && trial.asked().iter().any(|one| one.0 == "Patch" && one.1.ends_with("sendUpdates=none")));
+    assert_eq!(trial.event("Series").said, Answer::Maybe);
+}
+
+#[test]
+fn says_what_is_missing() {
+    let mut trial = Trial::new("missing");
+    trial.cloud.lock().unwrap().is_off = true;
+    trial.connect();
+    assert!(trial.told()[0].contains("true The Google Calendar API is not turned on"));
+    {
+        let mut cloud = trial.cloud.lock().unwrap();
+        cloud.is_off = false;
+        cloud.events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);
+    }
+    trial.connect();
+    // A key that has ended in the meantime is made anew without a word.
+    trial.told();
+    trial.cloud.lock().unwrap().expired = true;
+    trial.work.do_it(Ask::Look);
+    assert!(trial.told().is_empty() && trial.work.book.locked.is_empty());
+    // The person has taken the access away at Google. That is said when they wait for something, and otherwise once.
+    trial.cloud.lock().unwrap().refuses = true;
+    trial.cloud.lock().unwrap().expired = true;
+    trial.work.do_it(Ask::Look);
+    assert!(trial.told().iter().all(|one| one.contains("connect the calendar of ben@northlane.example again")) && trial.work.book.locked.contains(ME));
+    assert_eq!(trial.work.line.calendars(ME), Err(Trouble::SignIn(ME.into())));
+    trial.cloud.lock().unwrap().refuses = false;
+    trial.connect();
+    assert!(trial.work.book.locked.is_empty());
+}
