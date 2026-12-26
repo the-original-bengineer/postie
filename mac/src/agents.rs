@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use agent::{App, TALK, Writer, door};
+use agent::{App, Before, TALK, Writer, door};
 use dispatch2::DispatchQueue;
 use engine::changes::Action;
 use engine::compose::Origin;
@@ -57,14 +57,31 @@ pub fn settle() {
     });
 }
 
-/// What Claude needs in its settings to find this app.
-pub fn setup() -> String {
+/// This program and the words that make it the agent's end of the line.
+pub fn way() -> (String, Vec<String>) {
     let program = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
     let mut words = vec![TALK.to_string()];
     if let Some(dir) = crate::option("--data") {
         words.extend(["--data".into(), dir]);
     }
+    (program, words)
+}
+
+/// What Claude needs in its settings to find this app.
+pub fn setup() -> String {
+    let (program, words) = way();
     serde_json::to_string_pretty(&json!({ "mcpServers": { "mailwoot": { "command": program, "args": words } } })).unwrap_or_default()
+}
+
+/// What the person has before them.
+pub fn before() -> Before {
+    let mut before = Before { place: "The window is closed".into(), ..Before::default() };
+    with_window(|window| {
+        let typed = window.header.typed().trim().to_string();
+        with_mails(|mails| before.place = if typed.is_empty() { mails.title(window.place()) } else { format!("Results for {typed}") });
+        (before.open, before.picked) = (window.reader.opened(), window.list.meant());
+    });
+    before
 }
 
 /// Has something done on the thread of the window, which hands its end to whoever is to say when it is over.
@@ -180,5 +197,24 @@ impl App for Mac {
             when_done(tell);
             toast::show("Agent wrote a draft. It is in Drafts, not sent.", None, 8.0);
         }).is_some()
+    }
+
+    fn is_writing(&self, marker: &str) -> Option<bool> {
+        let marker = marker.to_string();
+        there(SOON, move |tell| _ = tell.send(composer::is_writing(&marker)))
+    }
+
+    fn before(&self) -> Option<Before> {
+        there(SOON, |tell| _ = tell.send(before()))
+    }
+
+    fn sorted(&self) {
+        DispatchQueue::main().exec_async(|| {
+            with_window(|window| {
+                let (place, typed) = (window.place(), window.header.typed());
+                with_mails(|mails| mails.list_again(place, typed.trim()));
+            });
+            with_mails(crate::mails::Mails::counts);
+        });
     }
 }

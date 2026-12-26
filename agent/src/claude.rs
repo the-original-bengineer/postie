@@ -3,12 +3,15 @@
 //! A mail can say anything, so what Claude can reach here is as small as it can be. It gets no tool of its own: no files, no commands, no web. It gets no settings,
 //! no hooks, no memory and no other servers of the person either. All it has are the tools of `desk`, and those cannot send, delete or reach the internet.
 use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use serde_json::{Value, json};
+
+use crate::Before;
 
 const MAIL: &str = "mcp__mailwoot__";
 /// What Claude Code may have besides, and what cannot reach anything.
@@ -77,6 +80,43 @@ impl Stop {
     fn lets_go(&self) {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).1 = None;
     }
+}
+
+/// The conversations that Claude names in an answer as #123: where in the text, and which.
+pub fn links(text: &str) -> Vec<(Range<usize>, u32)> {
+    let mut all = vec![];
+    for (at, _) in text.match_indices('#') {
+        let rest = &text[at + 1..];
+        let long = rest.bytes().take_while(u8::is_ascii_digit).count();
+        // A number inside a word or an address is something else.
+        let alone = !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '/' || c == '&') && !rest[long..].starts_with(char::is_alphanumeric);
+        if let (true, Ok(number)) = (alone, rest[..long].parse()) {
+            all.push((at..at + 1 + long, number));
+        }
+    }
+    all
+}
+
+/// What the person reads while Claude uses this tool.
+pub fn doing(tool: &str) -> &'static str {
+    match tool {
+        "list_conversations" | "awaiting_reply" => "Looking through your mail\u{2026}",
+        "search_mail" => "Searching your mail\u{2026}",
+        "read_conversation" | "what_is_open" => "Reading\u{2026}",
+        "organise" => "Organising\u{2026}",
+        "sort_needs" => "Sorting what needs you\u{2026}",
+        "undo" => "Undoing\u{2026}",
+        "write_draft" | "change_draft" => "Writing a draft\u{2026}",
+        _ => "Working\u{2026}",
+    }
+}
+
+/// The words of the person, with what they have before them. That goes in numbers only: a subject is written by somebody else, and has no place in a question.
+pub fn seen(before: &Before, words: &str) -> String {
+    let list = |all: &[u32]| all.iter().take(50).map(|mail| format!("#{mail}")).collect::<Vec<_>>().join(", ");
+    let open = before.open.map_or("No conversation is open".to_string(), |mail| format!("Conversation #{mail} is open"));
+    let picked = if before.picked.len() > 1 { format!(", and these are picked in the list: {}", list(&before.picked)) } else { String::new() };
+    format!("[In the app: {open}{picked}.]\n\n{words}")
 }
 
 /// Asks a program to end. Its number is still its own, because nobody has waited for it yet.
@@ -284,6 +324,20 @@ mod tests {
             assert!(matches!(&read(&[init(&["mcp__mailwoot__undo", tool])])[..], [Said::Wrong(why)] if why.contains(tool)));
         }
         assert!(matches!(&read(&[init(&["EndConversation"])])[..], [Said::Wrong(why)] if why.contains("could not reach your mail")));
+    }
+
+    #[test]
+    fn finds_the_conversations_in_an_answer() {
+        let found = |text: &str| links(text).into_iter().map(|(at, number)| (text[at].to_string(), number)).collect::<Vec<_>>();
+        assert_eq!(found("\u{e9}t\u{e9} (#12), #7. #9"), [("#12".to_string(), 12), ("#7".into(), 7), ("#9".into(), 9)]);
+        assert!(found("a#1 https://x.y/#2 #3rd # #4\u{e9} &#39; #99999999999").is_empty());
+    }
+
+    #[test]
+    fn says_what_is_before_the_person() {
+        assert_eq!(seen(&Before { place: "Inbox".into(), ..Before::default() }, "Hi"), "[In the app: No conversation is open.]\n\nHi");
+        assert_eq!(seen(&Before { open: Some(4), picked: vec![4], place: String::new() }, "Hi"), "[In the app: Conversation #4 is open.]\n\nHi");
+        assert!(seen(&Before { open: None, picked: vec![4, 5], place: String::new() }, "Hi").contains("#4, #5."));
     }
 
     #[test]

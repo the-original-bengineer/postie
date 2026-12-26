@@ -2,7 +2,7 @@ Mailwoot, a native mail app for the Mac
 
 This is a changed version of Mailwoot 0.1.9 (https://github.com/blackshrub/mailwoot), made by Ben Ashby from 25 December 2026 on. It is not the
 original, and the makers of the original have no part in it. Added: agents such as Claude can work with the mail (the folder agent,
-mac/src/agents.rs, tools/mac/local.sh and AGENT.md). Changed: the name and the identifier of the app, and the places where the new parts meet the
+mac/src/agents.rs, tools/mac/local.sh and AGENT.md), a list of what needs the person, and a panel for Claude (mac/src/claude.rs). Changed: the name and the identifier of the app, and the places where the new parts meet the
 old ones. The licence is the same, GPL-3.0.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License,

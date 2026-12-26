@@ -1,6 +1,10 @@
 # Mailwoot with an agent
 
-A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use. Claude, or any other agent that speaks MCP, can work with the mail in the app while it is open.
+A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use. It adds three things to the app:
+
+- **Needs You**, a list at the top of the sidebar (`G` then `N`) with the conversations that wait for you.
+- **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
+- A way in for Claude in its own app, or any other agent that speaks MCP, while Mailwoot is open.
 
 ## What the agent can do
 
@@ -10,13 +14,30 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use. C
 | Search and read mail, and the words inside attached files | Delete mail or mark it as spam |
 | Find conversations where somebody waits for you | Unsubscribe or block |
 | Archive, label, flag, snooze, set reminders, mark as read | See Trash and Spam |
-| Write drafts, with your signature and the older mail under them | Change or delete a draft |
+| See which conversation is open and what is picked in the list | Read or change a draft that you began |
+| Sort the list Needs You | Change a draft of its own that you have edited or have open |
+| Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
 - Whatever the agent changes shows in the app with an **Undo** button, except marking as read.
 - `agent.log`, in the folder with the mail, says when the agent changed what. It has the numbers of mails and the addresses of drafts, and nothing of what a mail says.
-- It is off until you turn it on.
+- It is off until you turn it on. While it is on, any program that runs as you on this Mac can use the same way in.
 - **What the agent reads goes to the company that runs it.** With Claude that is Anthropic.
+
+## Needs You
+
+It lists what came into your Inbox in the last 30 days where somebody else wrote last. Newsletters, mailing lists and senders that take no answers are left out. This much needs no agent and nothing leaves your Mac.
+
+When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at, and at the end what waits for others. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too.
+
+## Ask Claude
+
+The panel runs the [Claude Code](https://claude.com/claude-code) on your Mac, with the account that you are signed in to there, so what you ask counts towards that account. Install it and sign in once in Terminal by typing `claude`.
+
+- It gets the tools in the table above and nothing else: no files, no commands, no web, and none of the settings, hooks or other servers that you have in Claude Code. If a later version of Claude Code brings another tool along, the panel stops before anything is asked.
+- A number such as `#123` in an answer opens that conversation.
+- Escape stops an answer. Return asks, and Option+Return begins a new line.
+- The panel forgets what was said when the app ends. Claude Code keeps a record of its conversations, with the mail that was read in them, under `~/.claude/projects`, and deletes those after 30 days unless you have set another time.
 
 ## Set it up
 
@@ -40,9 +61,9 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
 3. Open the app and add an account.
 
-4. In **Settings, General, Agent**, turn on **Let agents on this Mac work with your mail** and press **Copy Setup**.
+4. Press `Shift+Cmd+K` and **Turn On**. The same switch is in **Settings, General, Agent**. The panel works from here on.
 
-5. In the Claude desktop app, open Settings, Developer, Edit Config. Paste the setup there, or add its `mailwoot` part to the `mcpServers` that you have. Start Claude again. For Claude Code:
+5. If you also want your mail in the Claude app, press **Copy Setup** in those settings. In the Claude desktop app, open Settings, Developer, Edit Config. Paste the setup there, or add its `mailwoot` part to the `mcpServers` that you have. Start Claude again. For Claude Code:
 
    ```sh
    claude mcp add mailwoot -- "$HOME/Applications/Mailwoot Agent.app/Contents/MacOS/email" --agent
@@ -61,7 +82,7 @@ cargo run --release -p email-mac -- --data ~/mailwoot-sample
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, and `desk.rs` does the work. `mac/src/agents.rs` carries out changes the way a click does. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You, and `claude.rs` runs Claude Code for the panel. `mac/src/agents.rs` carries out changes the way a click does, and `mac/src/claude.rs` is the panel. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 ```sh
 cargo test -p agent

@@ -5,6 +5,7 @@ mod blank;
 mod bulk;
 mod button;
 mod capsule;
+mod claude;
 mod composer;
 mod crowd;
 mod deed;
@@ -213,6 +214,7 @@ impl Window {
             Folder::Trash => nothing(|i| &i.trash, "Trash Is Empty", if gmail { "Gmail deletes mail in Trash after 30 days." } else { "Your mail service deletes mail in Trash after some time." }),
             Folder::Sent => nothing(|i| &i.sent, "No Sent Mail", "Mail that you send is listed here."),
             Folder::Subscriptions => nothing(|i| &i.lists, "No Subscriptions", "Mail that you can unsubscribe from is listed here. It stays in your Inbox as well."),
+            Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
         }
     }
@@ -1115,6 +1117,7 @@ define_class!(
             // Windows close while the program goes away, and whatever hears of that would ask for things that are gone.
             // SAFETY: the delegate watches from its first moment on.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(self) };
+            claude::end();
             drafts::leave();
             update::install();
             if RESTARTS.get() && !quiet::open_again() {
@@ -1616,6 +1619,7 @@ pub fn redraw() {
     });
     composer::arrange();
     reader::all().iter().for_each(|reader| reader.redress());
+    claude::dress();
 }
 
 /// Puts the window on the screen. macOS takes a tenth of a second to get an app going, so this happens before that and not after it.
@@ -1922,7 +1926,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -1963,6 +1967,8 @@ pub fn menu() {
                             What::Refresh => "arrow.clockwise",
                             What::Search => "text.magnifyingglass",
                             What::Step(by) | What::Hit(by) => if by < 0 { "chevron.up" } else { "chevron.down" },
+                            What::Claude => "sparkles",
+                            What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Inbox) => "tray.2",
                             What::Go(Folder::Unread) => "envelope.badge",
                             _ => "paperplane",

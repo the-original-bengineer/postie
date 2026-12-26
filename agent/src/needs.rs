@@ -1,7 +1,7 @@
 //! What needs the person: the conversations of the last weeks in the Inbox where somebody else wrote last and could be answered. That much is known
 //! without any agent. An agent that has read them can say more: whether an answer or a decision is wanted, who is waited for, what can be left alone,
 //! and why. What it says holds until the next mail of the conversation.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -170,6 +170,8 @@ impl Needs {
         filter.since = now.saturating_sub(LATELY);
         let inbox = index.place(&filter);
         let mut found = vec![];
+        // Where each mail has a row of its own, a conversation still comes once.
+        let mut seen = HashSet::new();
         let mut known = HashMap::with_capacity(inbox.len());
         for row in inbox {
             let key = (row.mail, row.count, row.flags);
@@ -183,7 +185,7 @@ impl Needs {
             known.insert(key, about);
             let Some((mail, may)) = about else { continue };
             let group = notes.of(mail, index.date(mail)).map(|note| note.group);
-            if group.map_or(may, |group| group != Group::Nothing) {
+            if group.map_or(may, |group| group != Group::Nothing) && seen.insert(mail) {
                 found.push((group, Row { mail, ..row }));
             }
         }

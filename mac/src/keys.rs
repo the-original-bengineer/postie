@@ -40,6 +40,8 @@ pub enum What {
     Select(Option<(u16, bool)>),
     None,
     Go(Folder),
+    /// The panel of Claude.
+    Claude,
     /// In the window for writing, by the name of the method there.
     Write(&'static str),
 }
@@ -69,11 +71,12 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 61] = [
+pub const KEYS: [Key; 63] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
     key("Application", "Check for Mail", "shift+cmd+n", What::Refresh),
+    key("Application", "Ask Claude", "shift+cmd+k", What::Claude),
     key("Application", "Keyboard Shortcuts", "?", What::Keys),
     key("Actions", "Reply", "r,cmd+r", What::Deed(Deed::Reply)),
     key("Actions", "Reply All", "a,shift+cmd+r", What::Deed(Deed::ReplyAll)),
@@ -126,6 +129,7 @@ pub const KEYS: [Key; 61] = [
     key("Selection", "Select all flagged conversations", "* s", What::Select(Some((FLAGGED, true)))),
     key("Selection", "Select all unflagged conversations", "* t", What::Select(Some((FLAGGED, false)))),
     key("Go to", "Go to Inbox", "g i", What::Go(Folder::Inbox)),
+    key("Go to", "Go to Needs You", "g n", What::Go(Folder::Needs)),
     key("Go to", "Go to Flagged", "g s", What::Go(Folder::Flagged)),
     key("Go to", "Go to Sent", "g t", What::Go(Folder::Sent)),
     key("Go to", "Go to Drafts", "g d", What::Go(Folder::Drafts)),
@@ -322,6 +326,7 @@ pub fn run(what: What) {
         What::Page(by) => crate::reader::with_front(|reader| turn(&reader.paper, by)),
         What::Leaf(by) => with_window(|w| turn(&w.list, by)),
         What::Hit(by) => crate::reader::with_front(|reader| reader.seek_next(by)),
+        What::Claude => crate::claude::toggle(),
         What::Keys => {
             if let Some(mtm) = MainThreadMarker::new() {
                 // SAFETY: the delegate has this method, and it takes any sender or none.

@@ -39,6 +39,8 @@ pub enum Do {
     Sidebar,
     /// From the mail that lies over the list to the list.
     Back,
+    /// Opens the panel of Claude, or closes it.
+    Claude,
 }
 
 #[derive(Default)]
@@ -219,6 +221,7 @@ impl Header {
     pub fn run(&self, does: Do) {
         match does {
             Do::Compose => composer::open(Start::New),
+            Do::Claude => crate::claude::toggle(),
             Do::Back => crate::with_window(|w| _ = w.back_to_list()),
             Do::Refresh => crate::with_mails(|mails| mails.tell(engine::worker::Event::Check)),
             Do::Deed(deed) => deed::run(deed, &self.mails()),

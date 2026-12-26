@@ -213,6 +213,15 @@ fn find(marker: &str) -> Option<Rc<Sheet>> {
     OPEN.with_borrow(|all| all.iter().find(|sheet| *sheet.marker.borrow() == marker).cloned())
 }
 
+/// Whether the person has the draft with this marker open, under its marker or as the mail that it was opened from.
+pub fn is_writing(marker: &str) -> bool {
+    let mut old = vec![];
+    OPEN.with_borrow(|all| old.extend(all.iter().filter(|sheet| sheet.old.get()).map(|sheet| sheet.quoted.get())));
+    let mut is_old = false;
+    with_mails(|mails| is_old = old.iter().any(|mail| mails.marker_of(*mail) == marker));
+    is_old || find(marker).is_some()
+}
+
 /// The mail with this marker has left.
 pub fn sent(marker: &str) {
     if let Some(sheet) = find(marker) {

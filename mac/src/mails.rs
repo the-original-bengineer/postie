@@ -39,6 +39,8 @@ use engine::worker::{Around, Doing, Event, Tell, Worker};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
+use agent::needs::{self, Needs};
+
 use crate::crowd::Crowd;
 use crate::{net, quiet, settings};
 
@@ -144,6 +146,8 @@ pub struct Mails {
     number: Cell<u64>,
     /// The list shows drafts.
     among_drafts: Cell<bool>,
+    /// It shows what needs the person, with what an agent said about each.
+    among_needs: Cell<bool>,
     /// What the first list looked like when the program last ran.
     first: Cell<Option<(Found, Unread)>>,
     /// When a page of Google was opened in the browser. Only this program can take its answer.
@@ -347,7 +351,7 @@ impl Mails {
                 let damaged = is_damaged(&trouble.to_string());
                 DispatchQueue::main().exec_async(move || crate::unreadable(damaged));
             })?;
-        Ok(Self { accounts: RefCell::new(accounts), kept_labels: RefCell::default(), logos: RefCell::default(), fetched: RefCell::default(), dir, store, ask, events, answers, aside: RefCell::default(), number: Cell::new(0), among_drafts: Cell::new(false), first: Cell::new(kept), signing_in: Cell::new(None) })
+        Ok(Self { accounts: RefCell::new(accounts), kept_labels: RefCell::default(), logos: RefCell::default(), fetched: RefCell::default(), dir, store, ask, events, answers, aside: RefCell::default(), number: Cell::new(0), among_drafts: Cell::new(false), among_needs: Cell::new(false), first: Cell::new(kept), signing_in: Cell::new(None) })
     }
 
     /// Whether this copy of the program is known to Microsoft.
@@ -609,6 +613,7 @@ impl Mails {
 
     /// The same list as the last one, whose rows may look different now. What is open and what is on the screen stay.
     pub fn list_again(&self, place: Place, text: &str) {
+        self.among_needs.set(place.folder == Folder::Needs && text.trim().is_empty());
         self.among_drafts.set(if text.trim().is_empty() { place.folder == Folder::Drafts } else { text.contains("in:draft") });
         self.send(Ask::List { number: self.number.get(), place, text: text.into() });
     }
@@ -688,6 +693,12 @@ impl Mails {
             line.stuck = self.store.hangs(mail.account, mail.thread).unwrap_or(false);
             line.flags = self.meant_by(&row);
         }
+        if self.among_needs.get()
+            && let Some((mail, _)) = mails.iter().find(|(mail, _)| mail.id == row.mail)
+            && let Some(note) = needs::notes(&self.dir).of(mail.id, mail.date)
+        {
+            line.preview = if note.why.is_empty() { note.group.title().into() } else { format!("{}: {}", note.group.title(), note.why) };
+        }
         if settings::with(|settings| settings.show_important) && let Some(label) = self.important_label(line.account) {
             line.important = mails.iter().any(|(mail, _)| self.store.labels_of(mail.id).is_ok_and(|labels| labels.contains(&label)));
         }
@@ -739,6 +750,10 @@ impl Mails {
     pub fn conversation(&self, mail: u32) -> Option<(u16, Vec<u32>)> {
         let mails = self.around(mail);
         Some((mails.first()?.0.account, mails.iter().map(|(mail, _)| mail.id).collect()))
+    }
+
+    pub fn is_in_inbox(&self, mail: u32) -> bool {
+        self.around(mail).iter().any(|(mail, _)| mail.flags & INBOX != 0 && mail.flags & (TRASH | SPAM) == 0)
     }
 
     /// Reads again who is who in the person's mail, beside everything else.
@@ -1038,6 +1053,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
     let (mut shown, mut counted) = (Arc::<Vec<Row>>::default(), Unread::default());
     let mut top = vec![];
     let mut watched = None;
+    let mut needed = Needs::default();
     // Conversations that were read while the list was open.
     let mut read = HashSet::new();
     // And the ones among them that stood at the top, because they had been put off.
@@ -1147,7 +1163,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Tell(Tell::Doing(doing)) => answer.send(Answer::Doing(doing))?,
                 Ask::Tell(Tell::Brought(brought)) => answer.send(Answer::Brought(brought))?,
                 Ask::Read(place) => {
-                    let threads = index.place(&place.folder.filter(place.account, when::midnight(when::now(), 0)));
+                    let threads = if place.folder == Folder::Needs {
+                        needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?
+                    } else {
+                        index.place(&place.folder.filter(place.account, when::midnight(when::now(), 0)))
+                    };
                     let mut unread = vec![];
                     for row in threads.iter().filter(|row| row.flags & UNREAD != 0) {
                         if apart {
@@ -1199,9 +1219,13 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 place: &|name| Folder::named(name).map(|folder| folder.filter(place.account, today)),
             };
             let hits = if text.is_empty() { None } else { search(&text, &mut index, open_words(&mut words, dir)?, &context, &mut sure, &|mail, body| store.read(mail, body).unwrap_or_default(), if is_left { NEXT_LOOK } else { FIRST_LOOK }) };
-            let Hits { mut rows, mut alike, marks, is_left: left } = hits.unwrap_or_else(|| Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() });
+            let Hits { mut rows, mut alike, marks, is_left: left } = match hits {
+                Some(hits) => hits,
+                None if place.folder == Folder::Needs => Hits { rows: needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
+                None => Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() },
+            };
             // As in Edison, a mail that was just read stays among the unread ones until the person leaves the list.
-            for row in shown.iter().filter(|row| read.contains(&row.thread)) {
+            for row in shown.iter().filter(|row| place.folder != Folder::Needs && read.contains(&row.thread)) {
                 if place_of(*row, &rows).is_none() {
                     let end = alike.as_ref().map_or(rows.len(), |(from, _)| *from);
                     let at = rows[..end].iter().position(|other| other.flags & (PINNED | BACK) == 0 && index.date(other.mail) <= index.date(row.mail)).unwrap_or(end);
@@ -1211,7 +1235,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     rows.insert(at, Row { flags: row.flags & !UNREAD, ..*row });
                 }
             }
-            if text.is_empty() && !matches!(place.folder, Folder::Trash | Folder::Spam | Folder::Drafts) {
+            if text.is_empty() && !matches!(place.folder, Folder::Trash | Folder::Spam | Folder::Drafts | Folder::Needs) {
                 put_first(&mut rows, |thread| risen.contains(&thread));
             }
             let rows = Arc::new(rows);
@@ -1248,6 +1272,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
             if counts || now != counted {
                 counted = now.clone();
                 answer.send(Answer::Counts(now))?;
+                tell_window();
+            }
+            // The first time this reads the last month of the Inbox, so nothing waits for it.
+            if needs::counted(needed.many(&store, &mut index, &needs::notes(dir), when::now())?) {
+                answer.send(Answer::Counts(counted.clone()))?;
                 tell_window();
             }
         }

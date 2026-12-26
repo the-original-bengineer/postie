@@ -1,5 +1,5 @@
 //! Where the mail stands: at the right of the list, under it, or over it.
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 
 use block2::RcBlock;
@@ -104,6 +104,8 @@ const LIST: (f64, f64) = (320.0, 640.0);
 /// The mail beside the list, and what stands beside the sidebar otherwise. The panes and the lines between them fill the smallest window.
 const MAIL: f64 = 376.0;
 const REST: f64 = 560.0;
+/// The panel at the right edge while it is open.
+const ASIDE: (f64, f64) = (290.0, 520.0);
 /// The smallest window in the usual size of the interface.
 const SMALLEST: (f64, f64) = (900.0, 500.0);
 
@@ -111,7 +113,8 @@ const SMALLEST: (f64, f64) = (900.0, 500.0);
 pub fn hold(window: &NSWindow) {
     let screen = window.screen().or_else(|| NSScreen::mainScreen(window.mtm())).map(|screen| screen.visibleFrame());
     let room = screen.map_or(NSSize::new(f64::INFINITY, f64::INFINITY), |area| area.size);
-    let least = NSSize::new(grown(SMALLEST.0).min(room.width.max(SMALLEST.0)).round(), grown(SMALLEST.1).min(room.height.max(SMALLEST.1)).round());
+    let aside = if crate::claude::is_open() { ASIDE.0 } else { 0.0 };
+    let least = NSSize::new((grown(SMALLEST.0) + aside).min(room.width.max(SMALLEST.0)).round(), grown(SMALLEST.1).min(room.height.max(SMALLEST.1)).round());
     if window.minSize() != least {
         window.setMinSize(least);
     }
@@ -140,6 +143,8 @@ pub struct Panes {
     inner: OnceCell<Retained<NSSplitViewController>>,
     list: (Retained<NSViewController>, Retained<Root>),
     mail: (Retained<NSViewController>, Retained<Root>),
+    /// What stands at the right of everything, while it does.
+    aside: RefCell<Option<Retained<NSViewController>>>,
     now: Cell<Kind>,
     /// The sheet under the mail. Made when the look of paper is wanted for the first time.
     leaf: OnceCell<Retained<Leaf>>,
@@ -168,6 +173,13 @@ fn listing(view: &NSViewController) -> Retained<NSSplitViewItem> {
     NSSplitViewItem::contentListWithViewController(view)
 }
 
+/// Room for what stands at the right of everything. When the window changes its size the mail gives and takes, and this stays.
+fn last(view: &NSViewController) -> Retained<NSSplitViewItem> {
+    let item = item(content, view, ASIDE.0, Some(ASIDE.1));
+    item.setHoldingPriority(255.0);
+    item
+}
+
 impl Panes {
     pub fn new(
         mtm: MainThreadMarker, side: &NSViewController, list: (Retained<NSViewController>, Retained<Root>), mail: (Retained<NSViewController>, Retained<Root>), trial: bool,
@@ -176,7 +188,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, aside: RefCell::new(None), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
         this.arrange(kind());
         this
     }
@@ -217,7 +229,26 @@ impl Panes {
             }
             Kind::Off => outer.addSplitViewItem(&item(content, list, grown(REST), None)),
         }
+        if let Some(aside) = &*self.aside.borrow() {
+            outer.addSplitViewItem(&last(aside));
+        }
         self.now.set(kind);
+    }
+
+    /// Puts something at the right of everything, or takes it away again. Without it all is as if there had never been anything.
+    pub fn beside(&self, view: Option<Retained<NSViewController>>) {
+        // Else the others would lose the widths that the person gave them without it.
+        self.split().setAutosaveName(None);
+        if self.aside.take().is_some() && let Some(old) = self.outer.splitViewItems().lastObject() {
+            self.outer.removeSplitViewItem(&old);
+        }
+        if let Some(view) = &view {
+            self.outer.addSplitViewItem(&last(view));
+        }
+        *self.aside.borrow_mut() = view;
+        self.split().layoutSubtreeIfNeeded();
+        self.measure();
+        self.dress();
     }
 
     /// Lays the mail on a sheet of its own in the look of paper, or edge to edge. While nothing is open there is no sheet either.
@@ -292,11 +323,14 @@ impl Panes {
         let wide = if (grown(SIDE.0)..=grown(SIDE.1)).contains(&wide) { wide } else { sidebar::WIDTH };
         let names = match self.now.get() { Kind::Right => ["mail", ""], Kind::Bottom => ["mail wide", "mail under"], Kind::Off => ["mail wide", ""] };
         let inner = self.inner.get().filter(|_| self.now.get() == Kind::Bottom).map(|inner| inner.splitView());
-        for (split, name) in [(Some(self.split()), names[0]), (inner, names[1])] {
+        // With one pane more the others have other widths, and those are kept by themselves.
+        let aside = self.aside.borrow().is_some();
+        for (split, name, more) in [(Some(self.split()), names[0], aside), (inner, names[1], false)] {
             let Some(split) = split else { continue };
+            let saved = if more { format!("{name} aside") } else { name.to_string() };
             // Else it would write the room of these panes down under the name of the ones before.
             split.setAutosaveName(None);
-            if !kept(name) {
+            if !kept(&saved) {
                 split.window().inspect(|window| window.layoutIfNeeded());
                 crate::measure::mark("laid out");
                 if name == "mail under" {
@@ -306,10 +340,14 @@ impl Panes {
                     if name == "mail" {
                         split.setPosition_ofDividerAtIndex(wide + (list::WIDTH * zoom()).max(LIST.0), 1);
                     }
+                    if more {
+                        let last = split.arrangedSubviews().count() as isize - 2;
+                        split.setPosition_ofDividerAtIndex(split.bounds().size.width - ASIDE.0 - 50.0, last);
+                    }
                 }
             }
             if !self.trial {
-                split.setAutosaveName(Some(&NSString::from_str(name)));
+                split.setAutosaveName(Some(&NSString::from_str(&saved)));
             }
         }
     }
@@ -318,7 +356,7 @@ impl Panes {
     pub fn stretch(&self, by: f64) {
         let (split, items) = (self.split(), self.outer.splitViewItems().to_vec());
         let panes = split.arrangedSubviews().to_vec();
-        if let Some(rest) = items.last() {
+        if let Some(rest) = items.iter().rev().nth(usize::from(self.aside.borrow().is_some())) {
             rest.setMinimumThickness(grown(if self.now.get() == Kind::Right { MAIL } else { REST }));
         }
         let mut end = 0.0;

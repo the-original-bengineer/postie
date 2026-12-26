@@ -33,6 +33,7 @@ const LEAST: f64 = 140.0;
 /// The room for the name of the place where the list goes on under the buttons of the mail.
 const TITLE: f64 = 230.0;
 pub const SEARCH: &str = "Search all mail";
+pub const CLAUDE: &str = "Ask Claude";
 
 #[derive(Default)]
 pub struct WordsState(RefCell<(String, String)>);
@@ -333,7 +334,7 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
                 header.run(does);
             }
         });
-        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back);
+        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude);
         button.is_off(needs);
         pill.addSubview(&button);
         all.push((needs, button));
@@ -353,7 +354,7 @@ impl Strip {
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let side = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
-        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose)]);
+        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
             pill(&[("Mark as Spam", Do::Deed(Deed::Spam), |i| &i.spam), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
             pill(&[("Reply", Do::Deed(Deed::Reply), |i| &i.reply), ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all), ("Forward", Do::Deed(Deed::Forward), |i| &i.forward)]),
@@ -402,7 +403,9 @@ impl Strip {
         let (mut over, wide_list) = (false, state.list.frame().size.width - 2.0 * EDGE);
         crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some());
         // Where the mail stands under the list or over it, its buttons follow those of the list.
-        let mail = there.get(2).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
+        // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
+        let beside = panes::kind() == panes::Kind::Right;
+        let mail = there.get(2).filter(|_| beside).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
         let put = |view: &NSView, x: f64| view.setFrameOrigin(NSPoint::new((x - EDGE).round(), (y - EDGE).round()));
@@ -422,7 +425,7 @@ impl Strip {
             x += wide(pill) + 7.0;
             ends.push(x);
         }
-        let right = size.width - 8.0;
+        let right = there.last().filter(|_| crate::claude::is_open()).map_or(size.width, |aside| aside.frame().origin.x) - 8.0;
         let room = right - x;
         let field = if state.search.ivars().active.get() {
             room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0)
@@ -442,7 +445,7 @@ impl Strip {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));
-        state.line.setHidden(there.len() < 3 || settings::is_paper());
+        state.line.setHidden(!beside || there.len() < 3 || settings::is_paper());
         CATransaction::commit();
     }
 
