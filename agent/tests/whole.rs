@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent::{App, Writer, door, talk};
+use agent::claude::{self, Question, Said, Stop};
+use agent::needs::{self, Group, Needs};
+use agent::{App, Before, Writer, door, talk};
 use engine::changes::{Action, Undo};
-use engine::compose::Origin;
+use engine::compose::{Letter, Origin};
 use engine::index::{DRAFT, FLAGGED, GONE, INBOX, LIST, SENT, SPAM, TRASH, UNREAD};
 use engine::outbox::Written;
 use engine::place::Folder;
@@ -25,6 +27,9 @@ struct Fake {
     undo: Mutex<Vec<Undo>>,
     drafts: Mutex<Vec<String>>,
     count: AtomicU32,
+    before: Mutex<Before>,
+    writing: AtomicBool,
+    sorted: AtomicU32,
 }
 
 fn now() -> i64 {
@@ -81,6 +86,18 @@ impl App for Fake {
         store.show(id, paper.from, now()).unwrap();
         true
     }
+
+    fn is_writing(&self, _: &str) -> Option<bool> {
+        Some(self.writing.load(Ordering::Relaxed))
+    }
+
+    fn before(&self) -> Option<Before> {
+        Some(self.before.lock().unwrap().clone())
+    }
+
+    fn sorted(&self) {
+        self.sorted.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 struct Trial {
@@ -89,11 +106,15 @@ struct Trial {
 
 impl Trial {
     fn new(name: &str) -> Self {
+        Self::of(name, 600)
+    }
+
+    fn of(name: &str, count: usize) -> Self {
         let dir = std::env::temp_dir().join(format!("agent-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        sample::fill(&dir, 600, when::now()).unwrap();
+        sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into() });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -120,7 +141,7 @@ impl Trial {
     /// Mails with this flag and none of the others.
     fn with(&self, all: u16, none: u16) -> Vec<u32> {
         let store = self.app.store.lock().unwrap();
-        (0..=600).filter(|mail| store.mail(*mail).is_ok_and(|mail| mail.flags & all == all && mail.flags & none == 0)).collect()
+        (0..=700).filter(|mail| store.mail(*mail).is_ok_and(|mail| mail.flags & all == all && mail.flags & none == 0)).collect()
     }
 }
 
@@ -139,7 +160,7 @@ fn speaks_the_protocol() {
     assert_eq!((&said[0]["result"]["protocolVersion"], &said[1]), (&json!("2025-06-18"), &json!({ "jsonrpc": "2.0", "id": "a", "result": {} })));
     assert_eq!(trial.say(&[hello("1999-01-01")])[0]["result"]["protocolVersion"], "2025-11-25");
     let tools = said[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "organise", "undo", "write_draft"]);
+    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "what_is_open", "sort_needs", "organise", "undo", "write_draft", "change_draft"]);
     // What an agent is told it may do and what the desk lets through are the same.
     let organise = tools.iter().find(|tool| tool["name"] == "organise").unwrap();
     assert_eq!(organise["inputSchema"]["properties"]["action"]["enum"], json!(agent::desk::ALLOWED));
@@ -272,6 +293,149 @@ fn writes_drafts_that_stay() {
     let _ = new(json!({ "account": account, "to": ["ana@post.example"], "subject": "Boxes\r\nBcc: spy@bad.example", "body": "Hi" }));
     let _ = new(json!({ "account": account, "to": ["ana@post.example\r\nBcc: spy@bad.example"], "subject": "Boxes", "body": "Hi" }));
     assert!(trial.app.drafts.lock().unwrap().iter().all(|raw| !raw.lines().any(|line| line.to_ascii_lowercase().starts_with("bcc:"))));
+}
+
+#[test]
+fn changes_only_drafts_of_its_own() {
+    let trial = Trial::new("changes");
+    let waits = trial.call("awaiting_reply", json!({ "days": 90 })).unwrap()["conversations"][0].clone();
+    let first = trial.call("write_draft", json!({ "reply_to": waits["mail"], "body": "Hello,\n\nThursday suits me, and here is much more about it." })).unwrap();
+    let drafts = || trial.with(DRAFT, TRASH).len();
+    let many = drafts();
+    let second = trial.call("change_draft", json!({ "mail": first["mail"], "body": "Thursday it is." })).unwrap();
+    assert_eq!((drafts(), &second["to"], &second["subject"]), (many, &first["to"], &first["subject"]), "one draft, to the same people");
+    let raws = trial.app.drafts.lock().unwrap().clone();
+    let line = |raw: &str, name: &str| raw.lines().find(|line| line.starts_with(name)).unwrap_or_default().to_string();
+    assert_eq!((line(&raws[0], "Message-ID:"), line(&raws[0], "In-Reply-To:")), (line(&raws[1], "Message-ID:"), line(&raws[1], "In-Reply-To:")));
+    let read = trial.call("read_conversation", json!({ "mail": waits["mail"] })).unwrap();
+    let text = read["mails"].as_array().unwrap().iter().find(|one| one["mail"] == second["mail"]).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with("Thursday it is.") && !text.contains("much more") && text.contains("Ben, Northlane"), "{text}");
+
+    // The person has it open, then has changed it.
+    trial.app.writing.store(true, Ordering::Relaxed);
+    assert!(trial.call("change_draft", json!({ "mail": second["mail"], "body": "Friday." })).unwrap_err().contains("open right now"));
+    trial.app.writing.store(false, Ordering::Relaxed);
+    let marker = trial.app.store.lock().unwrap().marker_of(second["mail"].as_u64().unwrap() as u32).unwrap().unwrap();
+    let account = trial.app.store.lock().unwrap().mail(second["mail"].as_u64().unwrap() as u32).unwrap().account;
+    let raw = Letter { from: "ben@northlane.example".into(), to: "ana@post.example".into(), subject: "Boxes".into(), html: "<div>Thursday it is, my own words.</div>".into(), ..Letter::default() }.raw(&marker, when::now());
+    trial.app.draft(Paper { account, marker, raw, thread: None, old: true, from: Some(second["mail"].as_u64().unwrap() as u32), remind: 0 });
+    let theirs = trial.with(DRAFT, TRASH).into_iter().find(|mail| trial.app.store.lock().unwrap().body(*mail).unwrap().is_some_and(|body| body.contains("my own words"))).unwrap();
+    assert!(trial.call("change_draft", json!({ "mail": theirs, "body": "Friday." })).unwrap_err().contains("theirs now"));
+    // One that no agent wrote, and one that is no draft.
+    if let Some(other) = trial.with(DRAFT, TRASH).into_iter().find(|mail| *mail != theirs) {
+        assert!(trial.call("change_draft", json!({ "mail": other, "body": "Friday." })).unwrap_err().contains("agent wrote"));
+    }
+    assert!(trial.call("change_draft", json!({ "mail": waits["mail"], "body": "Friday." })).unwrap_err().contains("no draft"));
+    assert!(!std::fs::read_to_string(trial.app.dir.join("agent-drafts.json")).unwrap().contains("Thursday"), "the text itself is not written down");
+}
+
+#[test]
+fn knows_what_is_open() {
+    let trial = Trial::new("open");
+    assert_eq!(trial.call("what_is_open", json!({})).unwrap()["open"], Value::Null);
+    let rows = trial.call("list_conversations", json!({ "limit": 3 })).unwrap()["conversations"].clone();
+    let mails: Vec<u32> = rows.as_array().unwrap().iter().map(|row| row["mail"].as_u64().unwrap() as u32).collect();
+    *trial.app.before.lock().unwrap() = Before { open: Some(mails[0]), picked: mails.clone(), place: "All Inboxes".into() };
+    let open = trial.call("what_is_open", json!({})).unwrap();
+    assert!(open["open"]["mails"].as_array().unwrap().iter().any(|one| one["mail"] == mails[0]) && open["picked"] == json!(mails) && open["list"] == "All Inboxes", "{open}");
+    trial.app.before.lock().unwrap().open = Some(trial.with(TRASH, 0)[0]);
+    assert!(trial.call("what_is_open", json!({})).unwrap()["open"].as_str().unwrap().contains("not open to agents"));
+}
+
+#[test]
+fn sorts_what_needs_the_person() {
+    let trial = Trial::of("needs", 150);
+    let list = || trial.call("list_conversations", json!({ "folder": "needs_you", "limit": 100 })).unwrap()["conversations"].as_array().unwrap().clone();
+    let count = || {
+        let store = trial.app.store.lock().unwrap();
+        Needs::default().many(&store, &mut store.load(false).unwrap(), &needs::notes(&trial.app.dir), when::now()).unwrap()
+    };
+    let before = list();
+    assert!(before.len() >= 5 && before.len() < 100 && count() as usize == before.len(), "{}", before.len());
+    for row in &before {
+        assert!(trial.flags(&row["mail"]) & (SENT | DRAFT | LIST) == 0 && row["in_inbox"] == true, "{row}");
+    }
+    let mail = |n: usize| before[n]["mail"].clone();
+    let done = trial.call("sort_needs", json!({ "conversations": [
+        { "mail": mail(4), "group": "reply", "why": "Laura needs the final   size\nby Thursday" }, { "mail": mail(3), "group": "decide", "why": "Two offers" },
+        { "mail": mail(2), "group": "nothing", "why": "Only for information" }, { "mail": mail(1), "group": "waiting", "why": "Ana sends the plan" },
+    ] })).unwrap();
+    assert!(done["done"].as_str().unwrap().starts_with("4 sorted") && trial.app.sorted.load(Ordering::Relaxed) == 1);
+    let after = list();
+    assert_eq!((&after[0]["mail"], &after[0]["why"]), (&mail(4), &json!("Laura needs the final size by Thursday")));
+    assert_eq!((&after[1]["mail"], &after[1]["group"]), (&mail(3), &json!("decide")));
+    assert_eq!((&after[after.len() - 1]["mail"], after.len()), (&mail(1), before.len() - 1), "what waits for others comes last, and what needs nothing is gone");
+    assert_eq!(count() as usize, before.len() - 2);
+    assert!(trial.flags(&mail(2)) & INBOX != 0, "it stays in the Inbox");
+
+    // What the person puts away is gone from here as well, whatever was said about it.
+    trial.call("organise", json!({ "mails": [mail(4)], "action": "archive" })).unwrap();
+    assert!(list().iter().all(|row| row["mail"] != mail(4)));
+    // An own mail that nobody has answered can wait here.
+    let sent = trial.call("awaiting_reply", json!({ "whose": "theirs", "days": 90 })).unwrap()["conversations"].as_array().unwrap().clone();
+    assert!(!sent.is_empty() && sent.iter().all(|row| trial.flags(&row["mail"]) & SENT != 0));
+    trial.call("sort_needs", json!({ "conversations": [{ "mail": sent[0]["mail"], "group": "waiting", "why": "No answer yet" }] })).unwrap();
+    assert!(list().iter().any(|row| row["mail"] == sent[0]["mail"] && row["group"] == "waiting"));
+
+    // It is still there after a restart: read from the file and not from memory.
+    let kept: Value = serde_json::from_slice(&std::fs::read(trial.app.dir.join("needs.json")).unwrap()).unwrap();
+    assert_eq!(kept.as_array().unwrap().len(), 5);
+    assert_eq!(Group::ALL.len(), 4);
+    for wrong in [json!([]), json!([{ "mail": mail(0) }]), json!([{ "mail": mail(0), "group": "later", "why": "" }]), json!([{ "mail": 999_999, "group": "reply", "why": "" }]), json!([{ "mail": mail(0), "group": "reply", "why": "a" }, 7])] {
+        assert!(trial.call("sort_needs", json!({ "conversations": wrong })).is_err());
+    }
+}
+
+/// A program that stands where Claude Code would, and does this.
+fn stand_in(trial: &Trial, does: &str) -> Question {
+    use std::os::unix::fs::PermissionsExt;
+    let program = trial.app.dir.join(format!("claude-{}", trial.app.count.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&program, format!("#!/bin/sh\n{does}\n")).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Question { program, at: trial.app.dir.join("claude"), app: ("/app".into(), vec!["--agent".into()]), session: None, text: "What needs me?".into() }
+}
+
+#[test]
+fn asks_claude_and_ends_it() {
+    let trial = Trial::new("claude");
+    let ask = |question: &Question| {
+        let mut all = vec![];
+        claude::ask(question, &Stop::default(), |said| all.push(said));
+        all
+    };
+    const BEGIN: &str = r#"echo '{"type":"system","subtype":"init","session_id":"s","tools":["mcp__mailwoot__undo"]}'"#;
+    // The question comes in through the standard input and not in the words, which every program can see.
+    let said = ask(&stand_in(&trial, &format!(r#"{BEGIN}
+        case "$*" in *"What needs me"*) exit 1;; esac
+        q=$(cat); echo "{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"You asked: $q\"}}""#)));
+    assert_eq!(said, [Said::Began("s".into()), Said::Text("You asked: What needs me?".into()), Said::Done]);
+    let mut again = stand_in(&trial, &format!(r#"{BEGIN}
+        cat > /dev/null; echo "{{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"$(echo "$*" | grep -o 'resume.*')\"}}""#));
+    again.session = Some("s-9".into());
+    assert_eq!(ask(&again)[1], Said::Text("resume s-9".into()));
+    // It breaks, it is not there, and it grumbles much before it does.
+    assert!(matches!(&ask(&stand_in(&trial, "cat > /dev/null; echo 'no such option' >&2; exit 2"))[..], [Said::Wrong(why)] if why.contains("no such option")));
+    assert!(matches!(&ask(&Question { program: "/nowhere/claude".into(), ..stand_in(&trial, "") })[..], [Said::Wrong(why)] if why.contains("could not be started")));
+    assert_eq!(ask(&stand_in(&trial, &format!("head -c 300000 /dev/zero | tr '\\0' 'x' >&2; {BEGIN}; cat > /dev/null; echo '{{\"type\":\"result\",\"result\":\"ok\"}}'"))).last(), Some(&Said::Done));
+    // It has more than the mail, so it ends before it can do anything.
+    let since = std::time::Instant::now();
+    let said = ask(&stand_in(&trial, r#"echo '{"type":"system","subtype":"init","session_id":"s","tools":["mcp__mailwoot__undo","Bash"]}'; exec sleep 30"#));
+    assert!(matches!(&said[..], [Said::Wrong(why)] if why.contains("Bash")) && since.elapsed().as_secs() < 10);
+
+    // The person stops it, during its answer and before it began.
+    let (stop, question) = (Stop::default(), stand_in(&trial, &format!("{BEGIN}; exec sleep 30")));
+    let (other, since) = (stop.clone(), std::time::Instant::now());
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        other.now();
+    });
+    let mut said = vec![];
+    claude::ask(&question, &stop, |one| said.push(one));
+    late.join().unwrap();
+    assert!(said == [Said::Began("s".into())] && since.elapsed().as_secs() < 10, "{said:?}");
+    said.clear();
+    claude::ask(&question, &stop, |one| said.push(one));
+    assert!(said.is_empty() && since.elapsed().as_secs() < 10);
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub fn all() -> Value {
         tool(
             "list_conversations", "List a folder", "The conversations in a folder, newest first, each with its newest mail.",
             json!({
-                "folder": { "type": "string", "description": "inbox, today, unread, flagged, pinned, snoozed, drafts, sent, subscriptions, or the name of a label together with its account. inbox if left out." },
+                "folder": { "type": "string", "description": "inbox, today, unread, flagged, pinned, snoozed, drafts, sent, subscriptions, needs_you, or the name of a label together with its account. inbox if left out. needs_you also says what was noted with sort_needs." },
                 "account": account, "limit": limit,
             }),
             &[], true,
@@ -48,8 +48,27 @@ pub fn all() -> Value {
         tool(
             "awaiting_reply", "Find what needs a reply",
             "Conversations in the Inbox where somebody else wrote last. Newsletters and senders that take no answers are left out. Whether a reply is really needed is for you to judge by reading them. has_draft says that an answer was begun.",
-            json!({ "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "How far back to look. 14 if left out." }, "account": account, "limit": limit }),
+            json!({
+                "whose": { "type": "string", "enum": ["mine", "theirs"], "description": "mine: somebody waits for the person. theirs: the person wrote last and nobody has answered yet. mine if left out." },
+                "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "How far back to look. 14 if left out." }, "account": account, "limit": limit,
+            }),
             &[], true,
+        ),
+        tool("what_is_open", "See what is open", "The conversation that the person has open in the app right now, with its text, and what is picked in the list. Start here when they say \"this\" or \"these\".", json!({}), &[], true),
+        tool(
+            "sort_needs", "Sort what needs the person",
+            "Notes down what conversations need from the person, for the list Needs You in the app. It shows each with your reason. Nothing happens to the mail. What you say holds until the next mail of the conversation. Read a conversation before you sort it.",
+            json!({
+                "conversations": { "type": "array", "minItems": 1, "maxItems": 100, "items": {
+                    "type": "object", "required": ["mail", "group", "why"], "additionalProperties": false,
+                    "properties": {
+                        "mail": mail,
+                        "group": { "type": "string", "enum": ["reply", "decide", "waiting", "nothing"], "description": "reply: an answer is wanted. decide: the person has to choose or approve something. waiting: somebody else has to act first. nothing: leaves the list, and stays in the Inbox." },
+                        "why": { "type": "string", "maxLength": 160, "description": "What is wanted, by whom and until when, in one short line. Such as: Laura needs the final size by Thursday" },
+                    },
+                } },
+            }),
+            &["conversations"], false,
         ),
         tool(
             "organise", "Organise conversations", "Does one thing with whole conversations. The person sees it in the app and can take it back there, and so can you with undo.",
@@ -76,6 +95,16 @@ pub fn all() -> Value {
                 "account": { "type": "string", "description": "The address that a new mail is from. Needed when there is more than one account. An answer comes from the account that has the mail." },
             }),
             &["body"], false,
+        ),
+        tool(
+            "change_draft", "Change a draft",
+            "Writes a draft anew that you made with write_draft, when the person wants it shorter, warmer or otherwise. Give the whole new text. What is left out stays as it was. A draft that the person has touched is theirs and cannot be changed here.",
+            json!({
+                "mail": { "type": "integer", "minimum": 0, "description": "The number in \"mail\" of the draft. It is another one after every change." },
+                "body": { "type": "string", "description": "The whole text, without signature" },
+                "to": people("Instead of the addresses given before. An answer always goes to whom it answers."), "cc": people("Instead of the addresses given before"), "subject": { "type": "string" },
+            }),
+            &["mail", "body"], false,
         ),
     ])
 }

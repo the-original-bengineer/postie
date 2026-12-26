@@ -10,9 +10,11 @@ use engine::changes::Action;
 use engine::compose::Origin;
 use engine::worker::Paper;
 
+pub mod claude;
 mod clock;
 pub mod desk;
 pub mod door;
+pub mod needs;
 pub mod talk;
 pub mod tools;
 
@@ -33,6 +35,17 @@ pub struct Writer {
     pub quotes: bool,
 }
 
+/// What the person has before them.
+#[derive(Clone, Debug, Default)]
+pub struct Before {
+    /// The conversation that is open, by one of its mails.
+    pub open: Option<u32>,
+    /// The conversations that are picked in the list, by one mail of each.
+    pub picked: Vec<u32>,
+    /// What the list shows, as the person reads it.
+    pub place: String,
+}
+
 /// What the app does for an agent. Each of these waits until it is done, and says when it could not be.
 pub trait App: Send + Sync {
     /// Whether the person lets an agent in. Asked before each call, so that the switch works at once.
@@ -50,4 +63,9 @@ pub trait App: Send + Sync {
     fn marker(&self, address: &str) -> String;
     /// Keeps this as a draft. It never leaves by itself.
     fn draft(&self, paper: Paper) -> bool;
+    /// Whether the person has the draft with this marker open and may be typing in it.
+    fn is_writing(&self, marker: &str) -> Option<bool>;
+    fn before(&self) -> Option<Before>;
+    /// An agent has sorted what needs the person, so the list of it is another one now.
+    fn sorted(&self);
 }

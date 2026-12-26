@@ -1,6 +1,7 @@
 //! Does what an agent asks for, inside the running app. It reads the mail on its own way into the store, which only looks, and leaves everything
 //! that changes something to `App`.
 use std::collections::HashSet;
+use std::hash::Hasher as _;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::sync::Arc;
 
 use engine::changes::Action;
 use engine::compose::{self, Letter, Origin, is_address, person, prefixed};
-use engine::index::{BACK, DRAFT, FILES, FLAGGED, GONE, INBOX, LIST, PINNED, Row, SENT, SNOOZED, SPAM, TRASH, UNREAD, WAITS};
+use engine::index::{BACK, DRAFT, FILES, FLAGGED, Filter, GONE, INBOX, LIST, PINNED, Row, SENT, SNOOZED, SPAM, TRASH, UNREAD, WAITS};
 use engine::people::{addresses, groups};
 use engine::place::Folder;
 use engine::rich::{self, Line, Look, Piece};
@@ -17,6 +18,7 @@ use engine::when;
 use engine::worker::Paper;
 use serde_json::{Map, Value, json};
 
+use crate::needs::{self, Group, Needs};
 use crate::{App, clock};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
@@ -26,6 +28,8 @@ pub const ALLOWED: [&str; 11] =
 const MANY: usize = 50;
 /// So many letters of a conversation at most. The newest mails get theirs first.
 const LONG: usize = 40_000;
+/// So many drafts of agents are remembered, for those who want one of them changed.
+const DRAFTS: usize = 200;
 /// Of this size the list of what was done begins anew, and the one before is kept beside it.
 const LOG: u64 = 512 << 10;
 
@@ -60,12 +64,21 @@ fn number(value: &Value) -> Option<u32> {
     value.as_u64().and_then(|n| u32::try_from(n).ok())
 }
 
-/// Somebody who says themselves that they read no answers.
-fn is_robot(from: &str) -> bool {
-    addresses(from).first().is_some_and(|(_, address)| {
-        let name: String = address.split('@').next().unwrap_or_default().to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-        ["noreply", "donotreply", "nepasrepondre", "mailerdaemon", "postmaster", "bounce"].iter().any(|one| name.contains(one))
-    })
+/// Tells one text from another. Spaces and line ends do not count, because a mail service may set them anew.
+fn mark(text: &str) -> u64 {
+    // It has to give the same in the next version of the app, which the hashes of Rust do not promise.
+    struct Fnv(u64);
+    impl std::hash::Hasher for Fnv {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            bytes.iter().for_each(|byte| self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+        }
+    }
+    let mut all = Fnv(0xcbf2_9ce4_8422_2325);
+    text.split_whitespace().for_each(|word| all.write(word.as_bytes()));
+    all.finish()
 }
 
 /// Plain text as the window for writing has it, so that a draft opens there as if it had been typed.
@@ -103,9 +116,12 @@ impl Desk {
             "search_mail" => self.search(given),
             "read_conversation" => self.read(given),
             "awaiting_reply" => self.awaiting(given),
+            "what_is_open" => self.before(),
+            "sort_needs" => self.sort(given),
             "organise" => self.organise(given),
             "undo" => self.undo(),
-            "write_draft" => self.write(given),
+            "write_draft" => self.write(given, None),
+            "change_draft" => self.change(given),
             _ => Err(format!("There is no tool called {tool}.")),
         }
     }
@@ -175,6 +191,9 @@ impl Desk {
 
     fn list(&self, given: &Map<String, Value>) -> Done<Value> {
         let (account, limit, name) = (self.account(given)?, Self::limit(given)?, text(given, "folder")?);
+        if ["needs you", "needs_you"].contains(&&*name.to_lowercase()) {
+            return self.needs(account.as_ref(), limit);
+        }
         let folder = match Folder::named(if name.is_empty() { "inbox" } else { name }) {
             Some(Folder::Trash | Folder::Spam) => return Err("Trash and Spam are not open to agents.".into()),
             Some(folder) => folder,
@@ -222,7 +241,25 @@ impl Desk {
 
     fn read(&self, given_: &Map<String, Value>) -> Done<Value> {
         let mail = given(given_, "mail", number)?.ok_or("Which one? Give its \"mail\".")?;
-        let files = given(given_, "files", Value::as_bool)?.unwrap_or(false);
+        self.whole(mail, given(given_, "files", Value::as_bool)?.unwrap_or(false))
+    }
+
+    /// What the person has before them, with the open conversation as a whole.
+    fn before(&self) -> Done<Value> {
+        let before = self.app.before().ok_or(SLOW)?;
+        let mut answer = json!({ "list": before.place, "now": clock::written(when::now()) });
+        match before.open {
+            // A draft or a thrown away mail can be open too, and then there is nothing to give.
+            Some(mail) => answer["open"] = self.whole(mail, false).unwrap_or_else(|_| "Something from Trash or Spam, which is not open to agents.".into()),
+            None => answer["open"] = Value::Null,
+        }
+        if before.picked.len() > 1 {
+            answer["picked"] = before.picked.into();
+        }
+        Ok(answer)
+    }
+
+    fn whole(&self, mail: u32, files: bool) -> Done<Value> {
         let (mails, owners) = (self.conversation(mail)?, self.owners()?);
         let (mut left, mut all) = (LONG, vec![]);
         for (one, head) in mails.iter().rev() {
@@ -263,23 +300,73 @@ impl Desk {
 
     fn awaiting(&self, given_: &Map<String, Value>) -> Done<Value> {
         let days = given(given_, "days", number)?.unwrap_or(14).clamp(1, 90);
+        let theirs = match text(given_, "whose")? {
+            "" | "mine" => false,
+            "theirs" => true,
+            _ => return Err("\"whose\" is mine or theirs.".into()),
+        };
         let (account, limit) = (self.account(given_)?, Self::limit(given_)?);
         let mut index = self.store.load(false).map_err(broken)?;
         let since = when::midnight(when::now(), 0).saturating_sub(days * 86_400);
-        let mut filter = Folder::Inbox.filter(account.map(|own| own.id), 0);
+        let account = account.map(|own| own.id);
+        if theirs {
+            // The person had the last word. To themselves they write no answers.
+            let owners = self.owners()?;
+            let mut rows = vec![];
+            for row in index.place(&Filter { since, ..Folder::Sent.filter(account, 0) }) {
+                let mails = self.store.conversation(row.mail).map_err(broken)?;
+                if let Some((last, head)) = needs::last(&mails)
+                    && last.flags & SENT != 0
+                    && addresses(&head.to).iter().any(|(_, to)| !owners.iter().any(|own| own.address.eq_ignore_ascii_case(to)))
+                {
+                    rows.push(Row { mail: last.id, ..row });
+                }
+            }
+            return self.lines(&rows, limit);
+        }
+        let mut filter = Folder::Inbox.filter(account, 0);
         filter.since = since;
         let mut rows = vec![];
         for row in index.place(&filter) {
             let mails = self.store.conversation(row.mail).map_err(broken)?;
-            let last = mails.iter().rev().find(|(one, _)| one.flags & (GONE | TRASH | SPAM | DRAFT) == 0);
-            if let Some((last, head)) = last
-                && last.flags & (SENT | LIST) == 0
-                && !is_robot(&head.from)
-            {
-                rows.push(Row { mail: last.id, ..row });
+            if let Some(last) = needs::last(&mails).filter(|last| needs::is_answerable(last)) {
+                rows.push(Row { mail: last.0.id, ..row });
             }
         }
         self.lines(&rows, limit)
+    }
+
+    /// What the list Needs You shows, with what was said about each.
+    fn needs(&self, account: Option<&Account>, limit: usize) -> Done<Value> {
+        let notes = needs::notes(&self.dir);
+        let mut index = self.store.load(false).map_err(broken)?;
+        let rows = Needs::default().rows(&self.store, &mut index, &notes, account.map(|own| own.id), when::now()).map_err(broken)?;
+        let mut answer = self.lines(&rows, limit)?;
+        for (line, row) in answer["conversations"].as_array_mut().into_iter().flatten().zip(&rows) {
+            if let Some(note) = notes.of(row.mail, index.date(row.mail)) {
+                (line["group"], line["why"]) = (note.group.name().into(), note.why.clone().into());
+            }
+        }
+        Ok(answer)
+    }
+
+    /// Notes down what an agent makes of some conversations. Nothing happens to the mail itself.
+    fn sort(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let all = given(given_, "conversations", Value::as_array)?.filter(|all| (1..=100).contains(&all.len())).ok_or("Give between 1 and 100 \"conversations\".")?;
+        let mut sorted = vec![];
+        for one in all {
+            let one = one.as_object().ok_or("Each of the \"conversations\" has a \"mail\", a \"group\" and a \"why\".")?;
+            let mail = given(one, "mail", number)?.ok_or("One of the \"conversations\" has no \"mail\". Nothing was sorted.")?;
+            let group = text(one, "group")?;
+            let group = Group::read(group).ok_or_else(|| format!("There is no group \"{group}\". Nothing was sorted."))?;
+            let mails = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was sorted."))?;
+            let last = needs::last(&mails).ok_or_else(|| format!("{mail} is only a draft. Nothing was sorted."))?;
+            sorted.push((last.0.clone(), group, text(one, "why")?.to_string()));
+        }
+        let count = sorted.len();
+        needs::sort(&self.dir, sorted).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.app.sorted();
+        Ok(json!({ "done": format!("{count} sorted. The person sees them in the list Needs You.") }))
     }
 
     fn label(&self, account: u16, name: &str) -> Done<u32> {
@@ -355,7 +442,48 @@ impl Desk {
         Ok(json!({ "done": "The last change was taken back." }))
     }
 
-    fn write(&self, given_: &Map<String, Value>) -> Done<Value> {
+    fn drafts(&self) -> Vec<Value> {
+        let text = std::fs::read(self.dir.join("agent-drafts.json")).unwrap_or_default();
+        serde_json::from_slice::<Vec<Value>>(&text).unwrap_or_default()
+    }
+
+    /// Remembers how a draft came about, so that it can be written anew. Who gets it is in there, and of its text only a mark.
+    fn remember(&self, marker: &str, given: &Map<String, Value>, mark: u64) {
+        let mut all = self.drafts();
+        all.retain(|one| one["marker"] != marker);
+        let mut given = given.clone();
+        given.remove("body");
+        all.push(json!({ "marker": marker, "given": given, "mark": mark }));
+        let first = all.len().saturating_sub(DRAFTS);
+        let _ = std::fs::write(self.dir.join("agent-drafts.json"), Value::from(all.split_off(first)).to_string());
+    }
+
+    /// Writes a draft of an agent anew. One that the person has written or changed is theirs, and stays as it is.
+    fn change(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let mail = given(given_, "mail", number)?.ok_or("Which draft? Give its \"mail\".")?;
+        let one = self.store.mail(mail).ok().filter(|one| one.flags & (GONE | TRASH) == 0).ok_or(NOBODY)?;
+        let theirs = "Only drafts that an agent wrote here can be changed. For another text write a new draft.";
+        if one.flags & DRAFT == 0 {
+            return Err(format!("{mail} is no draft."));
+        }
+        let marker = self.store.marker_of(mail).map_err(broken)?.ok_or(theirs)?;
+        let known = self.drafts().into_iter().find(|one| one["marker"] == *marker).ok_or(theirs)?;
+        if self.app.is_writing(&marker).ok_or(SLOW)? {
+            return Err("The person has this draft open right now. Tell them what you would change, or ask them to close it first.".into());
+        }
+        let now = self.store.body(mail).map_err(broken)?.ok_or("The text of this draft is not on this Mac yet. Try again in a moment.")?;
+        if known["mark"].as_u64() != Some(mark(&compose::plain(&now))) {
+            return Err("The person has changed this draft since, so it is theirs now. Tell them what you would change.".into());
+        }
+        let mut all = known["given"].as_object().cloned().unwrap_or_default();
+        for (name, value) in given_.iter().filter(|(name, _)| *name != "mail") {
+            all.insert(name.clone(), value.clone());
+        }
+        self.write(&all, Some((marker, mail)))
+    }
+
+    /// Writes a new draft, or the one with this marker and number once more.
+    fn write(&self, given_: &Map<String, Value>, old: Option<(String, u32)>) -> Done<Value> {
         let body = text(given_, "body")?;
         if body.is_empty() {
             return Err("There is no text. Give a \"body\".".into());
@@ -411,15 +539,18 @@ impl Desk {
         cc.extend(Some(writer.cc).filter(|line| !line.is_empty()));
         let (to, cc) = (to.join(", "), cc.join(", "));
         let letter = Letter { from: person(&writer.name, &own.address), to: to.clone(), cc: cc.clone(), bcc: writer.bcc.clone(), subject: subject.clone(), html, origin, ..Letter::default() };
-        let marker = self.app.marker(&own.address);
+        let (marker, from) = old.map_or_else(|| (self.app.marker(&own.address), None), |(marker, mail)| (marker, Some(mail)));
+        let mark = mark(&compose::plain(&letter.html));
         let raw = letter.raw(&marker, when::now());
-        let paper = Paper { account: own.id, marker: marker.clone(), raw, thread: answered.as_ref().map(|mail| mail.thread), old: false, from: None, remind: 0 };
+        // As when the person opens a draft again and changes it.
+        let paper = Paper { account: own.id, marker: marker.clone(), raw, thread: answered.as_ref().map(|mail| mail.thread), old: from.is_some(), from, remind: 0 };
         if !self.app.draft(paper) {
             self.note(&format!("write_draft, not known whether it was saved: to {to}"));
             return Err(SLOW.into());
         }
-        self.note(&format!("write_draft: to {to}"));
-        let mut done = json!({ "done": "Saved as a draft. It was not sent.", "account": own.address, "to": to, "subject": subject });
+        self.note(&format!("{}: to {to}", if from.is_some() { "change_draft" } else { "write_draft" }));
+        self.remember(&marker, given_, mark);
+        let mut done = json!({ "done": if from.is_some() { "Changed. It is still a draft and was not sent." } else { "Saved as a draft. It was not sent." }, "account": own.address, "to": to, "subject": subject });
         for (name, line) in [("cc", cc), ("bcc", writer.bcc)] {
             if !line.is_empty() {
                 done[name] = line.into();
@@ -448,9 +579,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knows_who_takes_no_answer() {
-        assert!(["no-reply@a.example", "Shop <do_not.reply@a.example>", "NoReply-7@a.example", "MAILER-DAEMON@a.example"].iter().all(|from| is_robot(from)));
-        assert!(["Ana <ana@a.example>", "replies@a.example", ""].iter().all(|from| !is_robot(from)));
+    fn a_text_has_the_same_mark_however_its_lines_end() {
+        assert_eq!(mark("Hello,\r\n\r\nsee  you. "), mark("Hello, see you."));
+        assert_ne!(mark("Hello, see you."), mark("Hello, see you!"));
+        assert_eq!(mark(""), 0xcbf2_9ce4_8422_2325, "the same in every version of the app");
     }
 
     #[test]
