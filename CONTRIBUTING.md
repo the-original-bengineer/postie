@@ -1,5 +1,7 @@
 # Contributing
 
+For the Postie fork, start with [the development guide](AGENTS.md). The instructions below describe contributing to Mailwoot.
+
 ## Start
 
 You need [Rust](https://rustup.rs) and a C compiler. The engine, its tests and the invented mail services run on Linux and on a Mac.
@@ -28,7 +30,7 @@ cargo run --release -p email-mac -- --sample ~/mailwoot-sample --count 20000
 cargo run --release -p email-mac -- --data ~/mailwoot-sample
 ```
 
-Looking for something to do? The issues with the label [good first issue](https://github.com/blackshrub/mailwoot/labels/good%20first%20issue) each name the file, the way in and the test that proves it. For a harder one, [make a number smaller](README.md#take-a-number-and-make-it-smaller). Questions go to [Discussions](https://github.com/blackshrub/mailwoot/discussions).
+Looking for something to do? The issues with the label [good first issue](https://github.com/blackshrub/mailwoot/labels/good%20first%20issue) each name the file, the way in and the test that proves it. For a harder one, [make a number smaller](https://github.com/blackshrub/mailwoot/blob/8412c5b4ef21ad6c9365419828b75f170029c8b6/README.md#take-a-number-and-make-it-smaller). Questions go to [Discussions](https://github.com/blackshrub/mailwoot/discussions).
 
 ## Where things are
 

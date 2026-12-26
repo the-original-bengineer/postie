@@ -46,6 +46,14 @@ It works with Gmail, Outlook, iCloud, Yahoo, Fastmail and other IMAP mail, as Ma
 
 It is young. The parts that this fork adds are tested without a window: `cargo test -p agent -p agenda` runs an agent against the real engine with invented mail, and the calendar against an invented Google.
 
+## Working on Postie
+
+Start with [AGENTS.md](AGENTS.md) for coding work, the [change map](docs/map/AGENTS.md) and [engineering standards](docs/architecture/engineering/_index.md). Codex, Claude Code and Gemini CLI share the same instructions.
+
+With Git and Python 3.9 or later, run `./postie setup` once per trusted clone for [automatic map updates](docs/map/CONTEXT.md#check). Try `./postie map:impact agent/src/talk.rs` before editing, `./postie learn` for [lessons](docs/map/lessons/CONTEXT.md) relevant to local changes, and `./postie check` for a read-only check. Run `./postie test` to exercise the tooling in temporary repositories.
+
+Before taking updates from Mailwoot, read [fork maintenance](tools/CONTEXT.md#upstream-updates) and run `./postie fork:status` to compare local history.
+
 ## Licence and thanks
 
 [GPL-3.0](LICENSE), like Mailwoot. [NOTICE](NOTICE) says what was changed and what comes from others: Mailwoot's interface began as a port of Edison Mail, which is itself a changed version of Mailspring and Nylas Mail.

@@ -1,0 +1,20 @@
+# The native Mac window
+
+## Inputs
+
+- Working inputs are `src/main.rs` and the affected component from `../docs/map/objects/window.md`.
+- Reference inputs are `Cargo.toml`, `../AGENT.md` and `../docs/architecture/engineering/standards.md`.
+
+## Process
+
+1. Trace the user action from [keyboard](src/keys.rs), menus or view to its owner. For rows start in [mails](src/mails.rs) and [list](src/list.rs). For reading use [reader](src/reader.rs) and [scenes](src/scenes.rs). For drafting follow [composer](src/composer.rs) and [drafts](src/drafts.rs).
+2. Keep AppKit mutations on the main thread. Follow worker results through account, selection and window changes. Inspect cancellation, focus and unsaved edits.
+3. Separate [assistant calls](src/agents.rs) and [panel](src/claude.rs) from [calendar state](src/planner.rs), [week](src/week.rs), [event card](src/card.rs) and [invite editor](src/plan.rs).
+
+## Outputs
+
+Scoped Rust/AppKit changes and a repeatable check. Keep [branding and build steps](../tools/CONTEXT.md) separate from behavioural work.
+
+## Check
+
+On a Mac run `cargo check --locked -p email-mac`. For visible changes use the [invented mailbox](../AGENT.md#try-it-with-invented-mail-first) in a fresh scratch directory, with no personal account. Inspect keyboard access, focus, VoiceOver and a narrow window. Record what was actually exercised.
