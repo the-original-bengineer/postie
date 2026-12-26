@@ -25,7 +25,7 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L98) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
+The [Mac planner](../../../mac/src/planner.rs#L100) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
 
 ## If you change this
 

@@ -25,7 +25,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Connected to
 
-[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L130) and the [calendar planner](../../../mac/src/planner.rs#L153) connect the fork's features to the window. Their policies live in the respective crates.
+[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L130) and the [calendar planner](../../../mac/src/planner.rs#L159) connect the fork's features to the window. Their policies live in the respective crates.
 
 ## If you change this
 

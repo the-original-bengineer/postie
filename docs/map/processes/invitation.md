@@ -3,14 +3,14 @@ type: process
 universe: live
 status: verified
 verified: 2026-12-27
-revision: 8b991fc
+revision: 4f76033
 consumes: [../objects/assistant.md, ../objects/calendar.md]
 produces: [../objects/window.md, ../objects/calendar.md]
 ---
 
 # From invitation proposal to calendar save
 
-Reviewed: fa74e28c55449db8
+Reviewed: 10323d3b19b69245
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output
@@ -24,7 +24,7 @@ A useful proposal can still have the wrong account, guest or time. The user need
 ## Steps
 
 1. [Desk::propose](../../../agent/src/desk.rs#L417) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L234) calls [plan::propose](../../../mac/src/plan.rs#L234-L242), which checks for a writable calendar and opens the editor.
-2. The [send handler](../../../mac/src/plan.rs#L536-L558) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L179-L182) submits `Ask::Save`.
+2. The [send handler](../../../mac/src/plan.rs#L538-L560) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L193-L196) submits `Ask::Save`.
 3. [The worker](../../../agenda/src/work.rs#L156-L176) calls [Google save](../../../agenda/src/line.rs#L354) and applies a successful result to the book. A [mailed RSVP](../../../agenda/src/work.rs#L208) has a different path.
 
 ## If you change this
