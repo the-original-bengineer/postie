@@ -57,6 +57,13 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
    ~/Library/Application Support/local.bengineer.mailwoot/google.json
    ```
 
+   Google also asks who the app is for. This decides how long you stay signed in:
+
+   - For an address of your own Google Workspace, choose **Internal**.
+   - For a `gmail.com` address, or one of another organisation, choose **External**, and press **Publish app** before you sign in. While it says *Testing*, Google ends the sign-in after 7 days. Google then warns that it has not checked this app. That is right, because the app is yours, and you can go on.
+
+   If you signed in while it said *Testing*, publish it and sign in once more. An organisation can also block apps that it does not know, and then its administrator has to allow this one.
+
    Microsoft works the same way with `microsoft.json`, which holds `{"client_id":"..."}`. iCloud, Yahoo, Fastmail and other IMAP mail need no key.
 
 3. Open the app and add an account.
