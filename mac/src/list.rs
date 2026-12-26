@@ -1223,7 +1223,7 @@ impl List {
         let named = |name: &str| match name {
             // A draft can only be deleted.
             name if flags & DRAFT != 0 && name != "trash" => None,
-            "archive" if flags & INBOX != 0 => Some(Action::Archive),
+            "archive" if flags & INBOX != 0 || crate::follows_up() => Some(Action::Archive),
             "trash" if flags & TRASH == 0 => Some(Action::Trash),
             "read" => Some(if flags & UNREAD == 0 { Action::Unread } else { Action::Read }),
             "flag" => Some(if flags & FLAGGED == 0 { Action::Flag } else { Action::Unflag }),

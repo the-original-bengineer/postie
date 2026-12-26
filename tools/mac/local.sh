@@ -8,22 +8,27 @@ stop() { echo "$1" >&2; exit 1; }
 [ -x "$HOME/.cargo/bin/cargo" ] && PATH="$HOME/.cargo/bin:$PATH"
 command -v cargo >/dev/null || stop "This needs Rust. Get it from https://rustup.rs and start again."
 xcrun --find cc >/dev/null 2>&1 || stop "This needs Apple's command line tools. Run xcode-select --install and start again."
-name="Mailwoot Agent"
+# Under this name an earlier version of this script installed it.
+old="$HOME/Applications/Mailwoot Agent.app"
+copy="$root/target/named"
+name=$("$root/tools/mac/named.sh" "$copy")
 app="$HOME/Applications/$name.app"
 id=$(plutil -extract CFBundleIdentifier raw "$root/mac/Info.plist")
 data="$HOME/Library/Application Support/$id"
 # The end of the line that an agent holds is the same program with --agent behind it. That one may stay.
-! pgrep -f "$app/Contents/MacOS/email$" >/dev/null || stop "$name is open. Quit it and start again."
+for there in "$app" "$old"; do
+  ! pgrep -f "$there/Contents/MacOS/email$" >/dev/null || stop "$(basename "$there" .app) is open. Quit it and start again."
+done
 
-cd "$root"
-MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p email-mac
+cd "$copy"
+MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p email-mac --target-dir "$root/target"
 built=$(mktemp -d)
 trap 'rm -rf "$built"' EXIT
 new="$built/$name.app"
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
-cp target/release/email "$new/Contents/MacOS/email"
+cp "$root/target/release/email" "$new/Contents/MacOS/email"
 cp mac/Info.plist "$new/Contents/Info.plist"
-cp mac/Mailwoot.icns mac/Assets.car LICENSE NOTICE "$new/Contents/Resources/"
+cp mac/Postbag.icns LICENSE NOTICE "$new/Contents/Resources/"
 # The program that asks the model of macOS for drafts. Without Xcode 26 the app has the other model for that.
 mkdir "$new/Contents/Helpers"
 if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$new/Contents/Helpers/apple" 2>/dev/null; then
@@ -38,4 +43,8 @@ chmod 700 "$data"
 rm -rf "$app"
 mv "$new" "$app"
 echo "Installed: $app"
+if [ -d "$old" ] && [ "$old" != "$app" ]; then
+  rm -rf "$old"
+  echo "It takes the place of Mailwoot Agent. Your mail and settings stay. If Claude knows the old one, press Copy Setup in the settings of $name again."
+fi
 [ -f "$data/google.json" ] || echo "For Gmail, put your own Google file at: $data/google.json   (AGENT.md says how to get it)"

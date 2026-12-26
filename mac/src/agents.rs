@@ -212,13 +212,7 @@ impl App for Mac {
     }
 
     fn sorted(&self) {
-        DispatchQueue::main().exec_async(|| {
-            with_window(|window| {
-                let (place, typed) = (window.place(), window.header.typed());
-                with_mails(|mails| mails.list_again(place, typed.trim()));
-            });
-            with_mails(crate::mails::Mails::counts);
-        });
+        DispatchQueue::main().exec_async(crate::relist);
     }
 
     fn styled(&self) {

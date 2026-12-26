@@ -6,8 +6,7 @@
   <key>CFBundleDisplayName</key><string>Mailwoot Agent</string>
   <key>CFBundleIdentifier</key><string>local.bengineer.mailwoot</string>
   <key>CFBundleExecutable</key><string>email</string>
-  <key>CFBundleIconFile</key><string>Mailwoot</string>
-  <key>CFBundleIconName</key><string>Mailwoot</string>
+  <key>CFBundleIconFile</key><string>Postbag</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.11</string>
   <key>CFBundleVersion</key><string>2</string>

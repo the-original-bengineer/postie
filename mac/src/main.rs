@@ -409,12 +409,6 @@ impl Window {
     pub fn act(&self, mails: &[u32], action: Action) {
         self.acting.set(true);
         with_mails(|all| all.act(mails, action));
-        if action == Action::Archive && self.place.get().folder == Folder::Waits && self.header.typed().trim().is_empty() {
-            with_mails(|all| {
-                all.settled(mails);
-                all.list_again(self.place.get(), "");
-            });
-        }
         if matches!(action, Action::Archive | Action::Trash | Action::Spam | Action::Move(..) | Action::Snooze(_)) {
             reader::gone(mails);
         }
@@ -984,6 +978,22 @@ pub fn with_mails(f: impl FnOnce(&Mails)) {
             f(m);
         }
     });
+}
+
+/// The list and the numbers beside the places look at the mail again, because something else than the mail has changed.
+pub fn relist() {
+    with_window(|w| {
+        let (place, typed) = (w.place(), w.header.typed());
+        with_mails(|mails| mails.list_again(place, typed.trim()));
+    });
+    with_mails(Mails::counts);
+}
+
+/// The list shows whom the person waits for.
+pub fn follows_up() -> bool {
+    let mut here = false;
+    with_window(|w| here = w.place.get().folder == Folder::Waits && w.header.typed().trim().is_empty());
+    here
 }
 
 pub fn with_window(f: impl FnOnce(&Window)) {
@@ -1840,7 +1850,8 @@ fn build(mtm: MainThreadMarker) -> Window {
 
 /// Pages of this project, and one file inside the app.
 const PAGES: [(&str, &str); 5] = [
-    ("Mailwoot Help", "https://github.com/blackshrub/mailwoot#readme"),
+    // Written so that it keeps its name when `tools/mac/named.sh` gives this version another one.
+    ("The Original, Mail\u{77}oot", "https://github.com/blackshrub/mailwoot#readme"),
     // A problem of this version is none of the makers of the original.
     ("What This Version Adds", "https://github.com/the-original-bengineer/mailwoot/blob/agent/AGENT.md"),
     ("View License", "https://github.com/blackshrub/mailwoot/blob/main/LICENSE"),

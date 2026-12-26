@@ -101,6 +101,16 @@ pub fn sort(dir: &Path, all: Vec<(Mail, Group, String)>) -> std::io::Result<()> 
         let why = why.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONG).collect();
         notes.0.insert(mail.id, Note { group, why, date: mail.date });
     }
+    keep(dir, notes)
+}
+
+/// Puts everything back as it was.
+pub fn restore(dir: &Path, notes: &Notes) -> std::io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    keep(dir, notes.clone())
+}
+
+fn keep(dir: &Path, mut notes: Notes) -> std::io::Result<()> {
     if notes.0.len() > KEPT {
         let mut dates: Vec<u32> = notes.0.values().map(|note| note.date).collect();
         dates.sort_unstable();

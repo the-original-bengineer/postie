@@ -380,13 +380,13 @@ impl Mails {
     /// Lets the person sign in with Google in their browser, with this address if it is known. The account comes by itself after that.
     pub fn sign_in(&self, address: Option<&str>) -> Result<(), String> {
         let google = google(&self.dir)
-            .ok_or_else(|| format!("This copy of Mailwoot was built without its registration at Google. The download from mailwoot.com has it. Whoever builds the app puts their own at {}", self.dir.join("google.json").display()))?;
+            .ok_or_else(|| format!("This app needs a key of your own from Google first. The file AGENT.md says how to get it, in the menu Help under What This Version Adds. Then put it at {}", self.dir.join("google.json").display()))?;
         self.in_browser("Google", |random| google.door(address, random, net::sha256), { let google = google.clone(); move |code| Event::Code(google, code) })
     }
 
     /// The same at Microsoft.
     pub fn sign_in_microsoft(&self, way: Way, address: Option<&str>) -> Result<(), String> {
-        let microsoft = microsoft(&self.dir).ok_or("This copy of Mailwoot was built without its registration at Microsoft, so it cannot sign in there yet.")?;
+        let microsoft = microsoft(&self.dir).ok_or("This app needs a key of your own from Microsoft first. The file AGENT.md says how, in the menu Help under What This Version Adds.")?;
         self.in_browser(MICROSOFT, |random| microsoft.door(way, address, random, net::sha256), { let microsoft = microsoft.clone(); move |code| Event::Admit(microsoft, way, code) })
     }
 
@@ -485,9 +485,7 @@ impl Mails {
     /// The person waits for nobody in these conversations any more. That holds until the next mail in each.
     pub fn settled(&self, mails: &[u32]) {
         let all = mails.iter().filter_map(|mail| Some((needs::last(&self.store.conversation(*mail).ok()?)?.0.clone(), needs::Group::Nothing, String::new()))).collect();
-        if needs::sort(&self.dir, all).is_ok() {
-            self.counts();
-        }
+        _ = needs::sort(&self.dir, all);
     }
 
     /// Deletes one draft and leaves the rest of its conversation as it is.

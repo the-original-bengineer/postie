@@ -1,10 +1,13 @@
-# Mailwoot with an agent
+# Postie
 
-A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use. It adds three things to the app:
+A changed version of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, with Claude in it. It adds to the app:
 
-- **Needs You**, a list at the top of the sidebar (`G` then `N`) with the conversations that wait for you.
+- **Needs You** and **Follow Up**, two lists at the top of the sidebar: what waits for you, and whom you wait for.
 - **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
-- A way in for Claude in its own app, or any other agent that speaks MCP, while Mailwoot is open.
+- **Notes about how you write**, so that drafts sound like you.
+- **Your free times**, so that Claude can suggest when to meet.
+- **A morning sort**, if you want one.
+- A way in for Claude in its own app, or any other agent that speaks MCP, while Postie is open.
 
 ## What the agent can do
 
@@ -12,23 +15,49 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use. I
 | --- | --- |
 | List accounts, folders and labels | Send anything |
 | Search and read mail, and the words inside attached files | Delete mail or mark it as spam |
-| Find conversations where somebody waits for you | Unsubscribe or block |
+| Find conversations where somebody waits for you, or you for them | Unsubscribe or block |
 | Archive, label, flag, snooze, set reminders, mark as read | See Trash and Spam |
 | See which conversation is open and what is picked in the list | Read or change a draft that you began |
-| Sort the list Needs You | Change a draft of its own that you have edited or have open |
+| Sort the lists Needs You and Follow Up | Change a draft of its own that you have edited or have open |
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
+| Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
+| See when you are free, once you allow it | See what is in your calendar, or put something into it |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
-- Whatever the agent changes shows in the app with an **Undo** button, except marking as read.
+- Whatever the agent changes in your mail shows in the app with an **Undo** button, except marking as read.
 - `agent.log`, in the folder with the mail, says when the agent changed what. It has the numbers of mails and the addresses of drafts, and nothing of what a mail says.
 - It is off until you turn it on. While it is on, any program that runs as you on this Mac can use the same way in.
 - **What the agent reads goes to the company that runs it.** With Claude that is Anthropic.
 
 ## Needs You
 
-It lists what came into your Inbox in the last 30 days where somebody else wrote last. Newsletters, mailing lists and senders that take no answers are left out. This much needs no agent and nothing leaves your Mac.
+`G` then `N`. It lists what came into your Inbox in the last 30 days where somebody else wrote last. Newsletters, mailing lists and senders that take no answers are left out. This much needs no agent and nothing leaves your Mac.
 
-When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at, and at the end what waits for others. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too.
+When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too.
+
+## Follow Up
+
+`G` then `F`. It lists conversations of the last 45 days where you asked something and nobody has answered for three days, and what Claude says you wait for. It goes by the question marks in your own words, so it needs no agent either. **Archive** takes a conversation off the list until there is a new mail in it.
+
+Ask Claude *Who hasn't replied?* and it sorts out what is settled and writes a short nudge as a draft where one makes sense.
+
+## How you write
+
+Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Settings, General, Agent**. Claude reads up to 40 mails that you have sent and makes notes: how you greet and close, how long and how formal you are, and what you never do. It looks at them before every draft.
+
+**Show Notes** in the settings opens them. They are plain text that you can change. As soon as you do they are yours, and Claude leaves them alone until you press **Learn Again**. They stay in `style.json` in the folder with the mail. An agent cannot put addresses, links or long numbers into them, because they work on every later draft.
+
+## Your free times
+
+Turn on **Let agents see when you are free** in the settings, and allow it when macOS asks. Then ask *Suggest times to meet*. It works with the calendars that the Calendar app of your Mac shows, whichever service they are from. For a Google calendar: System Settings, Internet Accounts, your account, Calendars.
+
+The agent gets gaps such as *Monday 09:00-10:30* within the hours that you set, and no titles, places or people. What is marked as free, declined or canceled does not count, and neither do birthdays, subscribed calendars, and whole days that nobody has marked as busy.
+
+## The morning sort
+
+Turn on **Claude sorts Needs You every morning** in the settings. It is off at first, because mail goes to Anthropic then without you asking each time, and it counts towards your Claude account. It runs once a day after the hour that you choose, when the app is open and the Mac is awake, and only when there is something new. If it does not work it tries twice more that day.
+
+Nobody watches then, so Claude gets less: it can look and sort, and nothing else. With the second switch it can also write up to 5 nudges a day as drafts, and only as answers to whom the conversation was with.
 
 ## Ask Claude
 
@@ -49,7 +78,11 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
    tools/mac/local.sh
    ```
 
-   It goes to `~/Applications/Mailwoot Agent.app`. It has its own mail, settings and keys, so it can stand beside the original.
+   It goes to `~/Applications/Postie.app`. It has its own mail, settings and keys, so it can stand beside the original. If you built it when it was called Mailwoot Agent, this takes its place and your mail and settings stay.
+
+   Another name: write it into `mac/NAME` and run the script again. Another icon: change `mac/Postbag.icns`, which `tools/mac/own-icon.py` draws.
+
+   macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
 
 2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the Gmail API, and make an OAuth client of the type **Desktop app**. Download its file to
 
@@ -73,7 +106,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 5. If you also want your mail in the Claude app, press **Copy Setup** in those settings. In the Claude desktop app, open Settings, Developer, Edit Config. Paste the setup there, or add its `mailwoot` part to the `mcpServers` that you have. Start Claude again. For Claude Code:
 
    ```sh
-   claude mcp add mailwoot -- "$HOME/Applications/Mailwoot Agent.app/Contents/MacOS/email" --agent
+   claude mcp add mailwoot -- "$HOME/Applications/Postie.app/Contents/MacOS/email" --agent
    ```
 
 Then ask, for example: *What needs a reply from me this week? Write drafts for the easy ones.*
@@ -89,7 +122,7 @@ cargo run --release -p email-mac -- --data ~/mailwoot-sample
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You, and `claude.rs` runs Claude Code for the panel. `mac/src/agents.rs` carries out changes the way a click does, and `mac/src/claude.rs` is the panel. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, and `claude.rs` runs Claude Code. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel, and `mac/src/diary.rs` reads the calendars. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 ```sh
 cargo test -p agent

@@ -94,9 +94,8 @@ pub fn samples(store: &Store, index: &Index, account: Option<u16>) -> Result<Vec
     let (mut found, mut people) = (vec![], HashMap::<String, usize>::new());
     // Somebody who sends the same few words a thousand times has shown enough by then.
     for mail in mails.into_iter().take(SAMPLES * 20) {
-        let trouble = |trouble| format!("{trouble}");
-        let Some(html) = store.body(mail).map_err(|one| trouble(one.to_string()))? else { continue };
-        let head = store.head(mail).map_err(|one| trouble(one.to_string()))?;
+        let Some(html) = store.body(mail).map_err(|trouble| trouble.to_string())? else { continue };
+        let head = store.head(mail).map_err(|trouble| trouble.to_string())?;
         let to = groups(&head.to).map_or(&*head.to, |[to, ..]| to).to_string();
         let first = addresses(&to).into_iter().next().map(|(_, address)| address.to_lowercase()).unwrap_or_default();
         if people.get(&first).is_some_and(|count| *count >= SAME) {

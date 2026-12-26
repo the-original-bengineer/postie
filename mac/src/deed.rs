@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use agent::needs;
 use engine::changes::Action;
 use engine::compose::{bare, is_address};
 use engine::index::{DRAFT, FLAGGED, INBOX, PINNED, SPAM, TRASH, UNREAD, WAITS};
@@ -175,7 +176,7 @@ impl Deed {
             _ if mails.is_empty() || self.single() && mails.len() > 1 => false,
             // Nobody answers, moves or marks what is not sent yet.
             _ if all & DRAFT != 0 => matches!(self, Trash | Pin | Print | Pdf | Original | Find | Popout | CopyLink),
-            Archive => any & INBOX != 0 || all & (TRASH | SPAM) != 0,
+            Archive => any & INBOX != 0 || all & (TRASH | SPAM) != 0 || crate::follows_up(),
             Snooze => all & (TRASH | SPAM) == 0,
             // Only where the last word is the person's own.
             Remind => {
@@ -342,6 +343,9 @@ pub fn act(mails: &[u32], action: Action) {
     if mails.is_empty() {
         return;
     }
+    if action == Action::Archive && crate::follows_up() {
+        return put_aside(mails);
+    }
     let what = many(mails.len());
     let mut drafts = false;
     with_mails(|all| drafts = all.flags(mails).1 & DRAFT != 0);
@@ -368,6 +372,28 @@ pub fn act(mails: &[u32], action: Action) {
     let back = back();
     with_window(|w| w.act(mails, action));
     toast::show(&said, Some(back), 5.0);
+}
+
+/// The person waits for nobody in these any more. What is still in the Inbox leaves that too.
+fn put_aside(mails: &[u32]) {
+    let (mut inbox, mut before) = (vec![], None);
+    with_mails(|all| {
+        inbox.extend(mails.iter().copied().filter(|mail| all.is_in_inbox(*mail)));
+        before = Some((all.dir().to_path_buf(), needs::notes(all.dir())));
+        all.settled(mails);
+    });
+    let Some((dir, notes)) = before else { return };
+    let name = if inbox.is_empty() { None } else { Some(name()) };
+    if name.is_some() {
+        with_window(|w| w.act(&inbox, Action::Archive));
+    }
+    reader::gone(mails);
+    crate::relist();
+    toast::show(&format!("Took {} off Follow Up", many(mails.len())), Some(("Undo", Box::new(move || {
+        _ = needs::restore(&dir, &notes);
+        name.iter().for_each(|name| with_mails(|mails| mails.tell(Event::TakeBack(*name))));
+        crate::relist();
+    }))), 5.0);
 }
 
 /// Gives what is done next with some mails a number, by which it can be taken back.
