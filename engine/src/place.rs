@@ -18,6 +18,8 @@ pub enum Folder {
     /// What waits for the person. It stays in the Inbox as well. Which conversations these are is more than flags can say, so whoever shows it works
     /// that out (the crate `agent`), and its filter is the one of the Inbox.
     Needs,
+    /// What the person waits for: they asked something, and nobody has answered. Worked out in the same place, and its filter is the one of Sent.
+    Waits,
     /// One of the person's own labels, by its number.
     Label(u32),
 }
@@ -30,7 +32,7 @@ impl Folder {
     /// The folder that `{:?}` wrote down.
     pub fn read(text: &str) -> Option<Self> {
         let label = || text.strip_prefix("Label(")?.strip_suffix(')')?.parse().ok().map(Self::Label);
-        Self::LISTED.into_iter().chain([Self::Subscriptions, Self::Needs]).find(|folder| format!("{folder:?}") == text).or_else(label)
+        Self::LISTED.into_iter().chain([Self::Subscriptions, Self::Needs, Self::Waits]).find(|folder| format!("{folder:?}") == text).or_else(label)
     }
 
     pub fn name(self) -> &'static str {
@@ -47,13 +49,14 @@ impl Folder {
             Self::Sent => "Sent",
             Self::Subscriptions => "Subscriptions",
             Self::Needs => "Needs You",
+            Self::Waits => "Follow Up",
             // Its name is in the store.
             Self::Label(_) => "Label",
         }
     }
 
     /// The ones that gather the mail of all accounts, under "All Inboxes". Edison has them under the last account.
-    pub const GATHERED: [Self; 7] = [Self::Needs, Self::Unread, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
+    pub const GATHERED: [Self; 8] = [Self::Needs, Self::Waits, Self::Unread, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
 
     /// What a person may write after `in:`.
     pub fn named(name: &str) -> Option<Self> {
@@ -75,7 +78,7 @@ impl Folder {
             Self::Pinned => Filter { all: PINNED, ..usual },
             Self::Snoozed => Filter { all: SNOOZED, ..usual },
             Self::Drafts => Filter { all: DRAFT, ..usual },
-            Self::Sent => Filter { all: SENT, ..usual },
+            Self::Sent | Self::Waits => Filter { all: SENT, ..usual },
             Self::Subscriptions => Filter { all: LIST, ..usual },
             Self::Spam => Filter { all: SPAM, none: GONE | TRASH, ..usual },
             Self::Trash => Filter { all: TRASH, none: GONE, ..usual },
@@ -108,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_folder_comes_back_from_its_text() {
-        for folder in Folder::LISTED.into_iter().chain([Folder::Subscriptions, Folder::Needs, Folder::Label(41)]) {
+        for folder in Folder::LISTED.into_iter().chain([Folder::Subscriptions, Folder::Needs, Folder::Waits, Folder::Label(41)]) {
             assert_eq!(Folder::read(&format!("{folder:?}")), Some(folder));
         }
         assert!(["", "Label", "Label()", "Label(-1)", "inbox"].iter().all(|text| Folder::read(text).is_none()));

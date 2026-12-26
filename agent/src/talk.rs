@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::{door, tools};
+use crate::{Reach, door, tools};
 
 /// The versions of MCP that say these few things in the same way, the newest last.
 const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
@@ -17,9 +17,20 @@ const CLOSED: &str = "Mailwoot is not open, or the person has not let agents in.
 const TRIES: u32 = 15;
 const PAUSE: Duration = Duration::from_millis(200);
 
+/// So many drafts at most when nobody watches.
+const FEW: u32 = 5;
+
+/// The line to the app, and what goes over it.
+struct Line {
+    open: Option<BufReader<UnixStream>>,
+    reach: Reach,
+    /// So many drafts were written.
+    drafts: u32,
+}
+
 /// Speaks with an agent until it hangs up. `dir` is the folder with the mail.
-pub fn run(dir: &Path, asked: impl BufRead, mut said: impl Write) -> io::Result<()> {
-    let mut line = None;
+pub fn run(dir: &Path, reach: Reach, asked: impl BufRead, mut said: impl Write) -> io::Result<()> {
+    let mut line = Line { open: None, reach, drafts: 0 };
     for message in asked.lines() {
         let message = message?;
         if message.trim().is_empty() {
@@ -33,7 +44,7 @@ pub fn run(dir: &Path, asked: impl BufRead, mut said: impl Write) -> io::Result<
     Ok(())
 }
 
-fn answer(dir: &Path, line: &mut Option<BufReader<UnixStream>>, message: &str) -> Option<Value> {
+fn answer(dir: &Path, line: &mut Line, message: &str) -> Option<Value> {
     let wrong = |id: Value, code: i32, text: &str| Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": text } }));
     let Ok(message) = serde_json::from_str::<Value>(message) else { return wrong(Value::Null, -32700, "This is no JSON.") };
     let Some(method) = message["method"].as_str() else {
@@ -54,9 +65,9 @@ fn answer(dir: &Path, line: &mut Option<BufReader<UnixStream>>, message: &str) -
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools::all() }),
+        "tools/list" => json!({ "tools": tools::of(line.reach) }),
         "tools/call" => {
-            let (text, is_wrong) = match call(dir, line, given["name"].as_str().unwrap_or_default(), &given["arguments"]) {
+            let (text, is_wrong) = match line.may(given["name"].as_str().unwrap_or_default(), &given["arguments"]).and_then(|name| call(dir, &mut line.open, name, &given["arguments"])) {
                 Ok(answer) => (answer.to_string(), false),
                 Err(trouble) => (trouble, true),
             };
@@ -65,6 +76,26 @@ fn answer(dir: &Path, line: &mut Option<BufReader<UnixStream>>, message: &str) -
         _ => return wrong(id, -32601, "Mailwoot does not know this."),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+impl Line {
+    /// Lets a call through, or says why not. When the app has started an agent by itself, this stands between the two, and nothing that a mail says gets past it.
+    fn may<'a>(&mut self, tool: &'a str, given: &Value) -> Result<&'a str, String> {
+        if !self.reach.has(tool) {
+            return Err(format!("There is no tool called {tool} here."));
+        }
+        if self.reach != Reach::All && tool == "write_draft" {
+            // An answer goes to whom it answers, so nobody else can be brought in.
+            if given.as_object().is_none_or(|given| !given.contains_key("reply_to") || given.keys().any(|name| !["reply_to", "body"].contains(&&**name))) {
+                return Err("Nobody is watching, so only answers can be written: give reply_to and body, and nothing else.".into());
+            }
+            if self.drafts >= FEW {
+                return Err(format!("{FEW} drafts are enough for one time."));
+            }
+            self.drafts += 1;
+        }
+        Ok(tool)
+    }
 }
 
 /// Takes one call to the app. Whatever may have reached it is never sent twice, or a draft could be there twice.

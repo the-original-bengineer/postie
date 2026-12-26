@@ -1,6 +1,8 @@
 //! What needs the person: the conversations of the last weeks in the Inbox where somebody else wrote last and could be answered. That much is known
 //! without any agent. An agent that has read them can say more: whether an answer or a decision is wanted, who is waited for, what can be left alone,
 //! and why. What it says holds until the next mail of the conversation.
+//!
+//! Beside that, what the person waits for: conversations where they asked something and nobody has answered for a few days.
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -12,10 +14,15 @@ use engine::place::Folder;
 use engine::store::{Head, Store};
 use serde_json::{Value, json};
 
+use crate::style;
+
 type Result<T> = std::result::Result<T, String>;
 
 /// Older mail that nobody answered needs no answer any more.
 const LATELY: u32 = 30 * 86_400;
+/// Somebody who was asked something gets this long before the person hears of it, and after the second time nobody expects an answer any more.
+const PATIENT: u32 = 3 * 86_400;
+const WAITED: u32 = 45 * 86_400;
 /// So many notes are kept. The oldest go first.
 const KEPT: usize = 2_000;
 /// So many letters of a reason fit into a row of the list.
@@ -26,7 +33,7 @@ const OUT: u16 = GONE | TRASH | SPAM;
 pub enum Group {
     Reply,
     Decide,
-    /// Somebody else has to do something first.
+    /// Somebody else has to do something first, so it is in the other list.
     Waiting,
     /// Nothing to do, so it is not in the list.
     Nothing,
@@ -65,8 +72,8 @@ pub struct Notes(HashMap<u32, Note>);
 /// By the folder with the mail. The app has one, and its tests have several.
 static NOW: RwLock<Vec<(PathBuf, Arc<Notes>)>> = RwLock::new(vec![]);
 static WRITING: Mutex<()> = Mutex::new(());
-/// How many conversations need the person, for the number in the sidebar.
-static COUNT: AtomicU32 = AtomicU32::new(0);
+/// How many conversations need the person, and how many wait for others, for the numbers in the sidebar.
+static COUNT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 fn file(dir: &Path) -> PathBuf {
     dir.join("needs.json")
@@ -109,13 +116,24 @@ pub fn sort(dir: &Path, all: Vec<(Mail, Group, String)>) -> std::io::Result<()> 
     Ok(())
 }
 
-pub fn count() -> u32 {
-    COUNT.load(Ordering::Relaxed)
+pub fn count() -> [u32; 2] {
+    COUNT.each_ref().map(|count| count.load(Ordering::Relaxed))
 }
 
 /// Says how many there are now, and whether that is news.
-pub fn counted(now: u32) -> bool {
-    COUNT.swap(now, Ordering::Relaxed) != now
+pub fn counted(now: [u32; 2]) -> bool {
+    let was = count();
+    COUNT.iter().zip(now).for_each(|(count, now)| count.store(now, Ordering::Relaxed));
+    was != now
+}
+
+/// For how long the person has waited, in their words.
+pub fn waited(since: u32, now: u32) -> String {
+    match now.saturating_sub(since) / 86_400 {
+        0 => "since today".into(),
+        1 => "1 day".into(),
+        days => format!("{days} days"),
+    }
 }
 
 impl Notes {
@@ -160,11 +178,18 @@ pub fn is_answerable((mail, head): &(Mail, Head)) -> bool {
 pub struct Needs {
     /// By the row in the Inbox: the last word, and whether it could be answered.
     known: HashMap<(u32, u16, u16), Option<(u32, bool)>>,
+    /// Whether the person asked somebody something in this mail of theirs. What was sent does not change any more.
+    asked: HashMap<u32, bool>,
+}
+
+/// Whether somebody asks something in these words. A link may have a question mark of its own.
+fn asks(words: &str) -> bool {
+    words.split_whitespace().any(|word| word.contains('?') && !word.contains("://") && !word.starts_with("www."))
 }
 
 impl Needs {
-    /// The conversations that need the person: first where an answer is wanted, then where a decision is, then what no agent has looked at, and at the end what waits
-    /// for others. Inside of each the newest first.
+    /// The conversations that need the person: first where an answer is wanted, then where a decision is, then what no agent has looked at. Inside of each the
+    /// newest first.
     pub fn rows(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<Row>> {
         let mut filter = Folder::Inbox.filter(account, 0);
         filter.since = now.saturating_sub(LATELY);
@@ -185,7 +210,7 @@ impl Needs {
             known.insert(key, about);
             let Some((mail, may)) = about else { continue };
             let group = notes.of(mail, index.date(mail)).map(|note| note.group);
-            if group.map_or(may, |group| group != Group::Nothing) && seen.insert(mail) {
+            if group.map_or(may, |group| matches!(group, Group::Reply | Group::Decide)) && seen.insert(mail) {
                 found.push((group, Row { mail, ..row }));
             }
         }
@@ -194,29 +219,64 @@ impl Needs {
         if self.known.len() > 20_000 {
             self.known.clear();
         }
-        // An agent can also name what has left the Inbox, such as an own mail that nobody has answered.
-        for (mail, note) in &notes.0 {
-            let is_here = (*mail as usize) < index.len() && index.date(*mail) == note.date && index.flags(*mail) & OUT == 0 && account.is_none_or(|own| index.account(*mail) == own);
-            if note.group != Group::Waiting || !is_here || found.iter().any(|(_, row)| (row.thread, index.account(row.mail)) == (index.thread(*mail), index.account(*mail))) {
-                continue;
-            }
-            let all: Vec<u32> = index.conversation(*mail).into_iter().filter(|one| index.flags(*one) & OUT == 0).collect();
-            let flags = all.iter().fold(0, |all, one| all | index.flags(*one));
-            let newest = all.iter().filter(|one| index.flags(**one) & DRAFT == 0).max_by_key(|one| index.date(**one));
-            // What was put off comes back by itself, and an answer has ended the wait.
-            if newest == Some(mail) && flags & SNOOZED == 0 && (flags & INBOX != 0 || index.flags(*mail) & SENT != 0) {
-                found.push((Some(note.group), Row { mail: *mail, count: u16::try_from(all.len()).unwrap_or(u16::MAX), flags, thread: index.thread(*mail) }));
-            }
-        }
-        let rank = |group: &Option<Group>| match group { Some(Group::Reply) => 0, Some(Group::Decide) => 1, Some(Group::Waiting | Group::Nothing) => 3, None => 2 };
+        let rank = |group: &Option<Group>| match group { Some(Group::Reply) => 0, Some(Group::Decide) => 1, _ => 2 };
         found.sort_by_key(|(group, row)| (rank(group), std::cmp::Reverse(index.date(row.mail))));
         Ok(found.into_iter().map(|(_, row)| row).collect())
     }
 
-    /// How many of them wait for the person, and not for others.
-    pub fn many(&mut self, store: &Store, index: &mut Index, notes: &Notes, now: u32) -> Result<u32> {
-        let rows = self.rows(store, index, notes, None, now)?;
-        Ok(u32::try_from(rows.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none_or(|note| note.group != Group::Waiting)).count()).unwrap_or(u32::MAX))
+    /// The conversations where the person waits for others, the newest first: those that an agent says so about, and those where the person asked something and
+    /// has had no answer for some days.
+    pub fn waits(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<Row>> {
+        let mut filter = Folder::Sent.filter(account, 0);
+        filter.since = now.saturating_sub(WAITED);
+        let sent: Vec<u32> = index.place(&filter).into_iter().map(|row| row.mail).collect();
+        let named = notes.0.iter().filter(|(mail, note)| {
+            let is_here = (**mail as usize) < index.len() && index.date(**mail) == note.date && index.flags(**mail) & OUT == 0;
+            note.group == Group::Waiting && is_here && account.is_none_or(|own| index.account(**mail) == own)
+        }).map(|(mail, _)| *mail);
+        let (mut found, mut seen) = (vec![], HashSet::new());
+        for mail in named.chain(sent) {
+            let all: Vec<u32> = index.conversation(mail).into_iter().filter(|one| index.flags(*one) & OUT == 0).collect();
+            let flags = all.iter().fold(0, |all, one| all | index.flags(*one));
+            let Some(last) = all.iter().copied().filter(|one| index.flags(*one) & DRAFT == 0).max_by_key(|one| index.date(*one)) else { continue };
+            // What was put off comes back by itself.
+            if flags & SNOOZED != 0 || !seen.insert(last) {
+                continue;
+            }
+            let (date, is_own) = (index.date(last), index.flags(last) & SENT != 0);
+            let waits = match notes.of(last, date).map(|note| note.group) {
+                Some(group) => group == Group::Waiting && (is_own || flags & INBOX != 0),
+                None => is_own && date.saturating_add(PATIENT) <= now && self.has_asked(store, last)?,
+            };
+            if waits {
+                found.push(Row { mail: last, count: u16::try_from(all.len()).unwrap_or(u16::MAX), flags, thread: index.thread(last) });
+            }
+        }
+        found.sort_by_key(|row| std::cmp::Reverse(index.date(row.mail)));
+        Ok(found)
+    }
+
+    /// Whether the person asked somebody else something here, who could answer.
+    fn has_asked(&mut self, store: &Store, mail: u32) -> Result<bool> {
+        if let Some(asked) = self.asked.get(&mail) {
+            return Ok(*asked);
+        }
+        let head = store.head(mail).map_err(|trouble| trouble.to_string())?;
+        let own = store.accounts().map_err(|trouble| trouble.to_string())?;
+        let to = addresses(&head.to);
+        let somebody = to.iter().any(|(_, to)| !own.iter().any(|own| own.address.eq_ignore_ascii_case(to)) && !is_robot(to));
+        let asked = somebody && asks(&store.body(mail).map_err(|trouble| trouble.to_string())?.map_or(head.preview, |html| style::own_words(&html)));
+        if self.asked.len() > 20_000 {
+            self.asked.clear();
+        }
+        self.asked.insert(mail, asked);
+        Ok(asked)
+    }
+
+    /// How many need the person, and how many wait for others.
+    pub fn many(&mut self, store: &Store, index: &mut Index, notes: &Notes, now: u32) -> Result<[u32; 2]> {
+        let (needs, waits) = (self.rows(store, index, notes, None, now)?.len(), self.waits(store, index, notes, None, now)?.len());
+        Ok([needs, waits].map(|count| u32::try_from(count).unwrap_or(u32::MAX)))
     }
 }
 
@@ -228,6 +288,13 @@ mod tests {
     fn knows_who_takes_no_answer() {
         assert!(["no-reply@a.example", "Shop <do_not.reply@a.example>", "NoReply-7@a.example", "MAILER-DAEMON@a.example"].iter().all(|from| is_robot(from)));
         assert!(["Ana <ana@a.example>", "replies@a.example", ""].iter().all(|from| !is_robot(from)));
+    }
+
+    #[test]
+    fn knows_a_question() {
+        assert!(asks("Could you send it by Friday?") && asks("Is it (really?) done") && asks("https://a.example/?q=1 Ok?"));
+        assert!(!asks("See https://a.example/?q=1 or www.a.example/?q=2. Thanks.") && !asks(""));
+        assert_eq!([0, 86_400, 200_000].map(|now| waited(0, now)), ["since today", "1 day", "2 days"]);
     }
 
     #[test]

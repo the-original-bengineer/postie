@@ -1,0 +1,82 @@
+//! The morning sort: once a day Claude goes through what has come and says what each conversation needs. Only when the person has turned it on, because
+//! mail goes to whoever runs Claude then without a question at that moment. It gets fewer tools than in the panel, for nobody watches.
+use std::path::{Path, PathBuf};
+
+use engine::store::Store;
+use engine::when;
+use serde_json::{Value, json};
+
+use crate::needs::{self, Needs};
+
+/// Something that does not work is tried this often on one day, with so much time in between.
+const TRIES: u64 = 3;
+const PAUSE: u32 = 30 * 60;
+
+const SORT: &str = "This is the morning sort. It runs by itself and nobody is watching, so ask nothing. Call list_conversations with the folder needs_you and a limit of 60. \
+    Leave those that have a group already. Read each of the others, and note what they need with sort_needs, many in one call.";
+const NUDGE: &str = " Then call list_conversations with the folder follow_up. Choose at most 5 where the person really waits for something, that nobody has answered elsewhere, and that have no has_draft. \
+    Call writing_style once. Write a nudge for each with write_draft, giving only reply_to and body: two or three friendly sentences that name what is open, without blame.";
+const END: &str = " End with one short line.";
+
+pub fn question(nudges: bool) -> String {
+    format!("{SORT}{}{END}", if nudges { NUDGE } else { "" })
+}
+
+fn file(dir: &Path) -> PathBuf {
+    dir.join("morning.json")
+}
+
+fn local(time: u32) -> (i64, i64) {
+    let local = i64::from(time) + i64::from(when::offset(time));
+    (local.div_euclid(86_400), local.rem_euclid(86_400) / 3_600)
+}
+
+/// Whether it is time. `hour` is when the person wants it. A Mac that sleeps then does it when it is awake again.
+pub fn is_due(dir: &Path, now: u32, hour: u8) -> bool {
+    let (day, clock) = local(now);
+    let last: Value = std::fs::read(file(dir)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let is_today = last["day"].as_i64() == Some(day);
+    let rests = last["at"].as_u64().is_some_and(|at| u64::from(now) < at + u64::from(PAUSE));
+    clock >= i64::from(hour) && !(is_today && (last["done"] == true || last["tries"].as_u64() >= Some(TRIES) || rests))
+}
+
+/// Writes down that it was tried, and whether it is over for today.
+pub fn tried(dir: &Path, now: u32, done: bool) {
+    let (day, _) = local(now);
+    let last: Value = std::fs::read(file(dir)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    let tries = if last["day"].as_i64() == Some(day) { last["tries"].as_u64().unwrap_or(0) } else { 0 };
+    // Without this file it would be tried again and again, so the folder being full ends it for as long as the app runs. See `is_due`.
+    let _ = std::fs::write(file(dir), json!({ "day": day, "at": now, "tries": tries + 1, "done": done }).to_string());
+}
+
+/// How many conversations nobody has sorted, and how many wait for others. Without any of these nobody is asked.
+pub fn work(dir: &Path) -> Result<(usize, usize), String> {
+    let store = Store::open(&dir.join("mail.db")).map_err(|trouble| trouble.to_string())?;
+    let mut index = store.load(false).map_err(|trouble| trouble.to_string())?;
+    let (notes, now, mut all) = (needs::notes(dir), when::now(), Needs::default());
+    let unsorted = all.rows(&store, &mut index, &notes, None, now)?.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
+    Ok((unsorted, all.waits(&store, &mut index, &notes, None, now)?.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock;
+
+    #[test]
+    fn comes_once_a_day() {
+        let dir = std::env::temp_dir().join(format!("agent-morning-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |text: &str| clock::read(text).unwrap();
+        assert!(!is_due(&dir, at("2026-12-28T06:59"), 7) && is_due(&dir, at("2026-12-28T07:00"), 7) && is_due(&dir, at("2026-12-28T15:00"), 7));
+        // It did not work, and is tried again after a while, but not for ever.
+        tried(&dir, at("2026-12-28T07:00"), false);
+        assert!(!is_due(&dir, at("2026-12-28T07:20"), 7) && is_due(&dir, at("2026-12-28T07:30"), 7));
+        tried(&dir, at("2026-12-28T07:30"), false);
+        tried(&dir, at("2026-12-28T08:00"), false);
+        assert!(!is_due(&dir, at("2026-12-28T20:00"), 7) && is_due(&dir, at("2026-12-29T07:00"), 7));
+        tried(&dir, at("2026-12-29T07:00"), true);
+        assert!(!is_due(&dir, at("2026-12-29T23:00"), 7) && !is_due(&dir, at("2026-12-30T01:00"), 7) && is_due(&dir, at("2026-12-30T07:01"), 7));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

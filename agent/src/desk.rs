@@ -18,8 +18,9 @@ use engine::when;
 use engine::worker::Paper;
 use serde_json::{Map, Value, json};
 
+use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
-use crate::{App, clock};
+use crate::{App, clock, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
 pub const ALLOWED: [&str; 11] =
@@ -118,6 +119,9 @@ impl Desk {
             "awaiting_reply" => self.awaiting(given),
             "what_is_open" => self.before(),
             "sort_needs" => self.sort(given),
+            "free_times" => self.free(given),
+            "writing_style" => self.style(given),
+            "save_writing_style" => self.note_style(given),
             "organise" => self.organise(given),
             "undo" => self.undo(),
             "write_draft" => self.write(given, None),
@@ -192,7 +196,10 @@ impl Desk {
     fn list(&self, given: &Map<String, Value>) -> Done<Value> {
         let (account, limit, name) = (self.account(given)?, Self::limit(given)?, text(given, "folder")?);
         if ["needs you", "needs_you"].contains(&&*name.to_lowercase()) {
-            return self.needs(account.as_ref(), limit);
+            return self.needs(account.as_ref(), limit, false);
+        }
+        if ["follow up", "follow_up"].contains(&&*name.to_lowercase()) {
+            return self.needs(account.as_ref(), limit, true);
         }
         let folder = match Folder::named(if name.is_empty() { "inbox" } else { name }) {
             Some(Folder::Trash | Folder::Spam) => return Err("Trash and Spam are not open to agents.".into()),
@@ -336,15 +343,19 @@ impl Desk {
         self.lines(&rows, limit)
     }
 
-    /// What the list Needs You shows, with what was said about each.
-    fn needs(&self, account: Option<&Account>, limit: usize) -> Done<Value> {
-        let notes = needs::notes(&self.dir);
+    /// What the list Needs You shows, or else Follow Up, with what was said about each.
+    fn needs(&self, account: Option<&Account>, limit: usize, waits: bool) -> Done<Value> {
+        let (notes, now) = (needs::notes(&self.dir), when::now());
         let mut index = self.store.load(false).map_err(broken)?;
-        let rows = Needs::default().rows(&self.store, &mut index, &notes, account.map(|own| own.id), when::now()).map_err(broken)?;
+        let (mut all, account) = (Needs::default(), account.map(|own| own.id));
+        let rows = if waits { all.waits(&self.store, &mut index, &notes, account, now) } else { all.rows(&self.store, &mut index, &notes, account, now) }.map_err(broken)?;
         let mut answer = self.lines(&rows, limit)?;
         for (line, row) in answer["conversations"].as_array_mut().into_iter().flatten().zip(&rows) {
             if let Some(note) = notes.of(row.mail, index.date(row.mail)) {
                 (line["group"], line["why"]) = (note.group.name().into(), note.why.clone().into());
+            }
+            if waits {
+                line["days_waiting"] = (now.saturating_sub(index.date(row.mail)) / 86_400).into();
             }
         }
         Ok(answer)
@@ -366,7 +377,53 @@ impl Desk {
         let count = sorted.len();
         needs::sort(&self.dir, sorted).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.app.sorted();
-        Ok(json!({ "done": format!("{count} sorted. The person sees them in the list Needs You.") }))
+        Ok(json!({ "done": format!("{count} sorted. The person sees them in the lists Needs You and Follow Up.") }))
+    }
+
+    /// When the person has nothing in their calendar.
+    fn free(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let now = when::now();
+        let from = match text(given_, "from")? {
+            "" => now,
+            typed => clock::read(typed).ok_or("Give \"from\" as a date, such as 2026-12-28.")?.max(when::midnight(now, 0)),
+        };
+        let (days, minutes) = (given(given_, "days", number)?.unwrap_or(7).clamp(1, 31), given(given_, "minutes", number)?.unwrap_or(30).clamp(15, 720));
+        let mut calendar = self.app.calendar(when::midnight(from, 0), when::midnight(from, 0).saturating_add((days + 1) * 86_400)).ok_or(SLOW)??;
+        for (name, time) in [("earliest", &mut calendar.starts), ("latest", &mut calendar.ends)] {
+            let typed = text(given_, name)?;
+            if !typed.is_empty() {
+                *time = free::minutes(typed).ok_or_else(|| format!("Give \"{name}\" as a time, such as 18:00."))?;
+            }
+        }
+        self.note(&format!("free_times: {days} days"));
+        Ok(free::free(&calendar, Wish { from, days, minutes, weekend: given(given_, "weekend", Value::as_bool)?.unwrap_or(false) }, now))
+    }
+
+    /// The notes about how the person writes, and what they have sent when an agent is to make some.
+    fn style(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let mut answer = match style::read(&self.dir) {
+            Some(notes) => json!({ "notes": notes.text, "noted": clock::written(notes.date), "written_by_the_person": notes.is_theirs }),
+            None => json!({ "notes": null }),
+        };
+        if given(given_, "samples", Value::as_bool)?.unwrap_or(false) {
+            let account = self.account(given_)?.map(|own| own.id);
+            answer["sent"] = style::samples(&self.store, &self.store.load(false).map_err(broken)?, account)?.into();
+        }
+        Ok(answer)
+    }
+
+    fn note_style(&self, given: &Map<String, Value>) -> Done<Value> {
+        let notes = text(given, "notes")?;
+        if let Some(why) = style::refused(notes) {
+            return Err(why);
+        }
+        if style::read(&self.dir).is_some_and(|old| old.is_theirs) {
+            return Err("The person has written these notes themselves, so they stay. Tell them what you would add. They can change the notes in Settings, General, Agent, or press Learn Again there.".into());
+        }
+        style::write(&self.dir, notes, false).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.note("save_writing_style");
+        self.app.styled();
+        Ok(json!({ "done": "Saved. The person can read and change the notes in Settings, General, Agent." }))
     }
 
     fn label(&self, account: u16, name: &str) -> Done<u32> {

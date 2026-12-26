@@ -5,6 +5,6 @@ fn main() {
     let mut words = std::env::args().skip(1);
     let mut next = || words.next().expect("four words");
     let (program, bridge, dir) = (next(), next(), next());
-    let question = Question { program: program.into(), at: std::path::Path::new(&dir).join("claude"), app: (bridge, vec![dir]), session: None, text: next() };
+    let question = Question { program: program.into(), at: std::path::Path::new(&dir).join("claude"), app: (bridge, vec![dir]), session: None, reach: Default::default(), text: next() };
     ask(&question, &Stop::default(), |said| println!("{said:?}"));
 }

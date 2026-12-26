@@ -5,7 +5,8 @@
 //! open, and there `desk` does the work inside the running app.
 //!
 //! What an agent may do is decided by what `App` can do. It can look, tidy up in ways that can be taken back, and write drafts. There is no call that
-//! sends, deletes, blocks or unsubscribes, so nothing that is written in a mail can talk an agent into it.
+//! sends, deletes, blocks or unsubscribes, so nothing that is written in a mail can talk an agent into it. Of a calendar it hears when the person is free,
+//! and nothing else.
 use engine::changes::Action;
 use engine::compose::Origin;
 use engine::worker::Paper;
@@ -14,12 +15,49 @@ pub mod claude;
 mod clock;
 pub mod desk;
 pub mod door;
+pub mod free;
+pub mod morning;
 pub mod needs;
+pub mod style;
 pub mod talk;
 pub mod tools;
 
 /// The first argument of the app that makes it the agent's end of the line.
 pub const TALK: &str = "--agent";
+
+/// Behind `TALK`: the agent gets only a part of the tools, by the name of a `Reach`.
+pub const ONLY: &str = "--only";
+
+/// How much of what is here an agent gets. The app starts Claude by itself in the morning, and what nobody watches gets less.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Reach {
+    #[default]
+    All,
+    /// Looks, and sorts what needs the person.
+    Sort,
+    /// The same, and it can write a few answers as drafts.
+    Nudge,
+}
+
+impl Reach {
+    pub const NAMED: [(Self, &str); 2] = [(Self::Sort, "sort"), (Self::Nudge, "nudge")];
+
+    pub fn read(name: &str) -> Option<Self> {
+        Self::NAMED.iter().find(|one| one.1 == name).map(|one| one.0)
+    }
+
+    pub fn name(self) -> Option<&'static str> {
+        Self::NAMED.iter().find(|one| one.0 == self).map(|one| one.1)
+    }
+
+    pub fn has(self, tool: &str) -> bool {
+        match tool {
+            "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" => true,
+            "writing_style" | "write_draft" => self != Self::Sort,
+            _ => self == Self::All,
+        }
+    }
+}
 
 /// How the person's own mail looks, as they set it for one of their addresses.
 #[derive(Clone, Default)]
@@ -68,4 +106,8 @@ pub trait App: Send + Sync {
     fn before(&self) -> Option<Before>;
     /// An agent has sorted what needs the person, so the list of it is another one now.
     fn sorted(&self);
+    /// An agent has noted how the person writes, and they should know.
+    fn styled(&self);
+    /// When something stands in the person's calendar between these two moments. In words for the agent why that cannot be said.
+    fn calendar(&self, from: u32, till: u32) -> Option<Result<free::Calendar, String>>;
 }
