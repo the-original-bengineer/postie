@@ -2,15 +2,16 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSBezierPath, NSEvent, NSEventType, NSView};
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSPoint, NSRect, NSString};
+use objc2_foundation::{NSNumber, NSPoint, NSRect, NSString};
 
-use crate::draw::{Font, Pen, Theme, rect, rgb, themed};
+use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
 use crate::icons::{Icon, Icons};
-use crate::touch::{Touch, come, fade};
+use crate::touch::{Behind, Touch, come, fade};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Style {
@@ -26,6 +27,8 @@ pub enum Style {
     Alarm,
     /// In the toolbar.
     Bar,
+    /// One of two names beside each other, of which the one that is on lies on a knob.
+    Side,
     /// Opens and closes what stands under it. Its words begin with what a press does, for whoever listens. The eye gets the rest of them, and an arrow says that.
     Fold,
     /// A file: its picture, its name, and in a second line how large it is.
@@ -195,7 +198,12 @@ define_class!(
 
         #[unsafe(method_id(accessibilityRole))]
         fn role(&self) -> Retained<NSString> {
-            NSString::from_str(if self.ivars().menu { "AXPopUpButton" } else { "AXButton" })
+            NSString::from_str(if self.ivars().menu { "AXPopUpButton" } else if self.ivars().style == Style::Side { "AXRadioButton" } else { "AXButton" })
+        }
+
+        #[unsafe(method_id(accessibilityValue))]
+        fn value(&self) -> Option<Retained<AnyObject>> {
+            (self.ivars().style == Style::Side).then(|| NSNumber::new_bool(self.ivars().on.get()).into())
         }
 
         #[unsafe(method_id(accessibilityLabel))]
@@ -321,6 +329,9 @@ impl Button {
         if self.ivars().style == Style::Fold {
             return (themed(|t| t.side.width(shown(&self.words()))) + 2.0 * BESIDE + ARROW).ceil();
         }
+        if self.ivars().style == Style::Side {
+            return (themed(|t| t.chosen.width(&self.words())) + 28.0).ceil();
+        }
         let words = themed(|t| self.font(t).width(&self.words()));
         (words + 28.0 + self.ivars().icon.get().map_or(0.0, |(_, size)| size + 8.0)).ceil()
     }
@@ -359,6 +370,17 @@ impl Button {
                 let long = pen.text(&t.side, &t.grey, shown(&text), BESIDE, 0.0, high, wide - 2.0 * BESIDE - ARROW);
                 return pen.icon(if text.starts_with("Hide") { &t.icons.up } else { &t.icons.below }, BESIDE + long + 5.0, (high - 12.0) / 2.0, 12.0, &t.grey);
             }
+            if state.style == Style::Side {
+                let (on, text) = (state.on.get(), state.text.borrow());
+                if on {
+                    // On a dark ground the knob is lighter than what it lies on, and there no shadow can be seen.
+                    let (knob, ground) = (rect(3.0, 3.0, wide - 6.0, high - 6.0), if t.dark { rgba(0xffffff, 0.2) } else { rgba(0xffffff, 1.0) });
+                    if t.dark { pen.round(knob, high / 2.0 - 3.0, &ground) } else { pen.shadowed(1.0, 2.0, &rgba(0x000000, 0.2), || pen.round(knob, high / 2.0 - 3.0, &ground)) }
+                }
+                let font = if on { &t.chosen } else { &t.side };
+                pen.text(font, if on || state.touch.behind(0) != Behind::Nothing { &t.text } else { &t.grey }, &text, (wide - font.width(&text)) / 2.0, 0.0, high, wide);
+                return;
+            }
             let full = state.style == Style::Full;
             if full {
                 pen.round(area, high / 2.0, if state.off.get() { &t.pill } else { &t.accent });
@@ -380,7 +402,7 @@ impl Button {
                 Style::Alarm => &t.draft,
                 _ if state.on.get() => &t.accent,
                 Style::Framed | Style::Bar => &t.text,
-                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::SignIn(..) => &t.grey,
+                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::Side | Style::SignIn(..) => &t.grey,
             };
             let text = state.text.borrow();
             let font = self.font(t);

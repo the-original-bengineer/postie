@@ -17,7 +17,7 @@ use crate::{toast, with_mails};
 
 const WIDE: f64 = 520.0;
 const HIGH: f64 = 440.0;
-const ABOUT: &str = "Claude reads these notes before it writes a draft for you. Change them as you like. From then on they are yours, and Claude leaves them alone.";
+const ABOUT: &str = "These notes are read before a draft is written for you. Change them as you like. From then on they are yours, and nobody else changes them.";
 
 define_class!(
     // SAFETY: NSObject has no conditions for subclasses.
@@ -90,7 +90,7 @@ pub fn open() {
 
 /// New notes take the place of these. Until they are there the old ones stay.
 fn learn_again() {
-    crate::ask("Learn how you write again?", "Claude looks at what you have sent lately and makes new notes. They take the place of these, also of what you have changed.", &["Learn Again".into()], |_| {
+    crate::ask("Learn how you write again?", "The mail that you have sent lately is looked at again. The new notes take the place of these, also of what you have changed.", &["Learn Again".into()], |_| {
         let dir = dir();
         if let Some(notes) = style::read(&dir) {
             _ = style::write(&dir, &notes.text, false);

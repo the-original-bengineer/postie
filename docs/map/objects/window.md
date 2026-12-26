@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: dc55c69281507fb6
+Reviewed: 6eb0fa58d6bf3d06
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,7 +21,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2143-L2152) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1679) builds the UI. [Mail requests](../../../mac/src/mails.rs#L624-L635) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
+[Startup](../../../mac/src/main.rs#L2145-L2154) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1681) builds the UI. [Mail requests](../../../mac/src/mails.rs#L624-L635) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
 
 ## Connected to
 
@@ -36,7 +36,7 @@ The right side of the window holds one thing at a time, the assistant panel or M
 
 ## Surfaces
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2224-L2226). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2226-L2228). Workers return data to Mac controls.
 
 ## See
 

@@ -12,7 +12,9 @@ use engine::changes::Action;
 use engine::compose::Origin;
 use engine::worker::Paper;
 
+pub mod answer;
 pub mod claude;
+pub mod codex;
 pub mod desk;
 pub mod door;
 pub mod free;
@@ -56,6 +58,44 @@ impl Reach {
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
         }
+    }
+}
+
+/// Who answers in the panel. Both work with the mail through the same tools, and with nothing else.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Helper {
+    #[default]
+    Claude,
+    ChatGpt,
+}
+
+impl Helper {
+    pub const ALL: [Self; 2] = [Self::Claude, Self::ChatGpt];
+
+    pub fn name(self) -> &'static str {
+        match self { Self::Claude => "Claude", Self::ChatGpt => "ChatGPT" }
+    }
+
+    /// The company that gets what it reads.
+    pub fn maker(self) -> &'static str {
+        match self { Self::Claude => "Anthropic", Self::ChatGpt => "OpenAI" }
+    }
+
+    /// The program on the person's Mac that it works through, and what signs somebody in to that.
+    pub fn program(self) -> (&'static str, &'static str) {
+        match self { Self::Claude => ("Claude Code", "claude auth login"), Self::ChatGpt => ("Codex", "codex login") }
+    }
+
+    pub fn find(self) -> Option<std::path::PathBuf> {
+        match self { Self::Claude => claude::find(), Self::ChatGpt => codex::find() }
+    }
+
+    pub fn sign_in(self, program: &std::path::Path) -> claude::SignIn {
+        match self { Self::Claude => claude::sign_in(program), Self::ChatGpt => codex::sign_in(program) }
+    }
+
+    pub fn ask(self, question: &claude::Question, stop: &claude::Stop, say: impl FnMut(claude::Said)) {
+        match self { Self::Claude => claude::ask(question, stop, say), Self::ChatGpt => codex::ask(question, stop, say) }
     }
 }
 

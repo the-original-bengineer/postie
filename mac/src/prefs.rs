@@ -1465,6 +1465,14 @@ fn agents(form: &mut Form, now: &Settings) {
         WIDE - 2.0 * LEFT,
     );
     if now.agents {
+        form.check("Let ChatGPT answer in the panel too", now.chatgpt, |on| {
+            set(|settings| settings.chatgpt = on);
+            again();
+        });
+        if now.chatgpt {
+            form.row();
+            form.say("ChatGPT works through Codex on this Mac, with your own account and with the same limits as Claude. What it reads goes to OpenAI.", WIDE - 2.0 * LEFT);
+        }
         let midnight = when::midnight(when::now(), 0);
         let clock = move |minutes: u16| when::at(midnight + u32::from(minutes) * 60);
         form.check("Claude sorts Needs You every morning", now.sorts_needs, |on| {
@@ -1502,7 +1510,7 @@ fn agents(form: &mut Form, now: &Settings) {
         }
         form.row();
         let known = crate::style::is_known();
-        form.before(if known { "Claude has notes about how you write" } else { "Claude does not know how you write yet" });
+        form.before(if known { "There are notes about how you write" } else { "There are no notes about how you write yet" });
         press(form, WIDE - LEFT, form.y - 3.0, true, if known { "Show Notes" } else { "Learn from Sent Mail" }, move || if known { crate::style::open() } else { crate::claude::learn() });
         form.y += STEP;
         form.row();

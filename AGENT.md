@@ -1,9 +1,9 @@
 # Postie
 
-A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, with Claude in it. It adds to the app:
+A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, with Claude and ChatGPT in it. It adds to the app:
 
 - **Needs You** and **Follow Up**, two lists at the top of the sidebar: what waits for you, and whom you wait for.
-- **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
+- **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar), with ChatGPT on its other side if you want that.
 - **Notes about how you write**, so that drafts sound like you.
 - **Your calendar**, in the same window: your day beside your mail, your week at Google, the calendars of colleagues, and invites with guests and a video call.
 - **Your free times**, so that Claude can suggest when to meet and prepare an invite.
@@ -29,7 +29,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - Whatever the agent changes in your mail shows in the app with an **Undo** button, except marking as read.
 - `agent.log`, in the folder with the mail, says when the agent changed what. It has the numbers of mails, the addresses of drafts and those of guests that it looked up, and nothing of what a mail says.
 - It is off until you turn it on. While it is on, any program that runs as you on this Mac can use the same way in.
-- **What the agent reads goes to the company that runs it.** With Claude that is Anthropic.
+- **What the agent reads goes to the company that runs it.** With Claude that is Anthropic, and with ChatGPT it is OpenAI.
 
 ## Needs You
 
@@ -45,7 +45,7 @@ Ask Claude *Who hasn't replied?* and it sorts out what is settled and writes a s
 
 ## How you write
 
-Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Settings, General, Agent**. Claude reads up to 40 mails that you have sent and makes notes: how you greet and close, how long and how formal you are, and what you never do. It looks at them before every draft.
+Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Settings, General, Agent**. Claude, or ChatGPT if you ask there, reads up to 40 mails that you have sent and makes notes: how you greet and close, how long and how formal you are, and what you never do. It looks at them before every draft.
 
 **Show Notes** in the settings opens them. They are plain text that you can change. As soon as you do they are yours, and Claude leaves them alone until you press **Learn Again**. They stay in `style.json` in the folder with the mail. An agent cannot put addresses, links or long numbers into them, because they work on every later draft.
 
@@ -84,12 +84,26 @@ Nobody watches then, so Claude gets less: it can look and sort, and nothing else
 
 ## Ask Claude
 
-The panel runs the [Claude Code](https://claude.com/claude-code) on your Mac, with the account that you are signed in to there, so what you ask counts towards that account. Install it and sign in once in Terminal by typing `claude`.
+The panel runs the [Claude Code](https://claude.com/claude-code) on your Mac, with the account that you are signed in to there, so what you ask counts towards that account. Install it and sign in once in Terminal with `claude auth login`.
+
+The line under the names at the top says which model answers, for which organisation and on which plan. Press it to see the address of the account and how to use another one. That account has nothing to do with your mail accounts.
 
 - It gets the tools in the table above and nothing else: no files, no commands, no web, and none of the settings, hooks or other servers that you have in Claude Code. If a later version of Claude Code brings another tool along, the panel stops before anything is asked.
 - A number such as `#123` in an answer opens that conversation.
 - Escape stops an answer. Return asks, and Option+Return begins a new line.
 - The panel forgets what was said when the app ends. Claude Code keeps a record of its conversations, with the mail that was read in them, under `~/.claude/projects`, and deletes those after 30 days unless you have set another time.
+
+### ChatGPT
+
+The slider at the top of the panel goes from Claude to ChatGPT and back. Each has a conversation, a model and an account of its own, and neither knows what you said to the other. ChatGPT is off until you press **Turn On ChatGPT** there, or turn on **Let ChatGPT answer in the panel too** in the settings, because what it reads goes to OpenAI.
+
+It runs the [Codex](https://developers.openai.com/codex) on your Mac. Install it and sign in once in Terminal with `codex login`.
+
+- It has the same tools as Claude and the same limits: it cannot send or delete.
+- Codex is made for work on code and brings much more along: a command line, files, the web and helpers of its own. The panel switches all of that off by the list that Codex gives of itself, and asks the best model that you have, described to it as one without tools. What it could still run could change nothing on your Mac. If Codex uses anything but the tools for your mail, the panel ends the answer at once and says so. A Codex that does not give such a list is asked nothing.
+- None of your settings, rules, hooks or other servers in Codex come along. One thing does: what you have written for all your projects in `~/.codex/AGENTS.md`, which Codex always reads. It can change how ChatGPT talks, and nothing about what it can reach.
+- Codex keeps a record of its conversations, with the mail that was read in them, under `~/.codex/sessions`.
+- The morning sort is done by Claude, whichever of them the panel shows.
 
 ## Set it up
 
@@ -126,7 +140,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
 3. Open the app and add an account. Then press **Calendar** at the top of the sidebar and connect it.
 
-4. Press `Shift+Cmd+K` and **Turn On**. The same switch is in **Settings, General, Agent**. The panel works from here on.
+4. Press `Shift+Cmd+K` and **Turn On**. The same switch is in **Settings, General, Agent**. The panel works from here on. For ChatGPT go to its side of the panel and turn it on there.
 
 5. If you also want your mail in the Claude app, press **Copy Setup** in those settings. In the Claude desktop app, open Settings, Developer, Edit Config. Paste the setup there, or add its `mailwoot` part to the `mcpServers` that you have. Start Claude again. For Claude Code:
 
@@ -151,7 +165,7 @@ A picture that stands in the text of a mail is no attachment, whatever its sende
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, and `claude.rs` runs Claude Code. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 `agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, `grid.rs` says where each event stands, and `said.rs` reads the line of a new one. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `today.rs` is My Day and `side.rs` its place beside the mail, `switch.rs` is the slider, `shelf.rs` and `month.rs` stand under it, `card.rs` is the card of one event, and `plan.rs` the one that makes and invites.
 

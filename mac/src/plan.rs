@@ -46,7 +46,6 @@ const GAP: f64 = 14.0;
 /// When the guests are busy is asked for so many days at once.
 const DAYS: i32 = 8;
 const LENGTHS: [u32; 9] = [15, 30, 45, 60, 90, 120, 180, 240, 480];
-const CLAUDE: &str = "Claude filled this in for you. Nothing was sent. Look at the time and the guests, then send it yourself.";
 const ONE: &str = "This event repeats. What you change here is for this one alone.";
 
 define_class!(
@@ -446,7 +445,8 @@ fn top(id: u64, page: &Page, wish: &Wish, by_claude: bool) -> Retained<NSTextFie
     });
     (form.x, form.y) = (EDGE, HEAD);
     if by_claude || wish.old.as_ref().is_some_and(|old| !old.series.is_empty()) {
-        form.say(if by_claude { CLAUDE } else { ONE }, FULL);
+        let helped = format!("{} filled this in for you. Nothing was sent. Look at the time and the guests, then send it yourself.", crate::claude::at_work());
+        form.say(if by_claude { &helped } else { ONE }, FULL);
         form.y -= 4.0;
     }
     form.paint(rect(EDGE, form.y, FULL, LINE), |pen, t, area| {

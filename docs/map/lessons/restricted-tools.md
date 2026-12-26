@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 1083913cad84b14c
+Reviewed: e063e09fea9a8872
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L53-L59) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Sort can classify. Nudge can also write a bounded number of replies with only the original target and body.
+Keep [Reach::has](../../../agent/src/lib.rs#L55-L61) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Sort can classify. Nudge can also write a bounded number of replies with only the original target and body.
 
 ## Verification
 
-Run `cargo test --locked -p agent gets_less_when_nobody_watches`. The [regression](../../../agent/tests/whole.rs#L449-L475) compares listed tools with permitted and rejected calls, including extra recipients.
+Run `cargo test --locked -p agent gets_less_when_nobody_watches`. The [regression](../../../agent/tests/whole.rs#L450-L476) compares listed tools with permitted and rejected calls, including extra recipients.

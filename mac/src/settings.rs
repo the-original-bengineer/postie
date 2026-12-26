@@ -172,6 +172,9 @@ pub struct Settings {
     pub auto_update: bool,
     /// Agents such as Claude may look at the mail, tidy it up and write drafts.
     pub agents: bool,
+    /// ChatGPT may do so too, and the panel shows it and not Claude.
+    pub chatgpt: bool,
+    pub shows_chatgpt: bool,
     /// Claude sorts what needs the person once a day, not before this hour.
     pub sorts_needs: bool,
     pub sorts_at: u8,
@@ -273,6 +276,8 @@ impl Default for Settings {
             keeps_silent: false,
             auto_update: true,
             agents: false,
+            chatgpt: false,
+            shows_chatgpt: false,
             sorts_needs: false,
             sorts_at: 7,
             writes_nudges: false,

@@ -1,94 +1,80 @@
-//! Claude beside the mail: a panel at the right edge that asks Claude Code on this Mac, which works with the mail through the tools of `agents`.
+//! The panel at the right edge where the person asks Claude or ChatGPT about their mail. Each works through its own program on this Mac, and with the mail through the tools of `agents`.
 //!
-//! While it is closed nothing of it exists. What Claude writes is shown as plain text: only the numbers of conversations are links, and they lead into this app.
+//! While it is closed nothing of it exists. An answer is shown as text: only the numbers of conversations are links, and they lead into this app.
 use std::cell::{Cell, OnceCell, RefCell};
+use std::time::{Duration, Instant};
 
-use agent::claude::{self, Question, Said, Stop};
-use agent::{Reach, morning};
+use agent::claude::{self, Question, Said, SignIn, Stop};
+use agent::{Helper, Reach, answer, morning};
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAutoresizingMaskOptions as Fit, NSColor, NSControl, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSLinkAttributeName, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSScrollView, NSScrollerStyle, NSTextDelegate, NSTextField, NSTextFieldDelegate, NSTextView, NSTextViewDelegate, NSView,
-    NSViewController,
+    NSAccessibility, NSAutoresizingMaskOptions as Fit, NSControl, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSScrollView, NSScrollerStyle, NSTextDelegate, NSTextField, NSTextFieldDelegate,
+    NSTextView, NSTextViewDelegate, NSView, NSViewController,
 };
-use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSMutableDictionary, NSRange, NSRect, NSSize, NSString};
+use objc2_core_foundation::CGRect;
+use objc2_foundation::{NSMutableAttributedString, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString};
 
+use crate::answer::{self as voice, Who};
 use crate::button::{Button, Style};
-use crate::draw::{Pen, rect, themed};
+use crate::draw::{Pen, Theme, rect, themed};
+use crate::forms::Page;
 use crate::side::{self, Side};
+use crate::start::{self, How, USUAL};
 use crate::{agents, panes, settings, toast, with_mails, with_window};
 
 const WIDE: f64 = 340.0;
-const HEAD: f64 = 44.0;
-/// The box for the question, and the air around it.
-const BOX: f64 = 70.0;
+/// The slider with the names, and the line with the account under it, which is there only where a helper is let at the mail.
+const HEAD: f64 = 50.0;
+const ACCOUNT: f64 = 26.0;
+const SLIDER: f64 = 30.0;
+/// The box for the question, the words under it, and the air around both.
+const BOX: f64 = 72.0;
+const FOOT: f64 = 26.0;
 const AIR: f64 = 12.0;
-const ROW: f64 = 34.0;
+/// So long it is good to know who is signed in.
+const FRESH: Duration = Duration::from_secs(60);
 
-/// What the person asks most, whether it is about what is open, and when it is offered.
-type Usual = (&'static str, &'static str, bool, fn() -> bool);
-const USUAL: [Usual; 7] = [
-    ("What needs me today?", "What needs me today? Go through my inbox, sort what waits for me, and tell me what to do first.", false, || true),
-    (
-        "Who hasn't replied?", "Who hasn't replied to me? Go through Follow Up, and sort out what is settled. For at most 5 where I really wait for something, write a short friendly nudge as a draft, unless there is a draft already. \
-         Then tell me whom I wait for, for what and how long.",
-        false, || true,
-    ),
-    ("Summarise this", "Summarise this conversation: what it is about, where it stands, and what is asked of me.", true, || true),
-    ("Draft a reply to this", "Draft a reply to this conversation, in the way I write.", true, || true),
-    (
-        "Suggest times to meet", "Draft a reply to this conversation that suggests two or three times to meet when I am free. If the mail names days or a length, keep to those.",
-        true, || settings::with(|settings| settings.sees_calendar),
-    ),
-    (
-        "Set up a meeting", "Prepare an invite with propose_invite for a meeting with the people of this conversation. Take the time that we agreed on. If there is none, take the next one in my hours \
-         when I and they are free, from free_times with them as guests. Then tell me in a line which time you took and why.",
-        true, || !crate::planner::book().calendars.is_empty(),
-    ),
-    ("Learn how I write", claude::LEARN, false, || !crate::style::is_known()),
-];
 /// The morning sort may take so long, in milliseconds. And so often somebody looks whether it is time.
 const PATIENCE: u64 = 15 * 60_000;
 const EVERY: u64 = 5 * 60_000;
 
-const HELLO: &str = "Ask about your mail. Claude can search and read it, archive, label, flag and snooze, write drafts the way you write, and prepare invites.\n\nIt cannot send or delete, and what it organises can be undone. What it reads goes to Anthropic.";
-const CLOSED: &str = "Claude can help with your mail here, but nothing on this Mac may work with it yet.\n\nIf you turn this on, Claude can search and read your mail, archive, label, flag and snooze it, write drafts and prepare invites. \
-    It cannot send or delete. What it reads goes to Anthropic. You can turn it off again in Settings.";
-const MISSING: &str = "Claude Code is not on this Mac. This panel works through it, with your own Claude account. Install it, sign in once in Terminal, and ask again.";
-
-#[derive(Clone, Copy, PartialEq)]
-enum Who {
-    Person,
-    Claude,
-    /// Something that did not work.
-    Trouble,
-    /// What Claude does right now.
-    Doing,
+/// What was said with one helper, and what is known about it. Each has a conversation of its own.
+#[derive(Default)]
+struct Talk {
+    /// Each with where it starts in the text.
+    said: Vec<(Who, String, usize)>,
+    session: Option<String>,
+    model: String,
+    account: SignIn,
+    is_missing: bool,
+    looked: Option<Instant>,
 }
 
 #[derive(Default)]
 pub struct State {
+    /// The conversation, and the page that stands there before one has begun.
     scroll: OnceCell<Retained<NSScrollView>>,
     words: OnceCell<Retained<NSTextView>>,
+    start: OnceCell<(Retained<NSScrollView>, Retained<Page>)>,
+    /// How wide the page is.
+    laid: Cell<f64>,
     field: OnceCell<Retained<NSTextField>>,
     /// Sends the question, or stops the answer.
     send: OnceCell<Retained<Button>>,
+    /// The names of the helpers, and the account under them.
+    sides: RefCell<Vec<Retained<Button>>>,
+    account: OnceCell<Retained<Button>>,
     /// A new conversation, and away with the panel.
     head: RefCell<Vec<Retained<Button>>>,
-    usual: RefCell<Vec<Retained<Button>>>,
-    /// Lets Claude at the mail, or leads to where Claude Code is.
-    help: RefCell<Vec<Retained<Button>>>,
-    /// What was said, each with where it starts in the text.
-    said: RefCell<Vec<(Who, String, usize)>>,
-    session: RefCell<Option<String>>,
+    helper: Cell<Helper>,
+    talks: RefCell<[Talk; 2]>,
     /// The question that is being answered. What comes from an older one is dropped.
     asked: Cell<u64>,
     stop: RefCell<Option<Stop>>,
     has_begun: Cell<bool>,
-    is_missing: Cell<bool>,
     /// The text is about to be written again, with everything that came until then.
     is_due: Cell<bool>,
 }
@@ -115,14 +101,9 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            let Some(pen) = Pen::current() else { return };
-            let NSSize { width, height } = self.bounds().size;
-            themed(|t| {
-                pen.text(&t.heading, &t.text, "Claude", 16.0, 0.0, HEAD, width - 100.0);
-                if settings::with(|settings| settings.agents) {
-                    pen.border(rect(AIR, height - BOX - AIR, width - 2.0 * AIR, BOX), 10.0, &t.line);
-                }
-            });
+            if let Some(pen) = Pen::current() {
+                themed(|t| self.paint(&pen, t));
+            }
         }
 
         #[unsafe(method(mouseDown:))]
@@ -140,6 +121,11 @@ define_class!(
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn command(&self, _field: &NSControl, _editor: &NSTextView, command: Sel) -> bool {
             self.done(command)
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn typed(&self, _note: &NSNotification) {
+            self.weigh();
         }
     }
 
@@ -181,6 +167,11 @@ fn with_panel(f: impl FnOnce(&Panel)) {
     }
 }
 
+/// Whether the person has let this helper at their mail.
+fn is_let_in(helper: Helper) -> bool {
+    settings::with(|settings| settings.agents && (helper == Helper::Claude || settings.chatgpt))
+}
+
 /// Opens the panel, or closes it. What was said in it stays until the app ends.
 pub fn toggle() {
     side::toggle(Side::Claude);
@@ -204,6 +195,7 @@ pub fn opened() {
     with_panel(|panel| {
         panel.renew();
         panel.focus();
+        panel.look(false);
     });
 }
 
@@ -222,13 +214,55 @@ pub fn end() {
     }
 }
 
-/// Opens the panel and has Claude make notes about how the person writes.
+/// Who is at work in the panel right now. Whoever else comes in from this Mac is Claude, as far as the app can know.
+pub fn at_work() -> &'static str {
+    let mut name = Helper::Claude.name();
+    with_panel(|panel| if panel.ivars().stop.borrow().is_some() { name = panel.ivars().helper.get().name() });
+    name
+}
+
+/// Opens the panel and has the helper in it make notes about how the person writes.
 pub fn learn() {
     crate::bring();
     if !is_open() {
         toggle();
     }
-    with_panel(|panel| if panel.ivars().stop.borrow().is_some() { toast::show("Claude is still answering. Try again in a moment.", None, 5.0) } else { panel.ask(claude::LEARN) });
+    with_panel(|panel| {
+        if !is_let_in(panel.ivars().helper.get()) {
+            panel.choose(Helper::Claude);
+        }
+        if !panel.is_busy() {
+            panel.ask(claude::LEARN);
+        }
+    });
+}
+
+/// The person has pressed one of the usual questions.
+pub fn ask_usual(n: usize) {
+    if USUAL[n].needs_open && agents::before().open.is_none() {
+        return toast::show("Open a conversation first", None, 4.0);
+    }
+    with_panel(|panel| panel.ask(USUAL[n].words));
+}
+
+/// Lets the helper that is seen at the mail.
+pub fn turn_on() {
+    with_panel(|panel| {
+        let helper = panel.ivars().helper.get();
+        crate::prefs::choose(|settings| {
+            settings.agents = true;
+            settings.chatgpt |= helper == Helper::ChatGpt;
+        });
+        agents::settle();
+        panel.renew();
+        panel.focus();
+        panel.look(true);
+    });
+}
+
+/// The person says that the program is there now, or that they have signed in.
+pub fn look_again() {
+    with_panel(|panel| panel.look(true));
 }
 
 /// From now on looks every few minutes whether it is time for the morning sort. The first time the mail of the night has come by then.
@@ -330,24 +364,30 @@ impl Panel {
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: area] };
         this.setWantsLayer(true);
         let state = this.ivars();
+        state.helper.set(if settings::with(|settings| settings.shows_chatgpt) { Helper::ChatGpt } else { Helper::Claude });
 
-        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, HEAD, area.size.width, 100.0));
-        scroll.setHasVerticalScroller(true);
-        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
-        scroll.setDrawsBackground(false);
+        let rolls = || {
+            let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, HEAD, area.size.width, 100.0));
+            scroll.setHasVerticalScroller(true);
+            scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+            scroll.setDrawsBackground(false);
+            scroll
+        };
+        let scroll = rolls();
         let words = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0.0, 0.0, area.size.width, 100.0));
         words.setAutoresizingMask(Fit::ViewWidthSizable);
         words.setEditable(false);
         words.setDrawsBackground(false);
-        words.setTextContainerInset(NSSize::new(11.0, 4.0));
-        words.setAccessibilityLabel(Some(&NSString::from_str("Conversation with Claude")));
+        words.setTextContainerInset(NSSize::new(11.0, 14.0));
         words.setDelegate(Some(ProtocolObject::from_ref(&*this)));
+        voice::prepare(&words);
         scroll.setDocumentView(Some(&words));
         this.addSubview(&scroll);
+        let (around, page) = (rolls(), Page::new(mtm, area.size.width));
+        around.setDocumentView(Some(&page));
+        this.addSubview(&around);
 
         let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), rect(0.0, 0.0, 100.0, 50.0));
-        field.setPlaceholderString(Some(&NSString::from_str("Ask Claude about your mail")));
-        field.setAccessibilityLabel(Some(&NSString::from_str("Question for Claude")));
         field.setBezeled(false);
         field.setDrawsBackground(false);
         field.setFocusRingType(NSFocusRingType::None);
@@ -364,85 +404,150 @@ impl Panel {
             let owner = owner.clone();
             move || if let Some(this) = owner.load() { then(&this) }
         };
-        let send = Button::icon(mtm, (0.0, 0.0), |i| &i.sent, 18.0, "Ask, or Stop the Answer", with(|this| if !this.halt() { this.ask_typed() }));
-        this.addSubview(&send);
+        let send = Button::new(mtm, rect(0.0, 0.0, 30.0, 30.0), Some((|i| &i.sent, 15.0)), "", "Ask, or Stop the Answer", Style::Full, false, with(|this| if !this.halt() { this.ask_typed() }));
+        let sides = [
+            Button::new(mtm, rect(0.0, 0.0, 80.0, SLIDER), None, Helper::Claude.name(), "Ask Claude", Style::Side, false, with(|this| this.choose(Helper::Claude))),
+            Button::new(mtm, rect(0.0, 0.0, 80.0, SLIDER), None, Helper::ChatGpt.name(), "Ask ChatGPT", Style::Side, false, with(|this| this.choose(Helper::ChatGpt))),
+        ];
+        let account = Button::new(mtm, rect(0.0, 0.0, 100.0, 24.0), None, "Show Account", "The Model and the Account", Style::Fold, false, with(Self::show_account));
         let head = [
             Button::icon(mtm, (0.0, 0.0), |i| &i.plus, 18.0, "New Conversation", with(Self::begin_again)),
             Button::icon(mtm, (0.0, 0.0), |i| &i.close, 16.0, "Close", || DispatchQueue::main().exec_async(|| if is_open() { toggle() })),
         ];
-        let usual = USUAL.map(|(name, words, needs_open, _)| {
-            let owner = owner.clone();
-            Button::new(mtm, rect(0.0, 0.0, 200.0, 28.0), None, name, "", Style::Framed, false, move || {
-                if needs_open && agents::before().open.is_none() {
-                    return toast::show("Open a conversation first", None, 4.0);
-                }
-                if let Some(this) = owner.load() {
-                    this.ask(words);
-                }
-            })
-        });
-        let help = [
-            Button::new(mtm, rect(0.0, 0.0, 200.0, 30.0), None, "Turn On", "", Style::Full, false, || {
-                crate::prefs::choose(|settings| settings.agents = true);
-                agents::settle();
-                dress();
-                with_panel(Self::focus);
-            }),
-            Button::new(mtm, rect(0.0, 0.0, 200.0, 30.0), None, "Get Claude Code", "", Style::Full, false, || {
-                if let Some(url) = objc2_foundation::NSURL::URLWithString(&NSString::from_str("https://claude.com/claude-code")) {
-                    objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
-                }
-            }),
-        ];
-        head.iter().chain(&usual).chain(&help).for_each(|button| this.addSubview(button));
+        sides.iter().chain([&account]).chain(&head).chain([&send]).for_each(|button| this.addSubview(button));
         *state.head.borrow_mut() = head.into();
-        *state.usual.borrow_mut() = usual.into();
-        *state.help.borrow_mut() = help.into();
+        *state.sides.borrow_mut() = sides.into();
+        state.account.set(account).ok();
         state.send.set(send).ok();
         state.scroll.set(scroll).ok();
+        state.start.set((around, page)).ok();
         state.words.set(words).ok();
         state.field.set(field).ok();
         this.renew();
         this
     }
 
+    /// What is known about the helper that is seen, and what was said with it.
+    fn with_talk<R>(&self, f: impl FnOnce(&mut Talk) -> R) -> R {
+        let state = self.ivars();
+        f(&mut state.talks.borrow_mut()[state.helper.get() as usize])
+    }
+
+    fn how(&self) -> How {
+        if !is_let_in(self.ivars().helper.get()) {
+            return How::Off;
+        }
+        self.with_talk(|talk| if talk.is_missing { How::Missing } else if talk.account == SignIn::SignedOut { How::SignedOut } else { How::Ready })
+    }
+
+    /// Where the head ends.
+    fn top(&self) -> f64 {
+        HEAD + if self.ivars().account.get().is_some_and(|account| !account.isHidden()) { ACCOUNT } else { 0.0 }
+    }
+
+    /// Where the question is typed.
+    fn space(&self) -> CGRect {
+        let NSSize { width, height } = self.bounds().size;
+        rect(AIR, height - FOOT - BOX, (width - 2.0 * AIR).max(20.0), BOX)
+    }
+
+    fn paint(&self, pen: &Pen, t: &Theme) {
+        let (state, NSSize { width, height }) = (self.ivars(), self.bounds().size);
+        pen.fill(self.bounds(), &t.white);
+        pen.fill(rect(0.0, 0.0, 1.0, height), &t.line);
+        pen.fill(rect(1.0, self.top() - 1.0, width, 1.0), &t.line);
+        if let [first, last] = &**state.sides.borrow() {
+            let (from, to) = (first.frame(), last.frame());
+            pen.round(rect(from.origin.x, from.origin.y, to.origin.x + to.size.width - from.origin.x, SLIDER), SLIDER / 2.0, &t.pill);
+        }
+        if state.field.get().is_some_and(|field| !field.isHidden()) {
+            let area = self.space();
+            pen.round(area, 16.0, &t.field);
+            pen.border(area, 16.0, &t.line);
+            let words = format!("{} can draft and tidy up. Only you can send.", state.helper.get().name());
+            let long = t.time.width(&words).min(width - 2.0 * AIR);
+            pen.text(&t.time, &t.grey, &words, (width - long) / 2.0, height - FOOT, FOOT, width - 2.0 * AIR);
+        }
+    }
+
     /// Every part at its place.
     fn place(&self) {
         let state = self.ivars();
-        let (Some(scroll), Some(field), Some(send)) = (state.scroll.get(), state.field.get(), state.send.get()) else { return };
+        let (Some(scroll), Some((around, _)), Some(field), Some(send), Some(account)) = (state.scroll.get(), state.start.get(), state.field.get(), state.send.get(), state.account.get()) else { return };
         let NSSize { width, height } = self.bounds().size;
+        let mut x = AIR;
+        for side in &*state.sides.borrow() {
+            side.setFrame(rect(x, (HEAD - SLIDER) / 2.0, side.room(), SLIDER));
+            x += side.room();
+        }
         for (button, x) in state.head.borrow().iter().zip([width - 72.0, width - 40.0]) {
-            button.setFrameOrigin(objc2_foundation::NSPoint::new(x, (HEAD - 30.0) / 2.0));
+            button.setFrameOrigin(NSPoint::new(x, (HEAD - 30.0) / 2.0));
         }
-        let top = height - BOX - AIR;
-        field.setFrame(rect(AIR + 8.0, top + 8.0, (width - 2.0 * AIR - 52.0).max(20.0), BOX - 16.0));
-        send.setFrameOrigin(objc2_foundation::NSPoint::new(width - AIR - 36.0, top + BOX - 36.0));
-        let mut end = if field.isHidden() { height - AIR } else { top - AIR };
-        for button in state.help.borrow().iter().rev().chain(state.usual.borrow().iter().rev()).filter(|button| !button.isHidden()) {
-            end -= ROW;
-            button.setFrame(rect(AIR, end + 2.0, width - 2.0 * AIR, ROW - 6.0));
+        account.setFrame(rect(6.0, HEAD - 5.0, account.room().min(width - 12.0).max(40.0), 24.0));
+        let (top, space) = (self.top(), self.space());
+        field.setFrame(rect(space.origin.x + 10.0, space.origin.y + 9.0, (space.size.width - 56.0).max(20.0), BOX - 18.0));
+        send.setFrameOrigin(NSPoint::new(space.origin.x + space.size.width - 37.0, space.origin.y + BOX - 37.0));
+        let end = if field.isHidden() { height } else { space.origin.y - 8.0 };
+        let area = rect(1.0, top, (width - 1.0).max(1.0), (end - top).max(0.0));
+        scroll.setFrame(area);
+        around.setFrame(area);
+        // While it slides it may be narrower than anything that stands on it.
+        if !around.isHidden() && state.laid.get() != area.size.width.max(200.0) {
+            self.lay();
         }
-        scroll.setFrame(rect(0.0, HEAD, width, (end - HEAD - 4.0).max(0.0)));
         self.setNeedsDisplay(true);
+    }
+
+    /// Makes the page anew that stands there before a conversation.
+    fn lay(&self) {
+        let state = self.ivars();
+        if let Some((around, page)) = state.start.get() {
+            let wide = around.frame().size.width.max(200.0);
+            state.laid.set(wide);
+            start::fill(page, wide, state.helper.get(), self.how());
+        }
     }
 
     /// Shows what fits now: what is missing, what could be asked, or what was said.
     fn renew(&self) {
-        let state = self.ivars();
-        let on = settings::with(|settings| settings.agents);
-        let quiet = state.said.borrow().is_empty();
-        let show = |all: &[Retained<Button>], there: &dyn Fn(usize) -> bool| all.iter().enumerate().for_each(|(n, button)| button.setHidden(!there(n)));
-        show(&state.usual.borrow(), &|n| on && quiet && USUAL[n].3());
-        show(&state.help.borrow(), &|n| if n == 0 { !on } else { on && state.is_missing.get() });
-        if let (Some(field), Some(send)) = (state.field.get(), state.send.get()) {
-            field.setFont(Some(&NSFont::systemFontOfSize(13.0 * panes::zoom())));
-            field.setHidden(!on);
-            send.setHidden(!on);
-            send.shows(if state.stop.borrow().is_some() { |i| &i.square } else { |i| &i.sent });
+        let (state, how) = (self.ivars(), self.how());
+        let (helper, is_busy) = (state.helper.get(), state.stop.borrow().is_some());
+        let (quiet, line) = self.with_talk(|talk| (talk.said.is_empty(), start::line(how, &talk.account, &talk.model)));
+        for (side, one) in state.sides.borrow().iter().zip(Helper::ALL) {
+            side.is_on(one == helper);
         }
+        if let (Some(field), Some(send), Some(account)) = (state.field.get(), state.send.get(), state.account.get()) {
+            let is_ready = matches!(how, How::Ready | How::SignedOut);
+            field.setFont(Some(&NSFont::systemFontOfSize(13.0 * panes::zoom())));
+            field.setPlaceholderString(Some(&NSString::from_str(&format!("Ask {} about your mail", helper.name()))));
+            field.setAccessibilityLabel(Some(&NSString::from_str(&format!("Question for {}", helper.name()))));
+            field.setHidden(!is_ready);
+            send.setHidden(!is_ready);
+            send.shows(if is_busy { |i| &i.square } else { |i| &i.sent });
+            account.setHidden(how == How::Off);
+            // The first word is for whoever listens, and the eye gets the rest.
+            account.says(&format!("Show {line}"));
+        }
+        if let (Some(scroll), Some((around, _)), Some(words)) = (state.scroll.get(), state.start.get(), state.words.get()) {
+            words.setAccessibilityLabel(Some(&NSString::from_str(&format!("Conversation with {}", helper.name()))));
+            scroll.setHidden(quiet);
+            around.setHidden(!quiet);
+        }
+        self.weigh();
         self.place();
+        if quiet {
+            self.lay();
+        }
         self.write(0);
         self.subviews().to_vec().iter().for_each(|view| view.setNeedsDisplay(true));
+    }
+
+    /// There is something to press at the end of the box only with a question in it, or with an answer to stop.
+    fn weigh(&self) {
+        let state = self.ivars();
+        if let (Some(field), Some(send)) = (state.field.get(), state.send.get()) {
+            send.is_off(state.stop.borrow().is_none() && field.stringValue().to_string().trim().is_empty());
+        }
     }
 
     fn focus(&self) {
@@ -451,16 +556,93 @@ impl Panel {
         }
     }
 
+    /// Says so when an answer is still coming, because only one at a time does.
+    fn is_busy(&self) -> bool {
+        let is_busy = self.ivars().stop.borrow().is_some();
+        if is_busy {
+            toast::show(&format!("{} is still answering. Stop it, or wait a moment.", self.ivars().helper.get().name()), None, 5.0);
+        }
+        is_busy
+    }
+
+    /// Goes over to this helper. What was said with the other one waits there.
+    fn choose(&self, helper: Helper) {
+        let state = self.ivars();
+        if state.helper.get() != helper {
+            if self.is_busy() {
+                return;
+            }
+            settings::change(|settings| settings.shows_chatgpt = helper == Helper::ChatGpt);
+            state.helper.set(helper);
+            self.renew();
+            self.to_end();
+            self.look(false);
+        }
+        self.focus();
+    }
+
+    /// Asks the program of the helper who is signed in, unless that is known since a moment ago.
+    fn look(&self, again: bool) {
+        let helper = self.ivars().helper.get();
+        let is_known = self.with_talk(|talk| {
+            let is_known = !again && talk.looked.is_some_and(|at| at.elapsed() < FRESH);
+            if !is_known {
+                talk.looked = Some(Instant::now());
+            }
+            is_known
+        });
+        if is_known || !is_let_in(helper) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let found = helper.find().map(|program| helper.sign_in(&program));
+            DispatchQueue::main().exec_async(move || with_panel(|panel| panel.knows(helper, found, again)));
+        });
+    }
+
+    /// This is signed in, or the program is not there at all.
+    fn knows(&self, helper: Helper, found: Option<SignIn>, was_asked: bool) {
+        let state = self.ivars();
+        let is_new = {
+            let talk = &mut state.talks.borrow_mut()[helper as usize];
+            let is_missing = found.is_none();
+            // A program that does not answer in time says nothing about who is signed in.
+            let account = match found { Some(SignIn::Unknown) => talk.account.clone(), other => other.unwrap_or_default() };
+            let is_new = (talk.is_missing, &talk.account) != (is_missing, &account);
+            (talk.is_missing, talk.account) = (is_missing, account);
+            is_new
+        };
+        if state.helper.get() != helper {
+            return;
+        }
+        if is_new {
+            self.renew();
+        } else if was_asked && self.how() != How::Ready {
+            toast::show("Nothing has changed yet", None, 4.0);
+        }
+    }
+
+    fn show_account(&self) {
+        let state = self.ivars();
+        if let Some(button) = state.account.get() {
+            let (who, model) = self.with_talk(|talk| (talk.account.clone(), talk.model.clone()));
+            start::account(button.frame(), self, state.helper.get(), &who, &model);
+        }
+    }
+
     fn begin_again(&self) {
         self.halt();
         let state = self.ivars();
         // Whatever still comes belongs to the conversation before.
         state.asked.set(state.asked.get() + 1);
-        state.said.borrow_mut().clear();
-        state.session.take();
-        state.is_missing.set(false);
+        self.with_talk(|talk| {
+            talk.said.clear();
+            talk.session = None;
+            talk.model.clear();
+        });
         self.renew();
         self.focus();
+        self.look(false);
     }
 
     fn ask_typed(&self) {
@@ -473,42 +655,46 @@ impl Panel {
     }
 
     fn ask(&self, words: &str) {
-        let state = self.ivars();
-        if state.stop.borrow().is_some() || !settings::with(|settings| settings.agents) {
+        let (state, helper) = (self.ivars(), self.ivars().helper.get());
+        if state.stop.borrow().is_some() || !is_let_in(helper) {
             return;
         }
         let number = state.asked.get() + 1;
         state.asked.set(number);
         state.has_begun.set(false);
-        state.is_missing.set(false);
         let stop = Stop::default();
         *state.stop.borrow_mut() = Some(stop.clone());
-        state.said.borrow_mut().extend([(Who::Person, words.to_string(), 0), (Who::Doing, "Thinking\u{2026}".into(), 0)]);
+        let session = self.with_talk(|talk| {
+            talk.said.extend([(Who::Person, words.to_string(), 0), (Who::Doing, "Thinking\u{2026}".into(), 0)]);
+            talk.session.clone()
+        });
         self.renew();
+        self.focus();
         self.to_end();
-        let (text, session, app) = (claude::seen(&agents::before(), words), state.session.borrow().clone(), agents::way());
+        let (text, app) = (claude::seen(&agents::before(), words), agents::way());
         let mut at = std::path::PathBuf::new();
-        with_mails(|mails| at = mails.dir().join("claude"));
-        let begun = std::thread::Builder::new().name("claude".into()).spawn(move || {
+        with_mails(|mails| at = mails.dir().join(match helper { Helper::Claude => "claude", Helper::ChatGpt => "chatgpt" }));
+        let begun = std::thread::Builder::new().name("helper".into()).spawn(move || {
             let tell = move |said: Option<Said>| DispatchQueue::main().exec_async(move || with_panel(|panel| panel.heard(number, said)));
-            match claude::find() {
-                Some(program) => claude::ask(&Question { program, at, app, session, reach: Reach::All, text }, &stop, |said| tell(Some(said))),
+            match helper.find() {
+                Some(program) => helper.ask(&Question { program, at, app, session, reach: Reach::All, text }, &stop, |said| tell(Some(said))),
                 None => tell(None),
             }
         });
         if let Err(trouble) = begun {
-            self.heard(number, Some(Said::Wrong(format!("Claude could not be started: {trouble}"))));
+            self.heard(number, Some(Said::Wrong(format!("{} could not be started: {trouble}", helper.name()))));
         }
     }
 
-    /// Something came for this question. `None` says that Claude Code is not here.
+    /// Something came for this question. `None` says that the program of the helper is not here.
     fn heard(&self, number: u64, said: Option<Said>) {
-        let state = self.ivars();
+        let (state, helper) = (self.ivars(), self.ivars().helper.get());
         if state.asked.get() != number || state.stop.borrow().is_none() {
             return;
         }
-        let over = {
-            let mut all = state.said.borrow_mut();
+        let (mut is_over, mut went_wrong, mut has_model) = (false, false, false);
+        self.with_talk(|talk| {
+            let all = &mut talk.said;
             let mut doing = |words: Option<&str>| {
                 if all.last().is_some_and(|last| last.0 == Who::Doing) {
                     all.pop();
@@ -518,43 +704,48 @@ impl Panel {
             match said {
                 Some(Said::Began(session)) => {
                     state.has_begun.set(true);
-                    *state.session.borrow_mut() = Some(session);
-                    false
+                    talk.session = Some(session);
+                }
+                Some(Said::Model(model)) => {
+                    let name = if helper == Helper::Claude { answer::model(&model) } else { model };
+                    has_model = talk.model != name;
+                    talk.model = name;
                 }
                 Some(Said::Text(text)) => {
                     doing(None);
                     match all.last_mut() {
-                        Some((Who::Claude, words, _)) => words.push_str(&text),
-                        _ => all.push((Who::Claude, text.trim_start().into(), 0)),
+                        Some((Who::Helper, words, _)) => words.push_str(&text),
+                        _ => all.push((Who::Helper, text.trim_start().into(), 0)),
                     }
-                    false
                 }
-                Some(Said::Using(tool)) => {
-                    doing(Some(claude::doing(&tool)));
-                    false
-                }
+                Some(Said::Using(tool)) => doing(Some(claude::doing(&tool))),
                 Some(Said::Done) => {
                     doing(None);
-                    true
+                    is_over = true;
                 }
                 Some(Said::Wrong(why)) => {
                     doing(None);
                     all.push((Who::Trouble, why, 0));
                     // If this conversation cannot go on, the next question begins another one.
                     if !state.has_begun.get() {
-                        state.session.take();
+                        talk.session = None;
                     }
-                    true
+                    (is_over, went_wrong) = (true, true);
                 }
                 None => {
                     doing(None);
-                    all.push((Who::Trouble, MISSING.into(), 0));
-                    state.is_missing.set(true);
-                    true
+                    all.push((Who::Trouble, format!("{} is not on this Mac. Begin a new conversation to see how to get it.", helper.program().0), 0));
+                    talk.is_missing = true;
+                    is_over = true;
                 }
             }
-        };
-        if over {
+        });
+        if has_model && let Some(account) = state.account.get() {
+            let line = self.with_talk(|talk| start::line(How::Ready, &talk.account, &talk.model));
+            account.says(&format!("Show {line}"));
+            self.place();
+        }
+        if is_over {
             state.stop.take();
             let low = self.is_at_end();
             self.renew();
@@ -562,7 +753,11 @@ impl Panel {
                 self.to_end();
             }
             if let Some(words) = state.words.get() {
-                toast::speak(words, "Claude has answered");
+                toast::speak(words, &format!("{} has answered", helper.name()));
+            }
+            // It may be that nobody is signed in any more.
+            if went_wrong {
+                self.look(true);
             }
         } else if !state.is_due.replace(true) {
             // An answer comes in many small pieces. They are shown a few times a second.
@@ -570,7 +765,7 @@ impl Panel {
                 panel.ivars().is_due.set(false);
                 let low = panel.is_at_end();
                 // Everything before this question stays as it is, so whoever has chosen something there keeps that.
-                let first = panel.ivars().said.borrow().iter().rposition(|one| one.0 == Who::Person).unwrap_or(0);
+                let first = panel.with_talk(|talk| talk.said.iter().rposition(|one| one.0 == Who::Person)).unwrap_or(0);
                 panel.write(first);
                 if low {
                     panel.to_end();
@@ -585,13 +780,12 @@ impl Panel {
         let Some(stop) = state.stop.take() else { return false };
         // It waits for a program for a moment, which nobody has to see.
         std::thread::spawn(move || stop.now());
-        {
-            let mut said = state.said.borrow_mut();
-            if said.last().is_some_and(|last| last.0 == Who::Doing) {
-                said.pop();
+        self.with_talk(|talk| {
+            if talk.said.last().is_some_and(|last| last.0 == Who::Doing) {
+                talk.said.pop();
             }
-            said.push((Who::Trouble, "Stopped.".into(), 0));
-        }
+            talk.said.push((Who::Stopped, "Stopped.".into(), 0));
+        });
         self.renew();
         self.to_end();
         true
@@ -612,65 +806,19 @@ impl Panel {
 
     /// Writes everything from the `first` thing that was said on. That one stands in the text already, or it is the very first.
     fn write(&self, first: usize) {
-        let state = self.ivars();
         // SAFETY: the text of the view is only used here, and nobody else changes it meanwhile.
-        let Some(whole) = state.words.get().and_then(|words| unsafe { words.textStorage() }) else { return };
-        let mut said = state.said.borrow_mut();
+        let Some(whole) = self.ivars().words.get().and_then(|words| unsafe { words.textStorage() }) else { return };
         let text = NSMutableAttributedString::new();
-        let from = if first == 0 { 0 } else { said.get(first).map_or(whole.length(), |one| one.2).min(whole.length()) };
-        for (who, words, start) in said.iter_mut().skip(first) {
-            *start = from + text.length();
-            piece(&text, *who, words, from == 0 && text.length() == 0);
-        }
-        if said.is_empty() {
-            piece(&text, Who::Doing, if settings::with(|settings| settings.agents) { HELLO } else { CLOSED }, true);
-        }
+        let from = self.with_talk(|talk| {
+            let from = if first == 0 { 0 } else { talk.said.get(first).map_or(whole.length(), |one| one.2).min(whole.length()) };
+            for (who, words, start) in talk.said.iter_mut().skip(first) {
+                *start = from + text.length();
+                voice::write(&text, *who, words, from == 0 && text.length() == 0);
+            }
+            from
+        });
         whole.beginEditing();
         whole.replaceCharactersInRange_withAttributedString(NSRange::new(from, whole.length() - from), &text);
         whole.endEditing();
-    }
-}
-
-/// One thing that was said, behind the others.
-fn piece(text: &NSMutableAttributedString, who: Who, words: &str, is_first: bool) {
-    let size = 13.0 * panes::zoom();
-    let (bold, usual) = (NSFont::boldSystemFontOfSize(size - 1.0), NSFont::systemFontOfSize(size));
-    let add = |part: &str, font: &NSFont, color: &NSColor, before: f64, link: Option<&str>| {
-        let style = NSMutableParagraphStyle::new();
-        style.setLineSpacing(2.0);
-        style.setParagraphSpacingBefore(before);
-        let looks = NSMutableDictionary::<NSString, AnyObject>::new();
-        let set = |key: &NSString, value: &AnyObject| {
-            // SAFETY: a string is copied as a key, and each value has the type that AppKit expects for it.
-            unsafe { looks.setObject_forKey(value, ProtocolObject::from_ref(key)) };
-        };
-        // SAFETY: the keys are constants of AppKit.
-        unsafe {
-            set(NSFontAttributeName, font);
-            set(NSForegroundColorAttributeName, color);
-            set(NSParagraphStyleAttributeName, &style);
-            link.iter().for_each(|link| set(NSLinkAttributeName, &NSString::from_str(link)));
-        }
-        // SAFETY: the values have the types that AppKit expects.
-        let part = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(part), &looks) };
-        text.appendAttributedString(&part);
-    };
-    let (plain, grey) = (NSColor::labelColor(), NSColor::secondaryLabelColor());
-    let above = if is_first { 0.0 } else { 12.0 };
-    match who {
-        Who::Person | Who::Claude => {
-            add(if who == Who::Person { "You\n" } else { "Claude\n" }, &bold, &grey, above, None);
-            let words = words.trim_end();
-            let mut at = 0;
-            let links = if who == Who::Claude { claude::links(words) } else { vec![] };
-            for (place, _) in links {
-                add(&words[at..place.start], &usual, &plain, 0.0, None);
-                add(&words[place.clone()], &usual, &plain, 0.0, Some(&words[place.clone()]));
-                at = place.end;
-            }
-            add(&format!("{}\n", &words[at..]), &usual, &plain, 0.0, None);
-        }
-        Who::Trouble => add(&format!("{words}\n"), &usual, &NSColor::systemRedColor(), above, None),
-        Who::Doing => add(&format!("{words}\n"), &usual, &grey, above, None),
     }
 }

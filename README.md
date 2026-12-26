@@ -7,16 +7,16 @@
 
 <h1 align="center">Postie</h1>
 
-<p align="center">A native mail app for the Mac with Claude in it.</p>
+<p align="center">A native mail app for the Mac with Claude and ChatGPT in it.</p>
 
 > [!NOTE]
-> **Postie is a fork of [Mailwoot](https://github.com/blackshrub/mailwoot) by [blackshrub](https://github.com/blackshrub).** The mail app itself is their work: how it gets, shows, lists and searches mail, and how fast it does that. This fork adds Claude, a name and an icon. It is made for personal use, and the makers of Mailwoot have no part in it. If you want the original app, [get it from them](https://github.com/blackshrub/mailwoot#readme).
+> **Postie is a fork of [Mailwoot](https://github.com/blackshrub/mailwoot) by [blackshrub](https://github.com/blackshrub).** The mail app itself is their work: how it gets, shows, lists and searches mail, and how fast it does that. This fork adds Claude and ChatGPT, a calendar, a name and an icon. It is made for personal use, and the makers of Mailwoot have no part in it. If you want the original app, [get it from them](https://github.com/blackshrub/mailwoot#readme).
 
 ## What this fork adds
 
 | | |
 | --- | --- |
-| **Ask Claude** | A panel beside your mail that knows which conversation is open. |
+| **Ask Claude or ChatGPT** | A panel beside your mail that knows which conversation is open. It says which model and which account answers. |
 | **Needs You** | A list of what waits for your answer, with the reason once Claude has sorted it. |
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
@@ -24,7 +24,7 @@
 | **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. |
 | **Morning sort** | Claude sorts what is new once a day. It is off until you turn it on. |
 
-**Claude cannot send, delete, block or unsubscribe.** There is no call for any of these, so nothing written in a mail can talk it into one. It writes drafts, and you send them. It gets no mail until you turn it on, and what it reads then goes to Anthropic.
+**Neither of them can send, delete, block or unsubscribe.** There is no call for any of these, so nothing written in a mail can talk them into one. They write drafts, and you send them. Each gets no mail until you turn it on. What Claude reads then goes to Anthropic, and what ChatGPT reads goes to OpenAI.
 
 [AGENT.md](AGENT.md) has everything about these: how they work, what they can reach and how to set them up.
 
@@ -38,7 +38,7 @@ cd postie
 tools/mac/local.sh
 ```
 
-That puts the app into `~/Applications/Postie.app`. For Gmail and the calendar you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code). [The guide](AGENT.md#set-it-up) goes through both.
+That puts the app into `~/Applications/Postie.app`. For Gmail and the calendar you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex). [The guide](AGENT.md#set-it-up) goes through all of it.
 
 It works with Gmail, Outlook, iCloud, Yahoo, Fastmail and other IMAP mail, as Mailwoot does.
 
@@ -58,4 +58,4 @@ Before taking updates from Mailwoot, read [fork maintenance](tools/CONTEXT.md#up
 
 [GPL-3.0](LICENSE), like Mailwoot. [NOTICE](NOTICE) says what was changed and what comes from others: Mailwoot's interface began as a port of Edison Mail, which is itself a changed version of Mailspring and Nylas Mail.
 
-Claude is a product of Anthropic, which has no part in this either.
+Claude is a product of Anthropic and ChatGPT one of OpenAI. Neither company has a part in this either.

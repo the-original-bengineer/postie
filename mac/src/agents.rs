@@ -223,7 +223,7 @@ impl App for Mac {
             crate::style::renew();
             crate::claude::dress();
             crate::prefs::updated();
-            toast::show("Claude noted how you write", Some(("Show", Box::new(crate::style::open))), 10.0);
+            toast::show("Your way of writing is noted", Some(("Show", Box::new(crate::style::open))), 10.0);
         });
     }
 

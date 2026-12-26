@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use agent::claude::{self, Question, Said, Stop};
+use agent::claude::{self, Question, Said, SignIn, Stop};
+use agent::codex;
 use agent::needs::{self, Group, Needs};
 use agent::free::Calendar;
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
@@ -572,6 +573,41 @@ fn asks_claude_and_ends_it() {
     said.clear();
     claude::ask(&question, &stop, |one| said.push(one));
     assert!(said.is_empty() && since.elapsed().as_secs() < 10);
+}
+
+#[test]
+fn asks_chatgpt_and_holds_it() {
+    let trial = Trial::new("codex");
+    let ask = |question: &Question| {
+        let mut all = vec![];
+        codex::ask(question, &Stop::default(), |said| all.push(said));
+        all
+    };
+    const MODELS: &str = r#"{"models":[{"slug":"gpt-new","display_name":"GPT New","visibility":"list","priority":1,"shell_type":"unified_exec"}]}"#;
+    let codex = |does: &str| stand_in(&trial, &format!(r#"case "$1 $2" in
+        "features list") printf 'shell_tool stable true\nhooks stable true\n'; exit;;
+        "debug models") echo '{MODELS}'; exit;;
+        esac
+        echo '{{"type":"thread.started","thread_id":"t-1"}}'
+        {does}"#));
+    // The question comes in through the standard input, and the model that it is told about has no command line.
+    let question = codex(r#"case "$*" in *"What needs me"*) exit 1;; *"--disable shell_tool --disable hooks -") ;; *) exit 1;; esac
+        grep -q '"shell_type":"disabled"' models.json && grep -q 'You are ChatGPT' who.md || exit 1
+        q=$(cat); echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"You asked: $q\"}}"; echo '{"type":"turn.completed"}'"#);
+    assert_eq!(ask(&question), [Said::Began("t-1".into()), Said::Model("GPT New".into()), Said::Text("You asked: What needs me?".into()), Said::Done]);
+    // It goes for the command line, and is over before it can do anything more.
+    let since = std::time::Instant::now();
+    let said = ask(&codex(r#"echo '{"type":"item.started","item":{"type":"command_execution","command":"ls"}}'; exec sleep 30"#));
+    assert!(matches!(&said[..], [.., Said::Wrong(why)] if why.contains("stopped")) && since.elapsed().as_secs() < 10, "{said:?}");
+    assert!(matches!(&ask(&codex("cat > /dev/null; echo 'Error: Not logged in. Run `codex login`' >&2; exit 1"))[..], [.., Said::Wrong(why)] if why.contains("not signed in")));
+    // One that does not say what it can do is asked nothing at all.
+    assert!(matches!(&ask(&stand_in(&trial, "exit 0"))[..], [Said::Wrong(why)] if why.contains("Update Codex")));
+    assert!(matches!(&ask(&Question { program: "/nowhere/codex".into(), ..question })[..], [Said::Wrong(_)]));
+
+    let account = r#"while read line; do case "$line" in *account/read*) echo '{"id":1,"result":{}}'; echo '{"id":2,"result":{"account":{"type":"chatgpt","email":"casey@example.invalid","planType":"plus"}}}';; esac; done"#;
+    let who = codex::sign_in(&stand_in(&trial, account).program);
+    assert_eq!(who, SignIn::Connected { method: "ChatGPT".into(), email: "casey@example.invalid".into(), plan: "Plus".into(), organisation: String::new() });
+    assert_eq!(codex::sign_in(&stand_in(&trial, "exit 1").program), SignIn::Unknown);
 }
 
 #[test]
