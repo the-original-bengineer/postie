@@ -80,7 +80,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    It goes to `~/Applications/Postie.app`. It has its own mail, settings and keys, so it can stand beside the original. If you built it when it was called Mailwoot Agent, this takes its place and your mail and settings stay.
 
-   Another name: write it into `mac/NAME` and run the script again. Another icon: `tools/mac/own-icon.py 2 mac/Icon.icns` draws the second of four, and any other `mac/Icon.icns` does as well.
+   Another name: write it into `mac/NAME` and run the script again. Another icon: `tools/mac/own-icon.py 1 mac/Icon.icns` draws the first of four (this one is the fourth), and any other `mac/Icon.icns` does as well.
 
    macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
 

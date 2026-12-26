@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/postie.png" width="160" height="160" alt="The icon of Postie: a letterbox on a post, which is also the letter P"></p>
+<p align="center"><img src="docs/images/postie.png" width="160" height="160" alt="The icon of Postie: a blue letter in front of an orange one, on white"></p>
 
 <h1 align="center">Postie</h1>
 
