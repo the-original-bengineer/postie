@@ -51,7 +51,7 @@ Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Setti
 
 ## Your calendar
 
-`G` then `C`, or **Calendar** in the sidebar. Press **Connect** once for each Google account. Google asks in your browser, and after that everything happens in the app. It needs the key from [Set it up](#set-it-up), with the Google Calendar API turned on.
+The calendar button in the toolbar goes there and back to your mail. So do **Calendar** in the sidebar and `G` then `C`. Press **Connect** once for each Google account. Google asks in your browser, and after that everything happens in the app. It needs the key from [Set it up](#set-it-up), with the Google Calendar API turned on.
 
 - **Look around.** The arrow keys go to the week before and after, `T` to today, `D` and `W` change between a day and a week. The list at the right turns each of your calendars on and off. It needs some room, so make the window wider if you miss it.
 - **Colleagues.** **Add a Colleague's Calendar** takes their address and lays their week over yours. You see what they share with you, which can be only that they are busy.

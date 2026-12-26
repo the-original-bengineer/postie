@@ -41,6 +41,8 @@ pub enum Do {
     Back,
     /// Opens the panel of Claude, or closes it.
     Claude,
+    /// Goes to the calendar, or from there back to the mail.
+    Calendar,
 }
 
 #[derive(Default)]
@@ -222,6 +224,7 @@ impl Header {
         match does {
             Do::Compose => composer::open(Start::New),
             Do::Claude => crate::claude::toggle(),
+            Do::Calendar => crate::week::toggle(),
             Do::Back => crate::with_window(|w| _ = w.back_to_list()),
             Do::Refresh => crate::keys::run(crate::keys::What::Refresh),
             Do::Deed(deed) => deed::run(deed, &self.mails()),

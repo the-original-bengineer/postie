@@ -24,6 +24,8 @@ thread_local! {
     static BOOK: RefCell<Arc<Book>> = RefCell::default();
     static ASK: OnceCell<Sender<Ask>> = const { OnceCell::new() };
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// The person has just connected this account, and wants to see its calendar.
+    static COMING: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Meetings that the person has heard of already.
     static REMINDED: RefCell<HashSet<(String, u32)>> = RefCell::default();
 }
@@ -136,13 +138,17 @@ pub fn connect(address: &str) {
         return trouble("Your browser did not open. Choose a default browser in System Settings and try again.");
     }
     toast::show("Google asks you in your browser whether Mailwoot may see your calendars", None, 8.0);
-    std::thread::spawn(move || match door.wait() {
-        Ok(Ok(code)) => {
-            _ = ask.send(Ask::Enter(code));
-            DispatchQueue::main().exec_async(crate::bring);
+    let address = address.to_string();
+    std::thread::spawn(move || {
+        match door.wait() {
+            Ok(Ok(code)) => {
+                DispatchQueue::main().exec_async(move || COMING.set(Some(address)));
+                _ = ask.send(Ask::Enter(code));
+            }
+            Ok(Err(_)) => DispatchQueue::main().exec_async(|| toast::warn("Your calendar was not connected, because Google's page was closed or answered with no.")),
+            Err(_) => return,
         }
-        Ok(Err(_)) => DispatchQueue::main().exec_async(|| toast::warn("Your calendar was not connected, because Google's page was closed or answered with no.")),
-        Err(_) => {}
+        crate::forward();
     });
 }
 
@@ -157,6 +163,11 @@ fn heard(tell: Tell) {
             crate::week::renew();
             crate::with_window(|w| w.places.setNeedsDisplay(true));
             crate::prefs::updated();
+            if COMING.with_borrow(|coming| coming.as_ref().is_some_and(|address| is_connected(address))) {
+                COMING.set(None);
+                crate::bring();
+                crate::week::open();
+            }
         }
         Tell::Busy(on) => {
             BUSY.set(on);
@@ -166,7 +177,10 @@ fn heard(tell: Tell) {
         Tell::Key(account, key) => if !net::keep_calendar(&account, &key) && !key.is_empty() {
             toast::warn("macOS did not keep the sign-in of your calendar. After the next start it has to be connected again.");
         },
-        Tell::Trouble(why, true) => crate::say("Google Calendar", &why, None),
+        Tell::Trouble(why, true) => {
+            COMING.set(None);
+            crate::say("Google Calendar", &why, None);
+        }
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),
         Tell::Unsaved(wish, why) => {
             crate::plan::open(*wish);

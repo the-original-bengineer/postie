@@ -34,6 +34,7 @@ const LEAST: f64 = 140.0;
 const TITLE: f64 = 230.0;
 pub const SEARCH: &str = "Search all mail";
 pub const CLAUDE: &str = "Ask Claude";
+const CALENDAR: &str = "Calendar";
 
 #[derive(Default)]
 pub struct WordsState(RefCell<(String, String)>);
@@ -334,7 +335,7 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
                 header.run(does);
             }
         });
-        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude);
+        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Calendar);
         button.is_off(needs);
         pill.addSubview(&button);
         all.push((needs, button));
@@ -354,7 +355,7 @@ impl Strip {
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let side = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
-        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (CLAUDE, Do::Claude, |i| &i.spark)]);
+        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (CALENDAR, Do::Calendar, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
             pill(&[("Mark as Spam", Do::Deed(Deed::Spam), |i| &i.spam), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
             pill(&[("Reply", Do::Deed(Deed::Reply), |i| &i.reply), ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all), ("Forward", Do::Deed(Deed::Forward), |i| &i.forward)]),
@@ -405,6 +406,7 @@ impl Strip {
         // Where the mail stands under the list or over it, its buttons follow those of the list.
         // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
         let calendar = crate::week::is_shown();
+        self.button(CALENDAR).inspect(|button| button.is_on(calendar));
         let beside = panes::kind() == panes::Kind::Right && !calendar;
         let mail = there.get(2).filter(|_| beside).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;

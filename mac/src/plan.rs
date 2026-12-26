@@ -299,7 +299,9 @@ impl Plan {
         date.setDateValue(&NSDate::dateWithTimeIntervalSince1970(f64::from(time)));
         date.setAccessibilityLabel(Some(&NSString::from_str(words)));
         date.sizeToFit();
-        let size = date.frame().size;
+        // The size that it asks for cuts the last number.
+        let size = NSSize::new(date.frame().size.width + 16.0, date.frame().size.height);
+        date.setFrameSize(size);
         put(&date, WIDE - LEFT - size.width, form.y + (24.0 - size.height) / 2.0);
         let then = self.on(then);
         form.listen_to(&date, move |from| if let Ok(date) = from.downcast::<NSDatePicker>() {

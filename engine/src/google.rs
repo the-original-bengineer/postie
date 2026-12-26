@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine;
-use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use serde::Deserialize;
 
 use crate::sync::Method;
@@ -17,7 +17,8 @@ use crate::worker::Request;
 /// for more than they use.
 const MAIL: &str = "https://www.googleapis.com/auth/gmail.modify";
 /// Where the browser ends.
-const SITE: &str = "https://mailwoot.com";
+/// The icon of this version, for a light browser and for a dark one.
+const ICONS: [&[u8]; 2] = [include_bytes!("../../docs/images/postie-small-light.png"), include_bytes!("../../docs/images/postie-small-dark.png")];
 /// The person's own photo, for the disc of their account. Mail works without it.
 const FACE: &str = "https://www.googleapis.com/auth/userinfo.profile";
 /// What earlier versions asked for. It holds all of the above.
@@ -150,6 +151,19 @@ impl Google {
     }
 }
 
+/// What the browser shows in the end, with everything in it. It takes the answer of the service out of the line for addresses, where nobody needs it.
+fn last_page(title: &str, words: &str) -> String {
+    let [light, dark] = ICONS.map(|icon| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(icon)));
+    format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{title}</title><link rel=\"icon\" href=\"{light}\"><style>\
+        :root{{color-scheme:light dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;text-align:center;background:#f6f6f8;color:#1d1d22;font:17px/1.5 -apple-system,sans-serif}}\
+        img{{width:96px;height:96px}}h1{{font-size:28px;letter-spacing:-.02em;margin:12px 0 4px}}p{{margin:0;color:#5f5f69}}\
+        @media(prefers-color-scheme:dark){{body{{background:#17171b;color:#ededf1}}p{{color:#a4a4af}}}}</style></head>\
+        <body><main><picture><source srcset=\"{dark}\" media=\"(prefers-color-scheme:dark)\"><img src=\"{light}\" alt=\"\"></picture><h1>{title}</h1><p>{words}</p></main>\
+        <script>history.replaceState(null,'','/')</script></body></html>"
+    )
+}
+
 impl Door {
     /// `here` is how the service calls this computer.
     pub(crate) fn open(here: &str, page: &str, asked: &[(&str, &str)], random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Self> {
@@ -183,14 +197,14 @@ impl Door {
             // Browsers also ask for an icon, and anyone on this computer can knock.
             let ours = of("state").as_deref() == Some(&self.state);
             let code = of("code");
-            // The answer has to come to this computer, and "localhost" with a number looks alarming. So the browser goes on at once to a page that says
-            // whose it is. Nothing of the answer goes along.
-            let on = match (ours, &code) {
-                (false, _) => "404 Not Found".into(),
-                (_, Some(_)) => format!("303 See Other\r\nLocation: {SITE}/signed-in/"),
-                (_, None) => format!("303 See Other\r\nLocation: {SITE}/not-signed-in/"),
+            // The page comes from this program and asks nobody for anything. The app comes to the front by itself then.
+            let (state, page) = match (ours, &code) {
+                (false, _) => ("404 Not Found", String::new()),
+                (_, Some(_)) => ("200 OK", last_page("You\u{2019}re signed in", "Mailwoot has opened again. You can close this tab.")),
+                (_, None) => ("200 OK", last_page("You weren\u{2019}t signed in", "Go back to Mailwoot to try again. You can close this tab.")),
             };
-            let _ = write!(browser, "HTTP/1.1 {on}\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let safe = "Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store";
+            let _ = write!(browser, "HTTP/1.1 {state}\r\nContent-Type: text/html; charset=utf-8\r\n{safe}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
             if ours {
                 return Ok(code.map(|code| Code { code, verifier: self.verifier, door: self.door }).ok_or_else(|| of("error_description").unwrap_or_default()));
             }
@@ -253,13 +267,15 @@ mod tests {
             let mut answer = String::new();
             browser.read_to_string(&mut answer).unwrap();
             assert!(!answer.contains("0Abc"), "{answer}");
-            (answer[9..12].to_string(), answer.lines().find_map(|line| line.strip_prefix("Location: ")).unwrap_or_default().to_string())
+            // Nobody else is asked for anything, so the page is whole and leads nowhere.
+            assert!(!answer.contains("http://") && !answer.contains("https://"));
+            (answer[9..12].to_string(), answer.split_once("<h1>").and_then(|(_, rest)| rest.split_once("</h1>")).map(|(title, _)| title.to_string()).unwrap_or_default())
         };
         let browser = std::thread::spawn(move || {
             [knock("/favicon.ico".into()), knock("/?state=other&code=palsu".into()), knock(format!("/?state={state}&code=4%2F0Abc&scope=x"))]
         });
         let code = door.wait().unwrap().unwrap();
-        assert_eq!(browser.join().unwrap().map(|(code, on)| code + &on), ["404", "404", "303https://mailwoot.com/signed-in/"]);
+        assert_eq!(browser.join().unwrap().map(|(code, on)| code + &on), ["404", "404", "200You\u{2019}re signed in"]);
         let asked = String::from_utf8(google.exchange(&code).body.unwrap()).unwrap();
         assert!(asked.contains("&code=4%2F0Abc&code_verifier=") && asked.ends_with("&client_id=ours.apps&client_secret=secret"), "{asked}");
     }

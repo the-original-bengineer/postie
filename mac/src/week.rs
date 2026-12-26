@@ -6,6 +6,7 @@ use agenda::grid::{self, Bar, Block};
 use agenda::work::Ask;
 use agenda::{Answer, Calendar, Event, Wish};
 use dispatch2::DispatchQueue;
+use engine::place::Folder;
 use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -17,6 +18,7 @@ use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 use crate::button::{Button, Style};
 use crate::draw::{Pen, Theme, account, rect, rgb, rgba, themed};
 use crate::keys::What;
+use crate::mails::{Place, START};
 use crate::marks::{self, About, Is};
 use crate::touch::Touch;
 use crate::{Window, card, plan, planner, settings, subs, with_window};
@@ -272,6 +274,8 @@ define_class!(
 thread_local! {
     static BOARD: OnceCell<(Retained<NSViewController>, Retained<Board>)> = const { OnceCell::new() };
     static SHOWN: Cell<bool> = const { Cell::new(false) };
+    /// Where the person was before they came here with the button.
+    static FROM: Cell<Option<Place>> = const { Cell::new(None) };
 }
 
 pub fn is_shown() -> bool {
@@ -283,6 +287,27 @@ fn with_board(f: impl FnOnce(&Board)) {
     if let Some(board) = board {
         f(&board);
     }
+}
+
+/// Goes to the calendar, as if the person had chosen it at the left.
+pub fn open() {
+    with_window(|w| {
+        if w.place().folder != Folder::Calendar {
+            FROM.set(Some(w.place()));
+        }
+        w.places.choose(Place { folder: Folder::Calendar, ..START });
+    });
+}
+
+/// The button in the toolbar: to the calendar, and from there back to where the person was.
+pub fn toggle() {
+    if !is_shown() {
+        return open();
+    }
+    let mut back = FROM.take().unwrap_or(START);
+    // The account may have gone in the meantime.
+    crate::with_mails(|mails| if back.account.is_some_and(|id| !mails.accounts.borrow().iter().any(|own| own.id == id)) { back = START });
+    with_window(|w| w.places.choose(back));
 }
 
 /// Puts the calendar into the place of the list and the mail.
