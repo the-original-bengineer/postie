@@ -53,8 +53,8 @@ const USUAL: [Usual; 7] = [
 const PATIENCE: u64 = 15 * 60_000;
 const EVERY: u64 = 5 * 60_000;
 
-const HELLO: &str = "Ask about your mail. Claude can search and read it, archive, label, flag and snooze, and write drafts the way you write.\n\nIt cannot send or delete, and what it organises can be undone. What it reads goes to Anthropic.";
-const CLOSED: &str = "Claude can help with your mail here, but nothing on this Mac may work with it yet.\n\nIf you turn this on, Claude can search and read your mail, archive, label, flag and snooze it, and write drafts. \
+const HELLO: &str = "Ask about your mail. Claude can search and read it, archive, label, flag and snooze, write drafts the way you write, and prepare invites.\n\nIt cannot send or delete, and what it organises can be undone. What it reads goes to Anthropic.";
+const CLOSED: &str = "Claude can help with your mail here, but nothing on this Mac may work with it yet.\n\nIf you turn this on, Claude can search and read your mail, archive, label, flag and snooze it, write drafts and prepare invites. \
     It cannot send or delete. What it reads goes to Anthropic. You can turn it off again in Settings.";
 const MISSING: &str = "Claude Code is not on this Mac. This panel works through it, with your own Claude account. Install it, sign in once in Terminal, and ask again.";
 

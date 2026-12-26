@@ -223,7 +223,7 @@ impl Header {
             Do::Compose => composer::open(Start::New),
             Do::Claude => crate::claude::toggle(),
             Do::Back => crate::with_window(|w| _ = w.back_to_list()),
-            Do::Refresh => crate::with_mails(|mails| mails.tell(engine::worker::Event::Check)),
+            Do::Refresh => crate::keys::run(crate::keys::What::Refresh),
             Do::Deed(deed) => deed::run(deed, &self.mails()),
             Do::More => {
                 if let Some(button) = self.ivars().strip.get().and_then(|strip| strip.button(MORE)) {

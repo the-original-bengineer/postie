@@ -253,6 +253,11 @@ thread_local! {
     static BEFORE: RefCell<Option<(String, Instant)>> = const { RefCell::new(None) };
 }
 
+/// Whether the first of two keys was just pressed, so that the next one belongs to it.
+pub fn began() -> bool {
+    BEFORE.with_borrow(|before| before.as_ref().is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(2)))
+}
+
 /// Finds the command for a key that was pressed, now or together with the one before it.
 fn find(typed: &str, wanted: impl Fn(&What) -> bool) -> Option<What> {
     if typed.is_empty() {

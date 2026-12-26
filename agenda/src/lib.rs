@@ -197,6 +197,27 @@ impl Wish {
         }
     }
 
+    /// The same change of the person, on what somebody else has made of the event in the meantime.
+    #[must_use]
+    pub fn onto(self, new: &Event) -> Self {
+        let (before, mut now) = (self.old.as_deref().map(Self::of).unwrap_or_default(), Self::of(new));
+        if (self.start, self.end, self.whole_day) != (before.start, before.end, before.whole_day) {
+            (now.start, now.end, now.whole_day) = (self.start, self.end, self.whole_day);
+        }
+        if self.meets != before.meets {
+            now.meets = self.meets;
+        }
+        if self.guests != before.guests {
+            now.guests = self.guests;
+        }
+        for (mine, old, new) in [(self.title, before.title, &mut now.title), (self.place, before.place, &mut now.place), (self.about, before.about, &mut now.about)] {
+            if mine != old {
+                *new = mine;
+            }
+        }
+        now
+    }
+
     pub fn invited(&self) -> Vec<(String, String)> {
         self.guests.iter().flat_map(|one| addresses(one)).collect()
     }

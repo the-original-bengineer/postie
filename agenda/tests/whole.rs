@@ -162,7 +162,7 @@ impl Trial {
             Tell::Done(words) => words,
             Tell::Key(account, key) => format!("key {account} {key}"),
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
-            Tell::Unsaved(wish, why) => format!("unsaved {} {why}", wish.title),
+            Tell::Unsaved(wish, why) => format!("unsaved {} at {} {why}", wish.title, wish.start),
         }));
         Self { cloud, told, work: Work { line, book: Book::open(&dir), dir, tell } }
     }
@@ -275,7 +275,8 @@ fn invites_changes_and_cancels() {
     assert!(way == "Patch" && path.contains("sendUpdates=all") && body["attendees"].is_null() && body["conferenceData"].is_null(), "{body}");
     assert_eq!(trial.event("Final sizes").start, wish.start + 1800);
     trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Late".into(), ..Wish::of(&made) }), random: "r3".into() });
-    assert!(trial.told()[0].starts_with("unsaved Late Somebody has changed this event"));
+    // What the person changed stays, and what somebody else did stays as well.
+    assert!(trial.told()[0].starts_with(&format!("unsaved Late at {} Somebody has changed this event", at(&format!("{day}T14:30")))));
 
     trial.work.do_it(Ask::Remove { event: Box::new(trial.event("Final sizes")), all: false });
     assert_eq!(trial.told(), ["Event canceled, and its guests were told"]);

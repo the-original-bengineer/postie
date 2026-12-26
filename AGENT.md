@@ -5,7 +5,8 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - **Needs You** and **Follow Up**, two lists at the top of the sidebar: what waits for you, and whom you wait for.
 - **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar).
 - **Notes about how you write**, so that drafts sound like you.
-- **Your free times**, so that Claude can suggest when to meet.
+- **Your calendar**, in the same window: your week at Google, the calendars of colleagues, and invites with guests and a video call.
+- **Your free times**, so that Claude can suggest when to meet and prepare an invite.
 - **A morning sort**, if you want one.
 - A way in for Claude in its own app, or any other agent that speaks MCP, while Postie is open.
 
@@ -21,11 +22,12 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 | Sort the lists Needs You and Follow Up | Change a draft of its own that you have edited or have open |
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
-| See when you are free, once you allow it | See what is in your calendar, or put something into it |
+| See when you are free, once you allow it, and when guests are | See what is in your calendar |
+| Fill in an invite and open it for you | Send an invite, or put something into your calendar |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
 - Whatever the agent changes in your mail shows in the app with an **Undo** button, except marking as read.
-- `agent.log`, in the folder with the mail, says when the agent changed what. It has the numbers of mails and the addresses of drafts, and nothing of what a mail says.
+- `agent.log`, in the folder with the mail, says when the agent changed what. It has the numbers of mails, the addresses of drafts and those of guests that it looked up, and nothing of what a mail says.
 - It is off until you turn it on. While it is on, any program that runs as you on this Mac can use the same way in.
 - **What the agent reads goes to the company that runs it.** With Claude that is Anthropic.
 
@@ -47,11 +49,30 @@ Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Setti
 
 **Show Notes** in the settings opens them. They are plain text that you can change. As soon as you do they are yours, and Claude leaves them alone until you press **Learn Again**. They stay in `style.json` in the folder with the mail. An agent cannot put addresses, links or long numbers into them, because they work on every later draft.
 
+## Your calendar
+
+`G` then `C`, or **Calendar** in the sidebar. Press **Connect** once for each Google account. Google asks in your browser, and after that everything happens in the app. It needs the key from [Set it up](#set-it-up), with the Google Calendar API turned on.
+
+- **Look around.** The arrow keys go to the week before and after, `T` to today, `D` and `W` change between a day and a week. The list at the right turns each of your calendars on and off. It needs some room, so make the window wider if you miss it.
+- **Colleagues.** **Add a Colleague's Calendar** takes their address and lays their week over yours. You see what they share with you, which can be only that they are busy.
+- **New event.** Double click an hour, pull over several, press `N`, or `Shift+Cmd+E` from anywhere. With guests it becomes an invite. While you add them the window says who is free then and who is not. **Google Meet** makes the link.
+- **From a mail.** `E` invites the people of the open conversation, with its subject as the title.
+- **Answer.** Click an event to accept, decline, join the call, change or delete it. An invite that you answer in the mail is answered in the calendar too. The number in the sidebar is how many wait for your answer.
+- **Reminders.** 10 minutes before a meeting, or as **Settings, General, Calendar** says.
+
+Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
+
+The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 2 weeks ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
+
+Only Google works so far. Invites from Microsoft and others still come and are answered by mail.
+
 ## Your free times
 
-Turn on **Let agents see when you are free** in the settings, and allow it when macOS asks. Then ask *Suggest times to meet*. It works with the calendars that the Calendar app of your Mac shows, whichever service they are from. For a Google calendar: System Settings, Internet Accounts, your account, Calendars.
+Turn on **Let agents see when you are free** in the settings. Then ask *Suggest times to meet*, or *Set up a meeting* to have Claude fill in the invite. With a Google calendar connected it uses that one. Without, it uses the calendars that the Calendar app of your Mac shows, and macOS asks you first.
 
-The agent gets gaps such as *Monday 09:00-10:30* within the hours that you set, and no titles, places or people. What is marked as free, declined or canceled does not count, and neither do birthdays, subscribed calendars, and whole days that nobody has marked as busy.
+The agent gets gaps such as *Monday 09:00-10:30* within the hours that you set, and no titles, places or people. It can name guests, and then the gaps are when they are free too, as far as you may see their calendars. What is marked as free or declined does not count.
+
+An invite that Claude has filled in opens as a window that says so. Look at the time and the guests, then send it yourself. There is no call with which Claude could send it.
 
 ## The morning sort
 
@@ -86,7 +107,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
 
-2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the Gmail API, and make an OAuth client of the type **Desktop app**. Download its file to
+2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the **Gmail API** and the **Google Calendar API**, and make an OAuth client of the type **Desktop app** under Google Auth platform, Clients. Press **Download JSON** when it is made, and put the file at
 
    ```
    ~/Library/Application Support/local.bengineer.mailwoot/google.json
@@ -101,7 +122,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    Microsoft works the same way with `microsoft.json`, which holds `{"client_id":"..."}`. iCloud, Yahoo, Fastmail and other IMAP mail need no key.
 
-3. Open the app and add an account.
+3. Open the app and add an account. Then press **Calendar** in the sidebar and connect it.
 
 4. Press `Shift+Cmd+K` and **Turn On**. The same switch is in **Settings, General, Agent**. The panel works from here on.
 
@@ -124,13 +145,15 @@ cargo run --release -p email-mac -- --data ~/mailwoot-sample
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, and `claude.rs` runs Claude Code. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel, and `mac/src/diary.rs` reads the calendars. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, and `claude.rs` runs Claude Code. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+
+`agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, and `grid.rs` says where each event stands. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `card.rs` is the card of one event, and `plan.rs` the window that invites.
 
 ```sh
-cargo test -p agent
+cargo test -p agent -p agenda
 ```
 
-This needs no Mac. It runs an agent against the real engine with invented mail.
+This needs no Mac. It runs an agent against the real engine with invented mail, and the calendar against an invented Google.
 
 ## Newer versions of the original
 

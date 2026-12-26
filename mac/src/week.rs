@@ -26,6 +26,7 @@ const BAR: f64 = 52.0;
 const HEAD: f64 = 48.0;
 const ROW: f64 = 22.0;
 const ROWS: usize = 4;
+const ROWS_OF_A_DAY: usize = 12;
 /// An hour, and the room for its name.
 const HOUR: f64 = 48.0;
 const GUTTER: f64 = 58.0;
@@ -373,14 +374,23 @@ pub fn takes(what: What) -> bool {
     if !is_shown() || crate::reader::front().is_some() {
         return false;
     }
-    if let What::Step(by) | What::Leaf(by) | What::Page(by) = what {
-        with_board(|board| board.step(by));
-    }
+    with_board(|board| if let Some(grid) = board.ivars().grid.get() {
+        match what {
+            What::Step(by) => {
+                let y = grid.visibleRect().origin.y + by as f64 * HOUR;
+                grid.scrollPoint(NSPoint::new(0.0, y.max(0.0)));
+            }
+            What::Leaf(by) | What::Page(by) => crate::keys::turn(grid, by),
+            _ => {}
+        }
+    });
     matches!(what, What::Deed(_) | What::Important(_) | What::Open | What::Back | What::Step(_) | What::Leaf(_) | What::Page(_) | What::Hit(_) | What::Toggle | What::Select(_) | What::None)
 }
 
 fn key(event: &NSEvent) -> bool {
     match (event.keyCode(), crate::keys::pressed(event).as_str()) {
+        // It is the second one of two, such as G then T.
+        _ if crate::keys::began() => return crate::keys::down(event),
         (123, "left") => with_board(|board| board.step(-1)),
         (124, "right") => with_board(|board| board.step(1)),
         (_, "t") => go(when::now()),
@@ -407,6 +417,10 @@ fn days(count: u8) {
 
 fn count() -> usize {
     if settings::with(|settings| settings.calendar_days) == 1 { 1 } else { 7 }
+}
+
+fn rows() -> usize {
+    if count() == 1 { ROWS_OF_A_DAY } else { ROWS }
 }
 
 /// On which day the week begins for this Mac, 0 for a Sunday.
@@ -557,7 +571,7 @@ impl Board {
 
     /// Where the hours begin.
     fn top(&self) -> f64 {
-        let rows = self.ivars().seen.borrow().bars.iter().map(|bar| bar.row + 1).max().unwrap_or(0).min(ROWS);
+        let rows = self.ivars().seen.borrow().bars.iter().map(|bar| bar.row + 1).max().unwrap_or(0).min(rows());
         BAR + HEAD + if rows == 0 { 0.0 } else { rows as f64 * ROW + 6.0 }
     }
 
@@ -642,7 +656,7 @@ impl Board {
                 hits.push((rect(GUTTER + n as f64 * column + 2.0, BAR + 2.0, column - 4.0, HEAD - 4.0), when::on_which_day(*day, when::now()), Hit::Day(*day)));
             }
         }
-        for bar in seen.bars.iter().filter(|bar| bar.row < ROWS) {
+        for bar in seen.bars.iter().filter(|bar| bar.row < rows()) {
             let area = rect(GUTTER + bar.first as f64 * column + 1.0, BAR + HEAD + bar.row as f64 * ROW, (bar.last - bar.first + 1) as f64 * column - 4.0, ROW - 2.0);
             hits.push((area, words(&seen.events[bar.n].0), Hit::Event(bar.n)));
         }
@@ -734,7 +748,7 @@ impl Board {
                 pen.text(&t.said, &t.text, &number, x + 8.0, BAR + 21.0, 22.0, column);
             }
         }
-        let more = seen.bars.iter().filter(|bar| bar.row >= ROWS).count();
+        let more = seen.bars.iter().filter(|bar| bar.row >= rows()).count();
         if !seen.bars.is_empty() {
             pen.text(&t.tag, &t.grey, &if more > 0 { format!("+{more}") } else { "All day".into() }, 10.0, BAR + HEAD, ROW - 2.0, GUTTER - 12.0);
         }

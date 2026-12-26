@@ -135,7 +135,7 @@ pub fn connect(address: &str) {
     if !opened {
         return trouble("Your browser did not open. Choose a default browser in System Settings and try again.");
     }
-    toast::show("Google asks you in your browser whether Postie may see your calendars", None, 8.0);
+    toast::show("Google asks you in your browser whether Mailwoot may see your calendars", None, 8.0);
     std::thread::spawn(move || match door.wait() {
         Ok(Ok(code)) => {
             _ = ask.send(Ask::Enter(code));
@@ -170,7 +170,7 @@ fn heard(tell: Tell) {
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),
         Tell::Unsaved(wish, why) => {
             crate::plan::open(*wish);
-            crate::say("The event was not saved", &why, None);
+            crate::ask("The event was not saved", &why, &[], |_| {});
         }
     }
 }

@@ -750,6 +750,7 @@ impl Prefs {
             let text = format!("Its mail is taken off this Mac, with its color, names and other settings here. At {} everything stays as it is, and you can add the account again.", crate::service(&address));
             crate::ask(&format!("Remove {address}?"), &text, &["Remove Account".into()], move |_| {
                 with_mails(|mails| mails.tell(Event::Forget(id)));
+                crate::planner::disconnect(&gone);
                 faces::forget(&gone);
                 let gone = gone.clone();
                 crate::with_window(|w| if w.place().account == Some(id) { w.places.choose(crate::mails::START) });

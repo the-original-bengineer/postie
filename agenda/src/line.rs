@@ -43,7 +43,7 @@ impl std::fmt::Display for Trouble {
             Self::SignIn(address) => write!(out, "Google wants you to connect the calendar of {address} again."),
             Self::Off => write!(out, "The Google Calendar API is not turned on in your Google project yet. Turn it on there, wait a minute, and try again."),
             Self::Gone => write!(out, "It is not there any more, or it is not shared with you."),
-            Self::Changed => write!(out, "Somebody has changed this event in the meantime. Look at it again and repeat your change."),
+            Self::Changed => write!(out, "Somebody has changed this event in the meantime. What you changed is filled in again, so look at it and save once more."),
             Self::Other(why) => write!(out, "Google said no: {why}"),
         }
     }

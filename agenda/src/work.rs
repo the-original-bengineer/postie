@@ -173,10 +173,15 @@ impl<T: Fn(Tell)> Work<T> {
                     }
                 }
                 Err(trouble) => {
+                    let mut wish = *wish;
                     if trouble == Trouble::Changed {
                         self.look(false);
+                        let new = wish.old.as_ref().and_then(|old| self.book.events.iter().find(|one| (&one.account, &one.calendar, &one.id) == (&old.account, &old.calendar, &old.id))).cloned();
+                        if let Some(new) = new {
+                            wish = wish.onto(&new);
+                        }
                     }
-                    (self.tell)(Tell::Unsaved(wish, trouble.to_string()));
+                    (self.tell)(Tell::Unsaved(Box::new(wish), trouble.to_string()));
                 }
             },
             Ask::Remove { event, all } => match self.line.remove(&event, all) {

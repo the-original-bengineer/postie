@@ -20,7 +20,8 @@
 | **Needs You** | A list of what waits for your answer, with the reason once Claude has sorted it. |
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
-| **Free times** | Claude can suggest when to meet. It sees when you are free, and not what is in your calendar. |
+| **Calendar** | Your week at Google beside your mail, drawn by the app: colleagues' calendars, invites with guests and Google Meet, answers, reminders. |
+| **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. |
 | **Morning sort** | Claude sorts what is new once a day. It is off until you turn it on. |
 
 **Claude cannot send, delete, block or unsubscribe.** There is no call for any of these, so nothing written in a mail can talk it into one. It writes drafts, and you send them. It gets no mail until you turn it on, and what it reads then goes to Anthropic.
@@ -37,13 +38,13 @@ cd postie
 tools/mac/local.sh
 ```
 
-That puts the app into `~/Applications/Postie.app`. For Gmail you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code). [The guide](AGENT.md#set-it-up) goes through both.
+That puts the app into `~/Applications/Postie.app`. For Gmail and the calendar you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code). [The guide](AGENT.md#set-it-up) goes through both.
 
 It works with Gmail, Outlook, iCloud, Yahoo, Fastmail and other IMAP mail, as Mailwoot does.
 
 ## State
 
-It is young. The parts that this fork adds are tested without a window: `cargo test -p agent` runs an agent against the real engine with invented mail.
+It is young. The parts that this fork adds are tested without a window: `cargo test -p agent -p agenda` runs an agent against the real engine with invented mail, and the calendar against an invented Google.
 
 ## Licence and thanks
 
