@@ -290,7 +290,16 @@ git fetch upstream && git merge upstream/main
 cargo test -p agent && tools/mac/local.sh
 ```
 
-The app does not update itself, because it was built from source.
+## Updates of Postie itself
+
+An app that `tools/mac/local.sh` installed keeps itself up to date. It looks at the branch `main` of the place that the code was cloned from, fetches what is new and builds it on your Mac, in the background and with little of its power. When that is done, **Restart to Update** stands at the foot of the sidebar, in the menu of the app and in **Settings, General, Updates**, which also lists what is new. **Check for Updates** in the menu of the app looks at once.
+
+- Without a press the new version takes over when you quit, or while the window has been closed for a while. If one is ready just when you open the app, it takes over then. Turn off **Install updates automatically** and the app looks only when you ask it to.
+- The app that you have stays in its place until a new one is built, has its signature checked and has started once. When a build fails, the settings say so and show the log. The same code is then tried again after six hours, when you press **Check Now**, or when there is something newer.
+- It builds in a folder of its own, `~/Library/Caches/local.bengineer.mailwoot/build`, and never reads or changes your copy of the code. The first build takes some minutes, and the folder some gigabytes. You can delete it at any time.
+- An app that you built with changes in no commit, or with commits that are not on `main`, is not replaced. The settings say so.
+- What is on `main` runs on your Mac. Whoever can write there can change your app, so keep that to yourself.
+- After an update macOS may ask about the Keychain and the calendars again, as after each new build. If you installed with `MAC_SIGNER`, updates carry the same signature.
 
 ## Licence
 

@@ -8,7 +8,7 @@
 ## Process
 
 1. Choose [fixtures](../docs/map/objects/fixtures.md). Run the smallest relevant regression first. Use [sample](../sample/src/lib.rs) for mail, [trial](../trial/src/main.rs) for fault injection and [race](../race/README.md) for measured performance claims. Compare the same machine, inputs, build and run count. The independent search benchmark has its [own manifest](../race/search/Cargo.toml).
-2. Keep [test scripts](test.sh) that depend on upstream's Linux kit separate from portable Cargo commands. For Postie's normal build see [local.sh](mac/local.sh) and [named.sh](mac/named.sh). The installer replaces the local app. Running it, publishing the [inherited site](../site/public/index.html) and issuing a release are separate tasks.
+2. Keep [test scripts](test.sh) that depend on upstream's Linux kit separate from portable Cargo commands. For Postie's normal build see [local.sh](mac/local.sh) and [named.sh](mac/named.sh). The installer replaces the local app, and [renew.sh](mac/renew.sh) uses it to build the next version for the [updater](../mac/src/update.rs) of an installed one. Running it, publishing the [inherited site](../site/public/index.html) and issuing a release are separate tasks.
 3. For a Git update follow the procedure below. Inspect changed code, hooks and build scripts before running them.
 
 ### Upstream updates

@@ -44,7 +44,7 @@ cd postie
 tools/mac/local.sh
 ```
 
-That puts the app into `~/Applications/Postie.app`. For Gmail and the calendar you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex). [The guide](AGENT.md#set-it-up) goes through all of it.
+That puts the app into `~/Applications/Postie.app`. From then on it builds newer versions itself in the background and offers **Restart to Update**. For Gmail and the calendar you need a key of your own from Google, and for the panel [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex). [The guide](AGENT.md#set-it-up) goes through all of it.
 
 It works with Gmail, Outlook, iCloud, Yahoo, Fastmail and other IMAP mail, as Mailwoot does.
 

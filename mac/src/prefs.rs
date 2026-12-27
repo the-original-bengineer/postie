@@ -1378,11 +1378,12 @@ fn choose_picture() {
 
 /// Whether new versions come by themselves, and what is known about the next one.
 fn updates(form: &mut Form, now: &Settings) {
-    use crate::update::{self, State, VERSION};
+    use crate::update::{self, State};
+    let own = update::own_version();
     form.head("Updates");
     if let Some(why) = update::obstacle() {
         form.row();
-        return form.say(&format!("Mailwoot {VERSION}. {why}"), WIDE - 2.0 * LEFT);
+        return form.say(&format!("Mailwoot {own}. {why}"), WIDE - 2.0 * LEFT);
     }
     form.check("Install updates automatically", now.auto_update, |on| {
         set(|settings| settings.auto_update = on);
@@ -1392,21 +1393,33 @@ fn updates(form: &mut Form, now: &Settings) {
     });
     let state = update::state();
     let words = match &state {
-        State::Idle => format!("Mailwoot {VERSION}"),
+        State::Idle => format!("Mailwoot {own}"),
         State::Asking => "Looking for a new version\u{2026}".into(),
-        State::Newest => format!("Mailwoot {VERSION} is the newest version"),
+        State::Newest => format!("Mailwoot {own} is the newest version"),
+        State::Loading(version) if update::is_built_here() => format!("Building Mailwoot {version} in the background\u{2026}"),
         State::Loading(version) => format!("Getting Mailwoot {version}\u{2026}"),
         State::Ready(version) => format!("Mailwoot {version} is ready and starts with the next launch"),
         State::Failed(why) => (*why).into(),
     };
     form.row();
     form.before(&words);
-    match state {
+    match &state {
         State::Ready(_) => _ = press(form, WIDE - LEFT, form.y - 3.0, true, update::RESTART, update::restart),
         State::Asking | State::Loading(_) => {}
         _ => _ = press(form, WIDE - LEFT, form.y - 3.0, true, "Check Now", update::check),
     }
     form.y += STEP;
+    let news = if matches!(state, State::Ready(_)) { update::news() } else { vec![] };
+    if !news.is_empty() {
+        form.row();
+        news.iter().for_each(|one| form.say(one, WIDE - 2.0 * LEFT));
+    }
+    if state == State::Failed(engine::update::NOT_BUILT) && let Some(log) = update::log_of_build() {
+        form.row();
+        form.before("What went wrong is in the log");
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Show Log", move || _ = std::process::Command::new("/usr/bin/open").arg("-t").arg(&log).spawn());
+        form.y += STEP;
+    }
 }
 
 /// The model that writes drafts of answers: whether it is here, and how to get it or be rid of it.

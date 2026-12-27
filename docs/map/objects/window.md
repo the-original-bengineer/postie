@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 126e39036727768c
+Reviewed: 1c04a58f1ba8a3d6
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -36,7 +36,7 @@ The right side of the window holds one thing at a time, the assistant panel or M
 
 ## Surfaces
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2274-L2276). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2278-L2280). Workers return data to Mac controls.
 
 ## See
 
