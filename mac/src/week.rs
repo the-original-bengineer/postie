@@ -359,6 +359,11 @@ pub fn is_shown() -> bool {
     SHOWN.get()
 }
 
+/// Trial only: a double click on free hours of a day of the week that is shown.
+pub fn draw(day: usize, from: u32, till: u32) {
+    with_board(|board| _ = board.ivars().grid.get().inspect(|grid| grid.make(day, from, till)));
+}
+
 /// Trial only: a click on the event whose title begins like this.
 pub fn choose(title: &str) {
     with_board(|board| if let Some(grid) = board.ivars().grid.get() {

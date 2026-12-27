@@ -375,6 +375,15 @@ pub fn open(wish: Wish) {
     show(wish, false, None);
 }
 
+/// Trial only: types this into the line of the card in front.
+pub fn type_in(words: &str) {
+    let plan = OPEN.with_borrow(|open| open.last().cloned());
+    if let Some(plan) = plan {
+        plan.line.setStringValue(&NSString::from_str(words));
+        plan.typed();
+    }
+}
+
 /// The same for one that could not be saved. It is not thrown away without a word, although nothing on the card has changed since.
 pub fn open_again(wish: Wish) {
     show(wish, false, None);
