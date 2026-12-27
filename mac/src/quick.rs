@@ -131,10 +131,8 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
     }
     if let Some((offer, others, name)) = crate::holds::beside(event) {
         menu.line();
-        if others > 0 {
-            let one = own();
-            menu.add(&format!("{name} Takes This One"), "checkmark.circle", move || crate::holds::choose(&one));
-        }
+        let one = own();
+        menu.add(&format!("Invite {name} to This Time\u{2026}"), "person.badge.plus", move || crate::holds::invite(&one));
         menu.add(&if others > 0 { format!("Free All {} Times", others + 1) } else { "Free This Time".into() }, "calendar.badge.minus", move || crate::holds::free_all(offer, "The times are free again"));
     }
     let people = others(event);

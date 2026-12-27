@@ -71,6 +71,8 @@ const ORDERS: [&str; 30] = [
 ];
 /// A longer mail that asks nothing tells something. A shorter one is a word of thanks or a yes.
 const SHORT: usize = 240;
+/// After so long it is looked again whether the person has written to somebody by now.
+const AGAIN: u32 = 15 * 60;
 /// Nobody writes so much to one stranger.
 const LETTER: usize = 3_000;
 
@@ -113,7 +115,8 @@ pub fn why(store: &Store, mails: &[(Mail, Head)], last: &(Mail, Head), own: &[Ac
     if is_desk(&address) {
         return Ok((Some(Rest::Notice), u32::MAX));
     }
-    let html = store.body(mail.id).map_err(|trouble| trouble.to_string())?.unwrap_or_default();
+    // The text of a mail can come after its head. Until it is here nobody can say that nothing is asked, and this is looked at again.
+    let Some(html) = store.body(mail.id).map_err(|trouble| trouble.to_string())? else { return Ok((None, now)) };
     let words = if html.is_empty() { head.preview.clone() } else { style::own_words(&html) };
     if let Some([to, cc, bcc]) = groups(&head.to)
         && !addresses(to).iter().any(|(_, to)| is_own(to))
@@ -126,13 +129,15 @@ pub fn why(store: &Store, mails: &[(Mail, Head)], last: &(Mail, Head), own: &[Ac
     let is_colleague = || !engine::doubt::is_public(&domain(&address)) && own.iter().any(|own| domain(&own.address) == domain(&address));
     let is_known = mails.iter().any(|(one, _)| one.flags & SENT != 0) || is_colleague() || store.wrote_to(&address).map_err(|trouble| trouble.to_string())?;
     let wanted = wants(&words) || head.subject.contains('?') && mails.len() == 1;
-    Ok((match (is_known, wanted) {
+    let rest = match (is_known, wanted) {
         (true, true) => None,
         (true, false) if words.chars().count() <= SHORT => Some(Rest::Thanks),
         (true, false) => Some(Rest::News),
         (false, true) if words.len() <= LETTER && !is_for_many(&html) => None,
         (false, _) => Some(Rest::Stranger),
-    }, u32::MAX))
+    };
+    // What the person wrote to them may still be on its way from the mail service, so a stranger is one only for a while.
+    Ok((rest, if rest == Some(Rest::Stranger) { now.saturating_add(AGAIN) } else { u32::MAX }))
 }
 
 /// Whether the words name this person: their first name, as whoever wrote the line above has it.

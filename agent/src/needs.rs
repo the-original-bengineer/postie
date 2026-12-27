@@ -316,7 +316,9 @@ impl Needs {
         let own = store.accounts().map_err(|trouble| trouble.to_string())?;
         let to = addresses(&head.to);
         let somebody = to.iter().any(|(_, to)| !own.iter().any(|own| own.address.eq_ignore_ascii_case(to)) && !is_robot(to));
-        let asked = somebody && asks(&store.body(mail).map_err(|trouble| trouble.to_string())?.map_or(head.preview, |html| style::own_words(&html)));
+        // Its text may still be on its way.
+        let Some(html) = store.body(mail).map_err(|trouble| trouble.to_string())? else { return Ok(somebody && asks(&head.preview)) };
+        let asked = somebody && asks(&style::own_words(&html));
         if self.asked.len() > 20_000 {
             self.asked.clear();
         }

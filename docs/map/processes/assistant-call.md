@@ -42,4 +42,4 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L602) and [bridge reconnection](../../../agent/tests/whole.rs#L802).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L624) and [bridge reconnection](../../../agent/tests/whole.rs#L824).

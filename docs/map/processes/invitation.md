@@ -42,4 +42,4 @@ The [assistant](../objects/assistant.md) proposes. The [window](../objects/windo
 
 ## Verification
 
-Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L697), [explicit save](../../../agenda/tests/whole.rs#L281) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L359-L362). Inspect cancellation in the editor separately.
+Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L719), [explicit save](../../../agenda/tests/whole.rs#L281) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L359-L362). Inspect cancellation in the editor separately.

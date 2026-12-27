@@ -32,7 +32,7 @@ pub fn is_hold(event: &Event) -> bool {
 
 /// Looks whether something was offered or taken. `planner` does so each half minute, and when mail came.
 pub fn look() {
-    if !settings::with(|settings| settings.holds_times) || !planner::book().calendars.iter().any(|one| one.may_write) || LOOKS.replace(true) {
+    if !settings::with(|settings| settings.holds_times) || !planner::book().calendars.iter().any(|one| one.may_write) || !crate::has_accounts() || LOOKS.replace(true) {
         return;
     }
     with_mails(|mails| mails.offers(|news| DispatchQueue::main().exec_async(move || {
@@ -102,16 +102,32 @@ fn picked(hold: &Hold, n: usize) {
     if !others.is_empty() {
         planner::free(others, None);
     }
-    // The time that is held becomes the invite, so that it does not stand there twice.
-    let wish = Wish {
+    let words = format!("{} takes {when}.", name(hold));
+    if !crate::in_sight() {
+        crate::notify::meeting(&words, rest.trim(), "Right click it in your calendar to send the invite.");
+    }
+    let wish = wish(hold, (start, end), mine.as_ref());
+    toast::show(&format!("{words}{rest}"), Some(("Invite\u{2026}", Box::new(move || send(&wish)))), 30.0);
+}
+
+/// The invite to whoever may choose. The time that is held becomes it, so that it does not stand there twice.
+fn wish(hold: &Hold, (start, end): (u32, u32), held: Option<&Event>) -> Wish {
+    Wish {
         account: hold.account.clone(), title: hold.title.clone(), start, end, guests: vec![engine::compose::person(&hold.to.0, &hold.to.1)], meets: true, about: String::new(),
-        ..mine.as_ref().map(Wish::of).unwrap_or_default()
-    };
-    let (offer, words) = (hold.mail, format!("{} takes {when}.{rest}", name(hold)));
-    toast::show(&words, Some(("Invite\u{2026}", Box::new(move || {
-        _ = holds::end(&dir(), offer);
-        plan::open(plan::housed(wish.clone()).unwrap_or_else(|| wish.clone()));
-    }))), 30.0);
+        ..held.map(Wish::of).unwrap_or_default()
+    }
+}
+
+/// Opens the card with the invite, which goes out when the person saves it. After that `met` sees it and frees what is still held.
+fn send(wish: &Wish) {
+    plan::open(plan::housed(wish.clone()).unwrap_or_else(|| wish.clone()));
+}
+
+/// The person invites them to this held time.
+pub fn invite(event: &Event) {
+    if let Some((hold, _)) = holds::of_event(&dir(), &event.calendar, &event.id) {
+        send(&wish(&hold, (event.start, event.end), Some(event)));
+    }
 }
 
 /// Whoever may choose has sent an invite for one of these times, or comes to something there. Then nothing has to be held any more.
@@ -142,9 +158,3 @@ pub fn beside(event: &Event) -> Option<(u32, usize, String)> {
     Some((hold.mail, others, name(&hold)))
 }
 
-/// The person says that it will be this one.
-pub fn choose(event: &Event) {
-    if let Some((hold, n)) = holds::of_event(&dir(), &event.calendar, &event.id) {
-        picked(&hold, n);
-    }
-}

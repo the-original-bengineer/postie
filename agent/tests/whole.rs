@@ -461,6 +461,17 @@ fn sets_aside_what_asks_nothing() {
         ("Quick question", "People you have never written to"), ("Canceled event: Paper samples", "Invitations that are over"), ("Invitation: Samples before", "Invitations that are over"),
     ]);
 
+    // The text of a mail can come after its head. Until then it is no mail that asks nothing.
+    {
+        let mut store = trial.app.store.lock().unwrap();
+        let mail = Mail { id: 0, account: 0, thread: 71_020, date: ago(20), flags: INBOX, labels: vec![] };
+        let head = Head { from: laura.into(), to: format!("Ana Reyes <{me}>"), subject: "Late".into(), preview: String::new(), files: String::new() };
+        store.add(&mut vec![New { gmail: 90_020, history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: None }]).unwrap();
+        let (mails, own) = (store.conversation(store.load(false).unwrap().len() as u32 - 1).unwrap(), store.accounts().unwrap());
+        let now = when::now();
+        assert_eq!(agent::rest::why(&store, &mails, &mails[0], &own, now).unwrap(), (None, now), "nobody can say yet that it asks nothing, and it is looked at again");
+    }
+
     // An agent knows better than the rule, in both directions.
     let mail = |folder: &str, subject: &str| {
         let all = trial.call("list_conversations", json!({ "folder": folder, "limit": 100 })).unwrap()["conversations"].clone();
@@ -469,7 +480,7 @@ fn sets_aside_what_asks_nothing() {
     trial.call("sort_needs", json!({ "conversations": [
         { "mail": mail("set_aside", "Boxes"), "group": "reply", "why": "Tom asks you to count them" }, { "mail": mail("needs_you", "Colours"), "group": "nothing", "why": "Tom chose the blue" },
     ] })).unwrap();
-    assert_eq!(list("needs_you").into_iter().map(|one| one.0).collect::<Vec<_>>(), ["Boxes", "Paper", "Labels", "Invitation: Samples"]);
+    assert_eq!(list("needs_you").into_iter().map(|one| one.0).filter(|one| one != "Late").collect::<Vec<_>>(), ["Boxes", "Paper", "Labels", "Invitation: Samples"]);
     assert!(list("set_aside").iter().all(|one| one.0 != "Boxes" && one.0 != "Colours"), "it is not looked at twice");
     let store = trial.app.store.lock().unwrap();
     let rests = Needs::default().rests(&store, &mut store.load(false).unwrap(), &needs::notes(&trial.app.dir), None, when::now()).unwrap();

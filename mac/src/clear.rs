@@ -53,6 +53,13 @@ pub fn has_words() -> bool {
     STATE.with_borrow(|state| state.known && !(state.live.is_empty() && state.rests.is_empty()))
 }
 
+/// Trial only: the subjects of everything that waits for the person.
+pub fn told() -> String {
+    let (live, mut words) = (STATE.with_borrow(|state| state.live.clone()), String::new());
+    with_mails(|mails| live.iter().filter_map(|row| mails.told(*row)).for_each(|one| words += &format!("{}\n", one.words)));
+    words
+}
+
 /// Asks the engine what there is now. The page changes only when that is something else than before.
 pub fn want() {
     if STATE.with_borrow_mut(|state| std::mem::replace(&mut state.asked, true)) {
@@ -265,7 +272,7 @@ fn batches(form: &Form, state: &State, x: f64, mut y: f64, room: f64) {
             end = button(form, end, y + (CARD - BUTTON) / 2.0, &format!("Archive {}", count_of(left)), Style::Framed, move || archive(vec![rest]));
         }
         let text = x + 14.0 + DISC + 12.0;
-        let (space, who) = (end - text - 22.0, format!("{}. {why}", whose(&rows)));
+        let (space, who) = (end - text - 22.0, format!("{why} {}", whose(&rows)));
         form.known(&format!("{title}, {}", conversations(count)), rect(text, y + 13.0, space, 20.0));
         form.known(&who, rect(text, y + 33.0, space, 18.0));
         form.paint(rect(text, y, space + 22.0, CARD), move |pen, t, area| {

@@ -291,7 +291,8 @@ impl Promises {
         if let Some(found) = self.known.get(&mail) {
             return Ok(found.clone());
         }
-        let html = store.body(mail).map_err(|trouble| trouble.to_string())?.unwrap_or_default();
+        // Its text may still be on its way.
+        let Some(html) = store.body(mail).map_err(|trouble| trouble.to_string())? else { return Ok(vec![]) };
         let found = read(&style::own_words(&html), date);
         self.known.insert(mail, found.clone());
         Ok(found)

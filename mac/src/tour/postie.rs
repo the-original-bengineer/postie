@@ -111,7 +111,9 @@ fn offers(title: &str) -> String {
 /// What mail that is dropped on an hour can become.
 fn dropped() -> String {
     let mtm = MainThreadMarker::new().expect("steps run on the main thread");
-    let wish = plan::of_mails(&mails(), at(1, 10, 0), at(1, 10, 30));
+    let mut first = vec![];
+    with_window(|w| first.extend(w.list.mail(0)));
+    let wish = plan::of_mails(&first, at(1, 10, 0), at(1, 10, 30));
     let menu = wish.map(|wish| quick::dropped(mtm, wish, (crate::draw::rect(0.0, 0.0, 1.0, 1.0), NSView::new(mtm))));
     menu.map(|menu| menu.itemArray().to_vec().iter().map(|item| item.title().to_string()).collect::<Vec<_>>().join(" | ")).unwrap_or_default()
 }
@@ -131,7 +133,7 @@ pub fn steps() -> Vec<Step> {
         ("my day beside the mail", || side::toggle(Side::Day), Here(|| true), Main),
         ("claude beside the mail", || { side::toggle(Side::Day); side::toggle(Side::Claude); }, Here(|| true), Main),
         ("mail in the dark", || { side::toggle(Side::Claude); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
-        ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words()), Main),
+        ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words() && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| clear::told().contains(words))), Main),
         ("a batch that is open", || stead::choose("Invitations"), Here(|| stead::is(stead::What::Clear)), Main),
         ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("all clients", || { theme("light"); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
