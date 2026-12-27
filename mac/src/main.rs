@@ -1,5 +1,6 @@
 //! A mail window for the Mac in one native program.
 mod agents;
+mod air;
 mod answer;
 mod bar;
 mod blank;
@@ -1662,6 +1663,7 @@ pub fn settle_soon() {
 pub fn redraw() {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let (ground, table) = draw::themed(|t| (t.ground(), t.table()));
+    let table = air::ground().unwrap_or(table);
     for window in NSApplication::sharedApplication(mtm).windows().to_vec() {
         let Some(root) = window.contentView() else { continue };
         let mut mail = root.downcast_ref::<Root>().is_some();
@@ -1684,6 +1686,7 @@ pub fn redraw() {
     with_window(|w| {
         w.header.redress();
         w.panes.dress();
+        w.header.place();
     });
     composer::arrange();
     reader::all().iter().for_each(|reader| reader.redress());
@@ -1859,7 +1862,7 @@ fn build(mtm: MainThreadMarker) -> Window {
         window
     };
     measure::mark("empty window");
-    window.setBackgroundColor(Some(&draw::themed(|t| t.table())));
+    window.setBackgroundColor(Some(&air::ground().unwrap_or_else(|| draw::themed(|t| t.table()))));
 
     let (high, rest) = (area.size.height, (area.size.width - sidebar::WIDTH - list::WIDTH).max(300.0));
     let ((side, at_side), (middle, at_list), (right, at_mail)) = (pane(mtm, sidebar::WIDTH, high), pane(mtm, list::WIDTH, high), pane(mtm, rest, high));

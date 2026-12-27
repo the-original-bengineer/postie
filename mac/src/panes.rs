@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSClipView, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSScrollView, NSScrollerStyle, NSSplitView, NSSplitViewController, NSSplitViewDividerStyle, NSSplitViewItem, NSTitlebarSeparatorStyle,
     NSScreen, NSView, NSViewController, NSViewFrameDidChangeNotification, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
@@ -17,9 +17,28 @@ use crate::draw::themed;
 use crate::touch::glide;
 use crate::{Root, list, settings, sidebar};
 
-/// How round the sheet of the mail is, and the ground that shows beside and under it.
-const ROUND: f64 = 14.0;
+/// How round the sheets are in the look of paper and in the one of the sky, and the ground that shows around them.
+const ROUND: (f64, f64) = (14.0, 18.0);
 const AROUND: f64 = 10.0;
+/// Over the first row of the list on its sheet.
+const FIRST: f64 = 6.0;
+
+fn round() -> f64 {
+    if settings::is_sky() { ROUND.1 } else { ROUND.0 }
+}
+
+/// How much of the ground shows on each side of a sheet. The toolbar leaves enough over it.
+#[derive(Clone, Copy)]
+struct Edges {
+    top: f64,
+    left: f64,
+    right: f64,
+    low: f64,
+}
+
+impl Edges {
+    const ALL: Self = Self { top: 0.0, left: AROUND, right: AROUND, low: AROUND };
+}
 
 define_class!(
     // SAFETY: NSSplitView may be subclassed, and only a method meant for it is overridden.
@@ -29,12 +48,12 @@ define_class!(
     struct Split;
 
     impl Split {
-        /// The sheet has an edge of its own, so in the look of paper no line stands beside it. A class that draws the line itself gets a picture as large as a pane from macOS,
+        /// A sheet has an edge of its own, so no line stands beside it. A class that draws the line itself gets a picture as large as a pane from macOS,
         /// 2 MB of it, so this one only says how thick the line is.
         #[unsafe(method(dividerThickness))]
         fn thickness(&self) -> f64 {
             // SAFETY: the method of the class above takes nothing and gives a number.
-            if settings::is_paper() { 0.0 } else { unsafe { msg_send![super(self), dividerThickness] } }
+            if settings::has_sheets() { 0.0 } else { unsafe { msg_send![super(self), dividerThickness] } }
         }
     }
 );
@@ -44,7 +63,7 @@ define_class!(
     #[unsafe(super(NSView))]
     #[name = "EmailLeaf"]
     #[ivars = ()]
-    /// The sheet under the mail, with its shadow. The mail itself is cut to the same corners.
+    /// The sheet under what stands in a pane, with its shadow. What lies on it is cut to the same corners.
     struct Leaf;
 
     impl Leaf {
@@ -54,13 +73,72 @@ define_class!(
             unsafe {
                 let () = msg_send![super(self), layout];
                 if let Some(layer) = self.layer() {
-                    let path = CGPath::with_rounded_rect(self.bounds(), ROUND, ROUND, std::ptr::null());
+                    let path = CGPath::with_rounded_rect(self.bounds(), round(), round(), std::ptr::null());
                     let () = msg_send![&layer, setShadowPath: &*path];
                 }
             }
         }
     }
 );
+
+/// Lays the ground of a pane on a sheet so far from its edges, or lets it fill the pane. The sheet is made when it is wanted for the first time.
+fn lay(whole: &NSView, edges: Option<Edges>, shown: bool) {
+    let views = whole.subviews().to_vec();
+    let Some(ground) = views.iter().find_map(|view| view.downcast_ref::<Root>()) else { return };
+    let leaf = views.iter().find_map(|view| view.downcast_ref::<Leaf>()).map(Message::retain);
+    if edges.is_none() && leaf.is_none() {
+        return;
+    }
+    let (mine, room): (&AnyObject, _) = (ground, edges.unwrap_or(Edges { top: 0.0, left: 0.0, right: 0.0, low: 0.0 }));
+    for edge in whole.constraints().to_vec() {
+        // SAFETY: what a constraint holds lives as long as the views that it stands between.
+        if unsafe { edge.firstItem() }.is_some_and(|item| std::ptr::eq(&*item, mine)) {
+            edge.setConstant(match edge.firstAttribute() {
+                NSLayoutAttribute::Top => room.top,
+                NSLayoutAttribute::Leading => room.left,
+                NSLayoutAttribute::Trailing => -room.right,
+                NSLayoutAttribute::Bottom => -room.low,
+                _ => 0.0,
+            });
+        }
+    }
+    let leaf = leaf.unwrap_or_else(|| {
+        // SAFETY: the usual way to make a view.
+        let leaf: Retained<Leaf> = unsafe { msg_send![super(Leaf::alloc(whole.mtm()).set_ivars(())), init] };
+        leaf.setWantsLayer(true);
+        leaf.setTranslatesAutoresizingMaskIntoConstraints(false);
+        whole.addSubview_positioned_relativeTo(&leaf, NSWindowOrderingMode::Below, Some(ground));
+        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+            leaf.topAnchor().constraintEqualToAnchor(&ground.topAnchor()),
+            leaf.bottomAnchor().constraintEqualToAnchor(&ground.bottomAnchor()),
+            leaf.leadingAnchor().constraintEqualToAnchor(&ground.leadingAnchor()),
+            leaf.trailingAnchor().constraintEqualToAnchor(&ground.trailingAnchor()),
+        ]));
+        leaf
+    });
+    leaf.setHidden(edges.is_none() || !shown);
+    // The shadow has the corners of this look.
+    leaf.setNeedsLayout(true);
+    if let Some(layer) = ground.layer() {
+        layer.setCornerRadius(if edges.is_some() { round() } else { 0.0 });
+        layer.setMasksToBounds(edges.is_some());
+    }
+    themed(|t| if let Some(layer) = leaf.layer() {
+        layer.setCornerRadius(round());
+        layer.setBackgroundColor(Some(&t.white));
+        layer.setBorderWidth(0.5);
+        layer.setBorderColor(Some(&t.line));
+        let black: Retained<NSColor> = NSColor::blackColor();
+        let shade: &CGColor = &black.CGColor();
+        layer.setShadowColor(Some(shade));
+        // On the light of the sky a sheet floats higher, and its shadow is wider and softer.
+        let (much, wide, down) = if settings::is_sky() { (0.09, 16.0, -5.0) } else { (0.1, 9.0, -2.0) };
+        layer.setShadowOpacity(if t.dark { 0.45 } else { much });
+        layer.setShadowRadius(wide);
+        // Down is a smaller number in a view that begins at the bottom.
+        layer.setShadowOffset(NSSize::new(0.0, down));
+    });
+}
 
 fn split(mtm: MainThreadMarker, upright: bool) -> Retained<NSSplitViewController> {
     let whole = NSSplitViewController::new(mtm);
@@ -155,8 +233,6 @@ pub struct Panes {
     /// Counts how often that came and went, so that the end of an older way out takes nothing away.
     turn: Cell<u32>,
     now: Cell<Kind>,
-    /// The sheet under the mail. Made when the look of paper is wanted for the first time.
-    leaf: OnceCell<Retained<Leaf>>,
     /// Whether a line stood between the panes when they were dressed last.
     lined: Cell<bool>,
     /// A trial starts the same each time, or its figures say nothing.
@@ -206,7 +282,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), spreads: Cell::new(false), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), spreads: Cell::new(false), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), lined: Cell::new(!settings::has_sheets()), trial };
         this.arrange(kind());
         this
     }
@@ -368,72 +444,47 @@ impl Panes {
         self.split().arrangedSubviews().lastObject().filter(|view| !view.isHidden()).map(|view| view.frame().origin.x)
     }
 
-    /// Lays the mail on a sheet of its own in the look of paper, or edge to edge. While nothing is open there is no sheet either.
+    /// Lays what stands in the panes on sheets of their own, or edge to edge. In the look of paper that is the mail alone, and while nothing is open there is no sheet either.
     pub fn dress(&self) {
-        let (whole, ground) = (self.mail.0.view(), &self.mail.1);
-        let paper = settings::is_paper();
-        let line = if paper { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Line };
+        let (paper, sheets) = (settings::is_paper(), settings::has_sheets());
+        let line = if sheets { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Line };
         let inner = self.inner.get().map(|inner| inner.splitViewItems().to_vec()).unwrap_or_default();
         self.outer.splitViewItems().to_vec().iter().skip(1).chain(&inner).for_each(|item| item.setTitlebarSeparatorStyle(line));
         if self.is_covered() && self.spreads.get() && let Some(item) = self.outer.splitViewItems().to_vec().get(1) {
             spread(item);
         }
-        if self.lined.replace(!paper) == paper {
+        if self.lined.replace(!sheets) == sheets {
             // The line between the panes takes room, or none.
             [Some(self.split()), self.inner.get().map(|inner| inner.splitView())].into_iter().flatten().for_each(|split| {
                 split.adjustSubviews();
                 split.setNeedsDisplay(true);
             });
         }
-        if !paper && self.leaf.get().is_none() {
-            return;
-        }
-        let mine: &AnyObject = ground;
-        for edge in whole.constraints().to_vec() {
-            // SAFETY: what a constraint holds lives as long as the views that it stands between.
-            if unsafe { edge.firstItem() }.is_some_and(|item| std::ptr::eq(&*item, mine)) {
-                edge.setConstant(match edge.firstAttribute() {
-                    _ if !paper => 0.0,
-                    NSLayoutAttribute::Bottom | NSLayoutAttribute::Trailing => -AROUND,
-                    NSLayoutAttribute::Leading if self.now.get() == Kind::Bottom => AROUND,
-                    _ => 0.0,
-                });
-            }
-        }
-        let leaf = self.leaf.get_or_init(|| {
-            // SAFETY: the usual way to make a view.
-            let leaf: Retained<Leaf> = unsafe { msg_send![super(Leaf::alloc(whole.mtm()).set_ivars(())), init] };
-            leaf.setWantsLayer(true);
-            leaf.setTranslatesAutoresizingMaskIntoConstraints(false);
-            whole.addSubview_positioned_relativeTo(&leaf, NSWindowOrderingMode::Below, Some(ground));
-            NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-                leaf.topAnchor().constraintEqualToAnchor(&ground.topAnchor()),
-                leaf.bottomAnchor().constraintEqualToAnchor(&ground.bottomAnchor()),
-                leaf.leadingAnchor().constraintEqualToAnchor(&ground.leadingAnchor()),
-                leaf.trailingAnchor().constraintEqualToAnchor(&ground.trailingAnchor()),
-            ]));
-            leaf
-        });
         let mut open = false;
         crate::with_window(|w| open = w.reader.opened().is_some() || crate::subs::shows());
-        leaf.setHidden(!paper || !open);
-        if let Some(layer) = ground.layer() {
-            layer.setCornerRadius(if paper { ROUND } else { 0.0 });
-            layer.setMasksToBounds(paper);
+        let under = self.now.get() == Kind::Bottom;
+        let (list, mail) = (self.list.0.view(), self.mail.0.view());
+        if settings::is_sky() {
+            // Between two sheets there is as much room as around them.
+            let (over, aside) = (self.over.borrow().clone(), self.aside.borrow().clone());
+            lay(&list, Some(Edges { right: if self.now.get() == Kind::Right { 0.0 } else { AROUND }, low: if under { 0.0 } else { AROUND }, ..Edges::ALL }), true);
+            lay(&mail, Some(Edges { top: if under { AROUND } else { 0.0 }, ..Edges::ALL }), true);
+            over.iter().filter(|_| !self.spreads.get()).for_each(|over| lay(&over.view(), Some(Edges::ALL), true));
+            aside.iter().for_each(|aside| lay(&aside.view(), Some(Edges { left: 0.0, ..Edges::ALL }), true));
+        } else {
+            lay(&list, None, false);
+            lay(&mail, paper.then_some(Edges { left: if under { AROUND } else { 0.0 }, ..Edges::ALL }), open);
+            let others = [self.over.borrow().clone().filter(|_| !self.spreads.get()), self.aside.borrow().clone()];
+            others.iter().flatten().for_each(|one| lay(&one.view(), None, false));
         }
-        themed(|t| if let Some(layer) = leaf.layer() {
-            layer.setCornerRadius(ROUND);
-            layer.setBackgroundColor(Some(&t.white));
-            layer.setBorderWidth(0.5);
-            layer.setBorderColor(Some(&t.line));
-            let black: Retained<NSColor> = NSColor::blackColor();
-            let shade: &CGColor = &black.CGColor();
-            layer.setShadowColor(Some(shade));
-            layer.setShadowOpacity(if t.dark { 0.45 } else { 0.1 });
-            layer.setShadowRadius(9.0);
-            // Down is a smaller number in a view that begins at the bottom.
-            layer.setShadowOffset(NSSize::new(0.0, -2.0));
-        });
+        // The first row does not touch the round corners of its sheet.
+        let ground = &self.list.1;
+        if let Some(scroll) = ground.subviews().to_vec().into_iter().find_map(|view| view.downcast::<NSScrollView>().ok()) {
+            let (area, top) = (ground.bounds(), if settings::is_sky() { FIRST } else { 0.0 });
+            if scroll.frame().origin.y != top && area.size.height > top {
+                scroll.setFrame(NSRect::new(NSPoint::new(0.0, top), NSSize::new(area.size.width, area.size.height - top)));
+            }
+        }
     }
 
     /// Gives every pane its room: as the person left it, or as we think best. The window has its size by now.

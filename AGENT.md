@@ -86,6 +86,12 @@ Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets
 
 The forecast comes from [Open-Meteo.com](https://open-meteo.com/), free for personal use and under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It gets the name of your city, and its place rounded to about a kilometre, every half hour while the brief is open. It gets nothing about you or your mail. Whoever makes a product of this app needs a plan from them.
 
+## The look
+
+Everything floats: the sidebar, the buttons, and the list, the mail, the calendar and the panel on sheets of their own. Behind them is the light of the hour, in the colours that the sky of your brief has then, only paler. In a dark window it is a dark sky.
+
+**Settings, Appearance, Style** has three looks. **Sky** is this one. **Classic** goes from edge to edge with lines between, as Mailwoot does. **Paper** lays only the open mail on a sheet. If you had Classic before, the first start of this version changes it to Sky once. What you choose after that stays.
+
 ## Your free times
 
 Turn on **Let agents see when you are free** in the settings. Then ask *Suggest times to meet*, or *Set up a meeting* to have Claude fill in the invite. With a Google calendar connected it uses that one. Without, it uses the calendars that the Calendar app of your Mac shows, and macOS asks you first.

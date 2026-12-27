@@ -477,8 +477,17 @@ pub fn renew() {
     }
 }
 
+/// How the sky looks at this moment, with the weather as far as it is known.
+pub fn sky_at(time: u32) -> Sky {
+    let now = weather::now();
+    let air = now.as_ref().map_or(Air { cloud: 0.12, ..Air::default() }, |now| now.air(time));
+    let sun = now.as_ref().and_then(|now| now.sun(time)).unwrap_or_else(|| (when::by_clock(time, 7 * 60), when::by_clock(time, 18 * 60 + 30)));
+    Sky::at(time, Sun { up: sun.0, down: sun.1 }, air, themed(|t| t.dark))
+}
+
 /// The weather is another one, or nobody wants it any more.
 pub fn weathered() {
+    crate::air::renew();
     if !is_shown() {
         return;
     }
@@ -509,6 +518,7 @@ pub fn dress() {
 /// Each half minute.
 pub fn tick() {
     prepare_soon();
+    crate::air::renew();
     if is_shown() {
         weather::look();
         with_board(|board| if board.ivars().held.get().is_none() { board.renew() });
@@ -1027,10 +1037,9 @@ impl Board {
     fn paint(&self, seconds: f64) {
         let state = self.ivars();
         let (Some(heaven), Some(over), Some(sheet), Some(disc)) = (state.heaven.get(), state.over.get(), state.sheet.get(), state.sun.get()) else { return };
-        let (time, now) = (self.time(), weather::now());
-        let air = now.as_ref().map_or(Air { cloud: 0.12, ..Air::default() }, |now| now.air(time));
-        let sun = now.as_ref().and_then(|now| now.sun(time)).unwrap_or_else(|| (when::by_clock(time, 7 * 60), when::by_clock(time, 18 * 60 + 30)));
-        let sky = Sky::at(time, Sun { up: sun.0, down: sun.1 }, air, themed(|t| t.dark));
+        let time = self.time();
+        let sky = sky_at(time);
+        let air = sky.air;
         state.sky.set(sky);
         let (x, y) = self.sun_at();
         heaven.show(&sky, (x, y), seconds);

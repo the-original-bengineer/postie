@@ -328,6 +328,8 @@ define_class!(
             // SAFETY: AppKit exports the name.
             let main = *note.name() == *unsafe { NSWindowDidBecomeMainNotification };
             self.setAlphaValue(if main { 1.0 } else { 0.5 });
+            // By now macOS has made everything that belongs to its title bar.
+            self.place();
         }
     }
 );
@@ -427,7 +429,7 @@ impl Strip {
             button.is_on(!calendar && crate::side::open() == Some(crate::side::Side::Day));
         });
         let brief = crate::brief::is_shown();
-        self.ground(!brief);
+        self.ground(!brief && !settings::is_sky());
         if brief {
             // The sky begins under the sidebar, and what stands on it beside it.
             crate::with_window(|w| list = list.max(w.panes.side_edge()));
@@ -490,7 +492,7 @@ impl Strip {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));
-        state.line.setHidden(!beside || there.len() < 3 || settings::is_paper());
+        state.line.setHidden(!beside || there.len() < 3 || settings::has_sheets());
         CATransaction::commit();
     }
 

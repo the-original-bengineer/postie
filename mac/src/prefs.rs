@@ -1736,9 +1736,23 @@ fn cards(form: &mut Form, wide: f64, high: f64, all: &[(&'static str, &'static s
 
 fn appearance(form: &mut Form, now: &Settings) {
     form.head("Style");
-    cards(form, 176.0, 146.0, &[("classic", "Classic"), ("paper", "Paper")], if settings::is_paper() { "paper" } else { "classic" }, |pen, t, x, y, value, mine| {
-        // The same window twice: rows with lines and one in colour, or a card in the list beside a sheet.
+    let look = if settings::is_sky() { "sky" } else if settings::is_paper() { "paper" } else { "classic" };
+    cards(form, 176.0, 146.0, &[("sky", "Sky"), ("classic", "Classic"), ("paper", "Paper")], look, |pen, t, x, y, value, mine| {
+        // The same window three times: sheets on the light of a sky, rows with lines and one in colour, or a card in the list beside a sheet.
         let (color, window) = (if mine { &t.accent } else { &t.grey }, rect(x + 28.0, y + 20.0, 120.0, 78.0));
+        if value == "sky" {
+            pen.round(window, 8.0, &rgb(if t.dark { 0x2a3348 } else { 0xd6e2f3 }));
+            for (left, wide) in [(6.0, 40.0), (52.0, 62.0)] {
+                let sheet = rect(window.origin.x + left, y + 32.0, wide, 60.0);
+                pen.shadowed(1.0, 4.0, &t.shade, || pen.round(sheet, 6.0, &t.white));
+                for n in 0..4 {
+                    pen.round(rect(sheet.origin.x + 6.0, sheet.origin.y + 9.0 + 12.0 * f64::from(n), wide - 12.0 - if n == 3 { 14.0 } else { 0.0 }, 4.0), 2.0, if n == 0 { color } else { &t.pill });
+                }
+            }
+            pen.disc(rect(window.origin.x + 98.0, y + 23.0, 6.0, 6.0), &t.white);
+            pen.disc(rect(window.origin.x + 107.0, y + 23.0, 6.0, 6.0), &rgb(0xf6b545));
+            return pen.border(window, 8.0, color);
+        }
         let paper = value == "paper";
         if paper {
             pen.round(window, 8.0, &t.field);
@@ -1765,7 +1779,7 @@ fn appearance(form: &mut Form, now: &Settings) {
         }
         pen.border(window, 8.0, color);
     }, |settings, value| settings.look = value.into());
-    form.say("Classic has lines between messages and the open one in color. Paper lays the open message on a sheet of its own, beside a quieter list.", form.wide());
+    form.say("Sky lets everything float on the light of the hour, as in your brief. Classic goes from edge to edge, with lines between. Paper lays the open message on a sheet, beside a quieter list.", form.wide());
     form.head("Reading Pane");
     cards(form, 176.0, 146.0, &panes::ALL.map(|one| (one.1, one.2)), panes::ALL.iter().find(|one| one.0 == panes::kind()).map_or("", |one| one.1), |pen, t, x, y, value, mine| {
         // A small window: the sidebar, rows of the list, and the mail as a darker sheet.

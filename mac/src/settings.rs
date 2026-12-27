@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
 
 use engine::people::addresses;
 use engine::store::Account;
@@ -208,8 +208,10 @@ pub struct Settings {
     pub adaptive_color: bool,
     pub sidebar_icons: bool,
     pub attachment_cards: bool,
-    /// `classic`, or `paper`: the mail as a sheet on a quiet ground, beside a list without lines.
+    /// `sky`: everything floats on the light of the hour. `classic`: edge to edge. `paper`: the mail as a sheet on a quiet ground, beside a list without lines.
     pub look: String,
+    /// The person had the look of the sky once, so whatever they have now is what they chose.
+    pub knows_sky: bool,
     pub preview_lines: u8,
     /// The same for the look of paper, which is made for fewer.
     pub paper_lines: u8,
@@ -307,6 +309,7 @@ impl Default for Settings {
             sidebar_icons: true,
             attachment_cards: true,
             look: "classic".into(),
+            knows_sky: false,
             preview_lines: 3,
             paper_lines: 1,
             reading_pane: "right".into(),
@@ -378,16 +381,26 @@ thread_local! {
 
 /// What the thread of the engine has to know of it: how many lines of a mail a row shows, whether it shows cards, whether everything in it stands
 /// side by side, and whether each mail has a row of its own.
-static LOOKS: AtomicU8 = AtomicU8::new(0);
+static LOOKS: AtomicU16 = AtomicU16::new(0);
 
 /// The lines of a mail in a row, or none where everything stands side by side, and whether there are cards.
 pub fn looks() -> (Option<u8>, bool) {
     let looks = LOOKS.load(Relaxed);
-    ((looks & 32 == 0).then_some(looks & 15), looks & 16 != 0)
+    ((looks & 32 == 0).then_some((looks & 15) as u8), looks & 16 != 0)
 }
 
 pub fn is_apart() -> bool {
     LOOKS.load(Relaxed) & 64 != 0
+}
+
+/// Everything floats on the light of the hour.
+pub fn is_sky() -> bool {
+    LOOKS.load(Relaxed) & 256 != 0
+}
+
+/// Something lies on a sheet of its own, so no lines stand between the panes.
+pub fn has_sheets() -> bool {
+    LOOKS.load(Relaxed) & (128 | 256) != 0
 }
 
 /// The person has chosen the look of paper.
@@ -397,8 +410,8 @@ pub fn is_paper() -> bool {
 
 fn tell(settings: &Settings) {
     let wide = matches!(settings.reading_pane.as_str(), "bottom" | "off");
-    let on = [(settings.attachment_cards, 16), (wide, 32), (!settings.conversations, 64), (settings.look == "paper", 128)].iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum::<u8>();
-    LOOKS.store(settings.lines() | on, Relaxed);
+    let on = [(settings.attachment_cards, 16), (wide, 32), (!settings.conversations, 64), (settings.look == "paper", 128), (settings.look == "sky", 256)].iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum::<u16>();
+    LOOKS.store(u16::from(settings.lines()) | on, Relaxed);
     let order = match settings.date_format.as_str() { "mdy" => 1, "ymd" => 2, _ => 0 };
     engine::when::write_as(order, settings.hours_24);
 }
@@ -408,6 +421,13 @@ pub fn open(dir: &Path) {
     let file = dir.join("settings.json");
     let mut settings: Settings = std::fs::read(&file).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     settings.keys = std::mem::take(&mut settings.keys).into_iter().map(|(name, keys)| (crate::keys::called(name), keys)).collect();
+    // This look came later. Whoever had the one from before gets it once, and Settings brings the old one back. A trial begins as it always did.
+    if !settings.knows_sky && !crate::measure::on() && crate::option("--tour").is_none() {
+        settings.knows_sky = true;
+        if settings.look == "classic" {
+            settings.look = "sky".into();
+        }
+    }
     tell(&settings);
     NOW.set((file, settings));
 }
