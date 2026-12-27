@@ -114,10 +114,15 @@ pub fn among(address: &str, trusted: bool) -> Option<Face> {
     if !is_mate {
         return face(address, trusted);
     }
+    guest(address).filter(|_| trusted)
+}
+
+/// The photo of somebody who comes to a meeting. Several of them can be from one company, so its logo never stands for them.
+pub fn guest(address: &str) -> Option<Face> {
     if let Some(mate) = crate::planner::staff().find(address) && !mate.photo.is_empty() {
         theirs(address, &mate.photo);
     }
-    portrait(address).filter(|_| trusted)
+    portrait(address)
 }
 
 /// The directory of a company said where the photo of this colleague is. It is fetched when they are in sight, once after each start at most.

@@ -6,7 +6,7 @@ use agenda::work::Ask;
 use engine::when;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSScrollView, NSView, NSViewController};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSMenu, NSScrollView, NSView, NSViewController};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 
@@ -80,6 +80,11 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn down(&self, event: &NSEvent) {
             self.ivars().touch.down(self, self.at(event));
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            self.offers(event)
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -267,6 +272,13 @@ impl Panel {
     fn at(&self, event: &NSEvent) -> Option<usize> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
         self.areas(&self.ivars().seen.borrow()).iter().position(|(area, _)| is_in(area, at))
+    }
+
+    fn offers(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+        card::close();
+        let seen = self.ivars().seen.borrow().clone();
+        let (_, found) = *self.areas(&seen).get(self.at(event)?)?;
+        Some(crate::quick::event(self.mtm(), &seen.events[found].0))
     }
 
     fn press(&self, n: usize) {

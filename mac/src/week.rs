@@ -10,7 +10,7 @@ use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSScrollView, NSScrollerStyle, NSView, NSViewController};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSMenu, NSScrollView, NSScrollerStyle, NSView, NSViewController};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 
@@ -20,7 +20,7 @@ use crate::keys::What;
 use crate::mails::{Place, START};
 use crate::marks::{self, About, Is};
 use crate::touch::Touch;
-use crate::{Window, card, plan, planner, settings, subs, with_window};
+use crate::{Window, card, plan, planner, quick, settings, subs, with_window};
 
 /// The line with the buttons, the one with the days, and an event over whole days, of which so many rows are shown at most.
 const BAR: f64 = 52.0;
@@ -129,6 +129,11 @@ define_class!(
             self.ivars().touch.down(self, self.at(event));
         }
 
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            self.offers(event)
+        }
+
         #[unsafe(method(mouseDragged:))]
         fn dragged(&self, event: &NSEvent) {
             self.ivars().touch.drag(self, self.at(event));
@@ -222,6 +227,11 @@ define_class!(
                 }
                 self.ivars().began.set(Some((day, minute)));
             }
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            self.offers(event)
         }
 
         /// A pull over free hours makes an event there, by quarters.
@@ -435,7 +445,7 @@ fn key(event: &NSEvent) -> bool {
     true
 }
 
-fn days(count: u8) {
+pub fn days(count: u8) {
     settings::change(|settings| settings.calendar_days = count);
     with_board(|board| {
         let (now, seen) = (when::now(), board.ivars().seen.borrow().days.clone());
@@ -446,6 +456,17 @@ fn days(count: u8) {
         board.fill();
         board.look();
     });
+}
+
+/// Whether the whole week is there, and not a single day.
+pub fn is_long() -> bool {
+    count() == 7
+}
+
+/// Shows this day alone.
+pub fn only(day: u32) {
+    with_board(|board| board.ivars().from.set(day));
+    days(1);
 }
 
 fn count() -> usize {
@@ -649,6 +670,15 @@ impl Board {
         }
     }
 
+    /// What can be done with an event over the whole day.
+    fn offers(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+        card::close();
+        let n = self.at(event)?;
+        let found = match self.ivars().hits.borrow().get(n) { Some((_, _, Hit::Event(n))) => *n, _ => return None };
+        let event = self.ivars().seen.borrow().events.get(found)?.0.clone();
+        Some(quick::event(self.mtm(), &event))
+    }
+
     /// Everything that can be pressed here, with where it is.
     fn aim(&self) {
         let (state, seen, mut hits) = (self.ivars(), self.ivars().seen.borrow(), vec![]);
@@ -683,10 +713,7 @@ impl Board {
                     card::show(&event, color, area, self);
                 }
             }
-            Hit::Day(day) => {
-                self.ivars().from.set(day);
-                days(1);
-            }
+            Hit::Day(day) => only(day),
         }
     }
 
@@ -803,6 +830,19 @@ impl Grid {
     fn hit(&self, event: &NSEvent) -> Option<usize> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
         self.areas(&self.ivars().seen.borrow()).iter().rposition(|(area, _)| is_in(area, at))
+    }
+
+    /// Over an event what can be done with it, and over a free hour what could stand there. When a colleague is busy says nothing about what they do, so that counts as free.
+    fn offers(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+        card::close();
+        let seen = self.ivars().seen.borrow().clone();
+        let found = self.hit(event).and_then(|n| self.areas(&seen).get(n).map(|(_, event)| seen.events[*event].0.clone())).filter(|event| !event.is_veiled);
+        if let Some(event) = found {
+            return Some(quick::event(self.mtm(), &event));
+        }
+        let (day, minute) = self.time(event)?;
+        let (from, this) = (minute / 30 * 30, self.retain());
+        Some(quick::hour(self.mtm(), *seen.days.get(day)?, from, move || this.make(day, from, (from + 60).min(1440))))
     }
 
     /// The day and the minute under the pointer.

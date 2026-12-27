@@ -633,7 +633,9 @@ pub fn write_for(account: &str, to: &str, subject: &str, text: &str) {
     }
     fill(&sheet.fields[TO], to);
     sheet.subject.setStringValue(&NSString::from_str(subject));
-    sheet.text.insert(&rich::from_html(&engine::message::to_html(text)), &sheet.source());
+    if !text.is_empty() {
+        sheet.text.insert(&rich::from_html(&engine::message::to_html(text)), &sheet.source());
+    }
     sheet.place();
     sheet.touched();
 }

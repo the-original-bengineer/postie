@@ -294,10 +294,8 @@ pub fn begin_at(wish: Wish, (area, of): (CGRect, &NSView)) {
     start(wish, false, of.window().map(|window| window.convertRectToScreen(of.convertRect_toView(area, None))));
 }
 
-fn start(mut wish: Wish, by_claude: bool, at: Option<NSRect>) {
-    if !is_ready() {
-        return;
-    }
+/// The same wish in the calendar where the person most likely wants it. Nothing where they have none that they may write in.
+pub fn housed(mut wish: Wish) -> Option<Wish> {
     let book = planner::book();
     if wish.calendar.is_empty() {
         let mut place = None;
@@ -309,6 +307,14 @@ fn start(mut wish: Wish, by_claude: bool, at: Option<NSRect>) {
             (wish.account, wish.calendar) = (one.account.clone(), one.id.clone());
         }
     }
+    (!wish.calendar.is_empty()).then_some(wish)
+}
+
+fn start(wish: Wish, by_claude: bool, at: Option<NSRect>) {
+    if !is_ready() {
+        return;
+    }
+    let mut wish = housed(wish.clone()).unwrap_or(wish);
     if wish.start == 0 {
         (wish.start, wish.end) = soon(when::now(), 30);
     }

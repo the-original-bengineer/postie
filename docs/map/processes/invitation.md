@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: 0c6cf71cf5ca082e
+Reviewed: 1786d244afe22f3a
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output
@@ -23,8 +23,8 @@ A useful proposal can still have the wrong account, guest or time. The user need
 
 ## Steps
 
-1. [Desk::propose](../../../agent/src/desk.rs#L420) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L242) calls [plan::propose](../../../mac/src/plan.rs#L344-L351), which checks for a writable calendar and opens the card.
-2. The person changes the card. A typed line sets the time, and [Plan::meant](../../../mac/src/plan.rs#L606) adds only guests whom it names without doubt and offers the others. The [send handler](../../../mac/src/plan.rs#L1077-L1105) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L253-L256) submits `Ask::Save`.
+1. [Desk::propose](../../../agent/src/desk.rs#L420) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L242) calls [plan::propose](../../../mac/src/plan.rs#L350-L357), which checks for a writable calendar and opens the card.
+2. The person changes the card. A typed line sets the time, and [Plan::meant](../../../mac/src/plan.rs#L612) adds only guests whom it names without doubt and offers the others. The [send handler](../../../mac/src/plan.rs#L1083-L1111) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L253-L256) submits `Ask::Save`.
 3. [The worker](../../../agenda/src/work.rs#L168-L188) calls [Google save](../../../agenda/src/line.rs#L382) and applies a successful result to the book. A [mailed RSVP](../../../agenda/src/work.rs#L220) has a different path.
 
 ## If you change this

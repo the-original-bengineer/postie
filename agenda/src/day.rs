@@ -84,6 +84,60 @@ pub fn people(event: &Event) -> Vec<&crate::Guest> {
     event.others().filter(|guest| !guest.is_room).collect()
 }
 
+/// How somebody is called. Of whom only the address is known, it often begins with their name: "laura.webb@" is Laura Webb. Letters and numbers that are no name stay an address.
+pub fn called(guest: &crate::Guest) -> String {
+    let own = guest.address.split('@').next().unwrap_or_default();
+    let words: Vec<&str> = own.split(['.', '_', '-']).filter(|word| !word.is_empty()).collect();
+    let is_name = own.chars().all(|c| c.is_alphabetic() || "._-".contains(c)) && !words.is_empty() && words.len() < 4 && words.iter().any(|word| word.chars().count() > 2);
+    if !guest.name.is_empty() || !is_name {
+        return guest.shown().to_string();
+    }
+    words.iter().map(|word| capital(&word.to_lowercase())).collect::<Vec<_>>().join(" ")
+}
+
+/// Who of these does not come, or has not said so: "Richard has not answered. Tom said maybe."
+pub fn missing(people: &[crate::Guest]) -> String {
+    let who = |said: crate::Answer| {
+        let names: Vec<String> = people.iter().filter(|guest| guest.said == said).map(|guest| if guest.is_me { "You".to_string() } else { first(&called(guest)).to_string() }).collect();
+        let many = names.len() > 1 || names.first().is_some_and(|name| name == "You");
+        (!names.is_empty()).then(|| (list(&names.iter().map(String::as_str).collect::<Vec<_>>(), 3), many))
+    };
+    let all = [
+        who(crate::Answer::Open).map(|(names, many)| format!("{names} {} not answered.", if many { "have" } else { "has" })),
+        who(crate::Answer::Maybe).map(|(names, _)| format!("{names} said maybe.")),
+        who(crate::Answer::No).map(|(names, _)| format!("{names} can\u{2019}t come.")),
+    ];
+    let words: Vec<String> = all.into_iter().flatten().collect();
+    if words.is_empty() && people.len() > 1 { "Everyone is coming.".into() } else { words.join(" ") }
+}
+
+/// How far away an event is: "Now", "In 28 minutes", "Tomorrow", "In 3 days", "In 2 weeks" or "Over".
+pub fn away(now: u32, event: &Event) -> String {
+    let days = (when::midnight(event.start, 0).saturating_sub(when::midnight(now, 0)) + 12 * HOUR) / (24 * HOUR);
+    match days {
+        _ if event.end <= now => "Over".into(),
+        0 if event.whole_day => "Today".into(),
+        _ if event.start <= now => "Now".into(),
+        0 => capital(&until(now, event.start)),
+        1 => "Tomorrow".into(),
+        2..14 => format!("In {days} days"),
+        _ => format!("In {} weeks", days / 7),
+    }
+}
+
+/// The notes of an event without the empty lines that mail programs leave in them.
+pub fn tidy(text: &str) -> String {
+    let (mut all, mut empty) = (String::new(), 0);
+    for line in text.trim().lines().map(str::trim_end) {
+        empty = if line.is_empty() { empty + 1 } else { 0 };
+        if empty < 2 {
+            all.push_str(line);
+            all.push('\n');
+        }
+    }
+    all.trim_end().into()
+}
+
 /// How long it is until then.
 fn until(now: u32, then: u32) -> String {
     match (then.saturating_sub(now) + 30) / 60 {
@@ -148,7 +202,8 @@ impl Day {
         let left: Vec<&Event> = self.all.iter().filter(|event| event.end > self.now + 60).collect();
         let kind = |all: &[&Event]| match (all.iter().all(|event| is_meeting(event)), all.len()) { (true, 1) => "meeting", (true, _) => "meetings", (false, 1) => "event", (false, _) => "events" };
         let with = |event: &Event| {
-            let names: Vec<&str> = people(event).iter().map(|guest| first(guest.shown())).collect();
+            let names: Vec<String> = people(event).into_iter().map(called).collect();
+            let names: Vec<&str> = names.iter().map(|name| first(name)).collect();
             if names.is_empty() { String::new() } else { format!(" with {}", list(&names, 1)) }
         };
         let ahead = match (&*left, self.all.len()) {
@@ -289,5 +344,30 @@ mod tests {
         assert_eq!(list(&["Laura", "Tom", "Ada"], 3), "Laura, Tom and Ada");
         let call = |call: &str| place(&Event { call: call.into(), place: "Room 2, Dock Street".into(), ..Event::default() });
         assert_eq!([call("https://meet.google.com/a-b"), call("https://us02web.zoom.us/j/1?pwd=x"), call("https://zoom.us.evil.example/"), call("")], ["Google Meet", "Zoom", "Video call", "Room 2"]);
+    }
+
+    #[test]
+    fn says_who_comes_to_an_event_and_when_it_is() {
+        use crate::{Answer, Guest};
+        let guest = |name: &str, address: &str, said, is_me| Guest { name: name.into(), address: address.into(), said, is_me, ..Guest::default() };
+        let name = |address: &str| called(&guest("", address, Answer::Open, false));
+        assert_eq!((name("richard@boats.example"), name("laura.webb@boats.example")), ("Richard".into(), "Laura Webb".into()));
+        assert_eq!((name("j7@boats.example"), name("jw@boats.example"), name("a.b.c.d@boats.example")), ("j7@boats.example".into(), "jw@boats.example".into(), "a.b.c.d@boats.example".into()));
+        assert_eq!(called(&guest("Webb, Laura", "x@boats.example", Answer::Yes, false)), "Webb, Laura");
+        let mut all = vec![guest("Me", "me@home.example", Answer::Yes, true), guest("Pete Gray", "pete@home.example", Answer::Yes, false)];
+        assert_eq!((missing(&all), missing(&all[..1])), ("Everyone is coming.".to_string(), String::new()));
+        all.extend([guest("", "richard@boats.example", Answer::Open, false), guest("Tom Okafor", "t@boats.example", Answer::Maybe, false), guest("Mia Chen", "m@boats.example", Answer::No, false)]);
+        assert_eq!(missing(&all), "Richard has not answered. Tom said maybe. Mia can\u{2019}t come.");
+        all[0].said = Answer::Open;
+        assert_eq!(missing(&all[..3]), "You and Richard have not answered.");
+        assert_eq!(missing(&all[..1]), "You have not answered.");
+        // How far away it is, by days and not by hours once it is another day.
+        let now = when::by_clock(when::midnight(when::now(), 0) + 3 * HOUR, 9 * 60);
+        let of = |from: u32, long: u32| away(now, &Event { start: from, end: from + long, ..Event::default() });
+        assert_eq!((of(now + 28 * 60, HOUR), of(now - 60, HOUR), of(now - 2 * HOUR, HOUR)), ("In 28 minutes".into(), "Now".into(), "Over".into()));
+        let day = |n: i32| when::midnight(now, -n);
+        assert_eq!((of(day(1) + HOUR, HOUR), of(day(3) + 20 * HOUR, HOUR), of(day(15), HOUR)), ("Tomorrow".into(), "In 3 days".into(), "In 2 weeks".into()));
+        assert_eq!(away(now, &Event { start: day(0), end: day(1), whole_day: true, ..Event::default() }), "Today");
+        assert_eq!(tidy("\nHi all,\n\n\n\nThe rest stays.  \nPete\n\n"), "Hi all,\n\nThe rest stays.\nPete");
     }
 }

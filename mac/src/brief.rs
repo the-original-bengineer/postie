@@ -759,12 +759,12 @@ impl Lines<'_> {
         wide
     }
 
-    /// The picture of somebody, or the first letter of their name.
-    fn face(&self, letter: &str, address: &str, trusted: bool, colors: (u32, u32), area: CGRect) {
+    /// The picture of somebody, or the first letter of their name. Whoever writes can be a company, and then `trusted` says whether its logo may stand there. A guest never is one.
+    fn face(&self, letter: &str, address: &str, trusted: Option<bool>, colors: (u32, u32), area: CGRect) {
         let (letter, address, ring) = (letter.to_string(), address.to_string(), if self.look.dark { (0x28264a, 0.9) } else { (0xffffff, 0.92) });
         self.form.paint(area, move |pen, t, area| {
             pen.disc(rect(area.origin.x - 2.0, area.origin.y - 2.0, area.size.width + 4.0, area.size.height + 4.0), &rgba(ring.0, ring.1));
-            match crate::faces::among(&address, trusted) {
+            match trusted.map_or_else(|| crate::faces::guest(&address), |trusted| crate::faces::among(&address, trusted)) {
                 Some(face) => pen.face(&face, area, &t.line),
                 None => with_fonts(|f| {
                     pen.gradient(area, colors.0, (colors.1, 1.0), true, false, 1.0);
@@ -1400,10 +1400,11 @@ impl Board {
             y += 4.0 + lines.paragraph(|f| &f.lesser, look.ink, title, x, y + 4.0, 30.0, room, 2).0;
         }
         for (n, guest) in people.iter().take(faces).enumerate().rev() {
-            let (letter, colors) = engine::names::picture(&guest.name, &guest.address);
-            lines.face(&letter, &guest.address, true, colors, rect(x + wide - 44.0 - (faces - 1 - n) as f64 * 35.0, y - 38.0, 44.0, 44.0));
+            let (letter, colors) = engine::names::picture(&day::called(guest), &guest.address);
+            lines.face(&letter, &guest.address, None, colors, rect(x + wide - 44.0 - (faces - 1 - n) as f64 * 35.0, y - 38.0, 44.0, 44.0));
         }
-        let names: Vec<&str> = people.iter().map(|guest| guest.shown()).collect();
+        let names: Vec<String> = people.iter().map(|guest| day::called(guest)).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if !names.is_empty() {
             lines.text(|f| &f.people, look.grey, &day::list(&names, 3), x, y + 2.0, 20.0, room);
             y += 22.0;
@@ -1513,7 +1514,7 @@ impl Board {
             let room = with_fonts(|f| f.date.width(does)).ceil() + 30.0;
             let row = rect(x - 8.0, y + 4.0, wide - room, 54.0);
             lines.form.hit(row, 12.0, move || read(mail));
-            lines.face(&one.letter, &one.address, one.trusted, one.colors, rect(x, y + 12.0, 38.0, 38.0));
+            lines.face(&one.letter, &one.address, Some(one.trusted), one.colors, rect(x, y + 12.0, 38.0, 38.0));
             let (left, room) = (x + 51.0, wide - 51.0 - room - 14.0);
             let name = lines.text(|f| &f.stop, look.ink, &one.name, left, y + 11.0, 20.0, room);
             let (account, color) = one.account.clone();

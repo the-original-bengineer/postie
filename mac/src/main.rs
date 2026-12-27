@@ -59,6 +59,7 @@ mod planner;
 mod prefs;
 mod preview;
 mod print;
+mod quick;
 mod quiet;
 mod scenes;
 mod web;
@@ -586,6 +587,7 @@ pub fn faced(is: &dyn Fn(&str) -> bool) {
     subs::faced();
     prefs::faced();
     mates::faced();
+    card::faced();
 }
 
 pub fn is_offline() -> bool {
