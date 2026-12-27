@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::brief::{self, Brief, Fact};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
+use crate::rest::Rest;
 use crate::{App, clock, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
@@ -217,6 +218,9 @@ impl Desk {
         if ["follow up", "follow_up"].contains(&&*name.to_lowercase()) {
             return self.needs(account.as_ref(), limit, true);
         }
+        if ["set aside", "set_aside"].contains(&&*name.to_lowercase()) {
+            return self.set_aside(account.as_ref(), limit);
+        }
         let folder = match Folder::named(if name.is_empty() { "inbox" } else { name }) {
             Some(Folder::Trash | Folder::Spam) => return Err("Trash and Spam are not open to agents.".into()),
             Some(folder) => folder,
@@ -373,6 +377,19 @@ impl Desk {
             if waits {
                 line["days_waiting"] = (now.saturating_sub(index.date(row.mail)) / 86_400).into();
             }
+        }
+        Ok(answer)
+    }
+
+    /// What could be answered and is not in Needs You, each with the reason.
+    fn set_aside(&self, account: Option<&Account>, limit: usize) -> Done<Value> {
+        let (notes, mut index) = (needs::notes(&self.dir), self.store.load(false).map_err(broken)?);
+        let all = Needs::default().rests(&self.store, &mut index, &notes, account.map(|own| own.id), when::now()).map_err(broken)?;
+        // What an agent has read already needs no second look.
+        let all: Vec<_> = all.into_iter().filter(|one| one.0 != Rest::Settled).collect();
+        let mut answer = self.lines(&all.iter().map(|one| one.1).collect::<Vec<_>>(), limit)?;
+        for (line, (rest, _)) in answer["conversations"].as_array_mut().into_iter().flatten().zip(&all) {
+            line["set_aside_as"] = rest.title().into();
         }
         Ok(answer)
     }

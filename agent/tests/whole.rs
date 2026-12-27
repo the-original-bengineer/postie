@@ -418,6 +418,63 @@ fn sorts_what_needs_the_person() {
 }
 
 #[test]
+fn sets_aside_what_asks_nothing() {
+    let trial = Trial::of("rest", 0);
+    let ago = |hours: u32| when::now() - hours * 3_600;
+    let me = trial.app.store.lock().unwrap().accounts().unwrap()[0].address.clone();
+    let write = |thread: u64, own: bool, other: &str, to: [&str; 3], subject: &str, body: &str, event: &str| {
+        let mut store = trial.app.store.lock().unwrap();
+        let (me, other) = (format!("Ana Reyes <{me}>"), other.to_string());
+        let mail = Mail { id: 0, account: 0, thread, date: ago((thread % 100) as u32 + u32::from(own) * 20), flags: if own { SENT } else { INBOX }, labels: vec![] };
+        let to = engine::people::kept(to.map(|line| line.replace("me", &me)));
+        let head = Head { from: if own { me } else { other.clone() }, to: if own { other } else { to }, subject: subject.into(), preview: String::new(), files: String::new() };
+        store.add(&mut vec![New { gmail: 90_000 + thread * 10 + u64::from(own), history: 0, mail, head, event: (event.into(), String::new()), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some(body.into()) }]).unwrap();
+    };
+    let (laura, unknown) = ("Laura Chen <laura@chenandmoss.example>", "Max Gold <max@goldleads.example>");
+    write(71_001, true, laura, ["", "", ""], "Menu", "<p>Here is the menu.</p>", "");
+    write(71_001, false, laura, ["me", "", ""], "Re: Menu", "<p>Thanks, that is lovely!</p>", "");
+    write(71_002, false, laura, ["me", "", ""], "Paper", "<p>Could you bring the samples on Thursday?</p>", "");
+    write(71_003, false, laura, ["Tom <tom@post.example>", "me", ""], "Boxes", "<p>Tom, can you count the boxes?</p>", "");
+    write(71_004, false, laura, ["Tom <tom@post.example>", "me", ""], "Colours", "<p>Tom, we need two. Ana, which blue do you want?</p>", "");
+    write(71_005, false, laura, ["me", "", ""], "News of the shop", &format!("<p>{}</p>", "The shop has new windows, and the street is open again. ".repeat(8)), "");
+    write(71_006, false, "Shop <receipts@shop.example>", ["me", "", ""], "Your receipt", "<p>Do you like it?</p>", "");
+    write(71_007, false, unknown, ["me", "", ""], "Quick question", "<p>Do you have 15 minutes?</p><p><a href=\"https://goldleads.example\">Unsubscribe</a></p>", "");
+    write(71_008, false, "Priya <priya@casaoliva.example>", ["me", "", ""], "Labels", "<p>We would like 500 labels. What would they cost?</p>", "");
+    write(71_009, false, laura, ["me", "", ""], "Canceled event: Paper samples", "<p>This event has been canceled. Will you tell the others?</p>", "");
+    let day = |days: i64| engine::invite::in_greenwich((i64::from(when::now()) + days * 86_400) as u32);
+    let event = |uid: &str, start: i64| format!("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:Samples\r\nDTSTART:{}\r\nDTEND:{}\r\nORGANIZER:mailto:laura@chenandmoss.example\r\nATTENDEE:mailto:{me}\r\nEND:VEVENT\r\nEND:VCALENDAR", day(start), day(start + 1));
+    write(71_010, false, laura, ["me", "", ""], "Invitation: Samples", "<p>Samples</p>", &event("later", 4));
+    write(71_011, false, laura, ["me", "", ""], "Invitation: Samples before", "<p>Samples</p>", &event("before", -4));
+
+    let list = |folder: &str| -> Vec<(String, String)> {
+        let all = trial.call("list_conversations", json!({ "folder": folder, "limit": 100 })).unwrap()["conversations"].clone();
+        all.as_array().unwrap().iter().map(|row| (row["subject"].as_str().unwrap().into(), row["set_aside_as"].as_str().unwrap_or_default().into())).collect()
+    };
+    let needs: Vec<String> = list("needs_you").into_iter().map(|one| one.0).collect();
+    assert_eq!(needs, ["Paper", "Colours", "Labels", "Invitation: Samples"]);
+    let aside = list("set_aside");
+    let aside: Vec<(&str, &str)> = aside.iter().map(|(subject, why)| (&**subject, &**why)).collect();
+    assert_eq!(aside, [
+        ("Re: Menu", "Thanks and short answers"), ("Boxes", "You were only copied in"), ("News of the shop", "Updates without a question"), ("Your receipt", "Notices and receipts"),
+        ("Quick question", "People you have never written to"), ("Canceled event: Paper samples", "Invitations that are over"), ("Invitation: Samples before", "Invitations that are over"),
+    ]);
+
+    // An agent knows better than the rule, in both directions.
+    let mail = |folder: &str, subject: &str| {
+        let all = trial.call("list_conversations", json!({ "folder": folder, "limit": 100 })).unwrap()["conversations"].clone();
+        all.as_array().unwrap().iter().find(|row| row["subject"] == subject).unwrap()["mail"].clone()
+    };
+    trial.call("sort_needs", json!({ "conversations": [
+        { "mail": mail("set_aside", "Boxes"), "group": "reply", "why": "Tom asks you to count them" }, { "mail": mail("needs_you", "Colours"), "group": "nothing", "why": "Tom chose the blue" },
+    ] })).unwrap();
+    assert_eq!(list("needs_you").into_iter().map(|one| one.0).collect::<Vec<_>>(), ["Boxes", "Paper", "Labels", "Invitation: Samples"]);
+    assert!(list("set_aside").iter().all(|one| one.0 != "Boxes" && one.0 != "Colours"), "it is not looked at twice");
+    let store = trial.app.store.lock().unwrap();
+    let rests = Needs::default().rests(&store, &mut store.load(false).unwrap(), &needs::notes(&trial.app.dir), None, when::now()).unwrap();
+    assert_eq!(rests.iter().filter(|one| one.0 == agent::rest::Rest::Settled).count(), 1);
+}
+
+#[test]
 fn finds_who_has_not_answered() {
     let trial = Trial::of("waits", 40);
     let ago = |days: u32| when::now() - days * 86_400;

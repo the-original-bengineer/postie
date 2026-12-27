@@ -461,7 +461,7 @@ impl Panes {
             });
         }
         let mut open = false;
-        crate::with_window(|w| open = w.reader.opened().is_some() || crate::subs::shows());
+        crate::with_window(|w| open = w.reader.opened().is_some() || crate::stead::shows());
         let under = self.now.get() == Kind::Bottom;
         let (list, mail) = (self.list.0.view(), self.mail.0.view());
         if settings::is_sky() {

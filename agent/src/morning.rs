@@ -18,6 +18,18 @@ const NUDGE: &str = " Then call list_conversations with the folder follow_up. Ch
     Call writing_style once. Write a nudge for each with write_draft, giving only reply_to and body: two or three friendly sentences that name what is open, without blame.";
 const END: &str = " End with one short line.";
 
+/// Once, when the person clears out Needs You. They see what comes of it and decide themselves what leaves the Inbox.
+const CLEAR: &str = "The person clears out Needs You and wants to see what is still live. Nobody is watching, so ask nothing. Call list_conversations with the folder needs_you and a limit of 60. \
+    Leave those that have a group already. Read each of the others, and note what they need with sort_needs, many in one call: reply or decide only where somebody still waits for the person, \
+    nothing where it is settled, over or only for information, and waiting where somebody else has to do something first. The reason says in a few words what is wanted, or why nothing is.";
+const ASIDE: &str = " Then call list_conversations with the folder set_aside and a limit of 100. A simple rule has put those aside. Go by who wrote, the subject and the first words, and read one only \
+    where somebody seems to want something of the person after all. Note those few with reply or decide, and leave the others alone.";
+
+/// The first round also looks at what a rule has put aside.
+pub fn clear(is_first: bool) -> String {
+    format!("{CLEAR}{}{END}", if is_first { ASIDE } else { "" })
+}
+
 pub fn question(nudges: bool) -> String {
     format!("{SORT}{}{END}", if nudges { NUDGE } else { "" })
 }

@@ -7,7 +7,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, mates, planner, quick, week};
+use crate::{card, clear, mates, planner, quick, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -119,6 +119,9 @@ pub fn steps() -> Vec<Step> {
         ("my day beside the mail", || side::toggle(Side::Day), Here(|| true), Main),
         ("claude beside the mail", || { side::toggle(Side::Day); side::toggle(Side::Claude); }, Here(|| true), Main),
         ("mail in the dark", || { side::toggle(Side::Claude); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words()), Main),
+        ("a batch that is open", || stead::choose("Invitations"), Here(|| stead::is(stead::What::Clear)), Main),
+        ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),
         ("an event", || week::choose("Cover"), Here(card::is_open), Cards),
         ("its guests", || card::choose("6 of"), Here(card::is_open), Cards),

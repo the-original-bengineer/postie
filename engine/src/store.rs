@@ -482,6 +482,11 @@ impl Store {
     }
 
     /// Account, conversation, date and flags of a mail, without its labels.
+    /// Whether the person has ever written to this address.
+    pub fn wrote_to(&self, address: &str) -> Result<bool> {
+        self.0.prepare_cached("SELECT 1 FROM people WHERE address = ? AND sent > 0")?.exists([address.to_lowercase()])
+    }
+
     /// Whom the person wrote to and who writes to them, for `doubt::Known`.
     pub fn friends(&self) -> Result<Vec<Person>> {
         let mut all = self.0.prepare("SELECT address, name, sent, received, last FROM people WHERE sent > 0 OR received > 2")?;

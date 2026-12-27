@@ -21,6 +21,7 @@ pub mod door;
 pub mod free;
 pub mod morning;
 pub mod needs;
+pub mod rest;
 pub mod style;
 pub mod talk;
 pub mod tools;

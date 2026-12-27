@@ -233,7 +233,7 @@ impl Reader {
         crate::with_mails(|mails| mails.fetch_again());
         self.show(mail, false);
         // After the mail is there, so that nothing empty shows in between.
-        crate::subs::settle();
+        crate::stead::settle();
     }
 
     /// Puts the conversation of a mail on the paper. `all` brings the mails in Trash and Spam with it.
@@ -490,7 +490,7 @@ impl Reader {
     /// So many conversations are picked in the list.
     pub fn picked(&self, count: usize) {
         self.count(count);
-        crate::subs::settle();
+        crate::stead::settle();
     }
 
     fn count(&self, count: usize) {

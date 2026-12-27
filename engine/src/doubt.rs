@@ -79,6 +79,11 @@ pub(crate) const FREE: [&str; 21] = [
     "mail.com", "mail.ru", "yandex.com", "yandex.ru", "proton.me", "protonmail.com",
 ];
 
+/// Whether everybody can have an address at this place.
+pub fn is_public(place: &str) -> bool {
+    FREE.contains(&place)
+}
+
 /// `xn--...` as people see it.
 fn seen(label: &str) -> Option<String> {
     let Some(code) = label.strip_prefix("xn--") else { return Some(label.into()) };

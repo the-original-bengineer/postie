@@ -34,9 +34,17 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 
 ## Needs You
 
-`G` then `N`. It lists what came into your Inbox in the last 30 days where somebody else wrote last. Newsletters, mailing lists and senders that take no answers are left out. This much needs no agent and nothing leaves your Mac.
+`G` then `N`. It lists what came into your Inbox in the last 30 days where somebody else wrote last and asks something of you: a question, a wish, or an invitation that you have not answered. This much needs no agent and nothing leaves your Mac. It leaves out newsletters, senders that take no answers, invitations that are cancelled, answered or over, notices and receipts, mail where you only got a copy and nobody names you, thank-yous, updates that ask nothing, and letters from strangers to many. In doubt a conversation is in the list.
 
-When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too.
+When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too. What Claude says counts more than the rule above, in both directions.
+
+### Clear it out
+
+While no mail is open, the page beside the list says how many conversations wait for you, and what else of the last 30 days can leave your Inbox. **Go > Clear Out Needs You** (`G` then `O`) opens it as well.
+
+- **Sort with Claude** has Claude read everything that nobody has looked at, 60 at a time, until all of it is done. You can go on working, and **Stop** ends it. Claude also looks over what the rule has put aside and brings back what needs you after all. It can sort and has no other tool.
+- Below stand the others in batches, such as *Invitations that are over* or *Thanks and short answers*. Press a batch to see what is in it. The ring in front of a conversation keeps it in your Inbox.
+- **Archive** takes one batch out of your Inbox. Nothing leaves before you press it, it stays in your mail, and **Undo** brings the whole batch back.
 
 ## Follow Up
 

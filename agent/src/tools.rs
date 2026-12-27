@@ -40,7 +40,7 @@ fn all() -> Value {
         tool(
             "list_conversations", "List a folder", "The conversations in a folder, newest first, each with its newest mail.",
             json!({
-                "folder": { "type": "string", "description": "inbox, today, unread, flagged, pinned, snoozed, drafts, sent, subscriptions, needs_you, follow_up, or the name of a label together with its account. inbox if left out. needs_you is what waits for the person, and follow_up is where they asked something and nobody has answered for some days. Both also say what was noted with sort_needs." },
+                "folder": { "type": "string", "description": "inbox, today, unread, flagged, pinned, snoozed, drafts, sent, subscriptions, needs_you, follow_up, set_aside, or the name of a label together with its account. inbox if left out. needs_you is what waits for the person, and follow_up is where they asked something and nobody has answered for some days. Both also say what was noted with sort_needs. set_aside is mail of the last 30 days in the Inbox that a simple rule left out of needs_you, with the reason." },
                 "account": account, "limit": limit,
             }),
             &[], true,

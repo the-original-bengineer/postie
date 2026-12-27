@@ -20,7 +20,7 @@ use crate::keys::What;
 use crate::mails::{Place, START};
 use crate::marks::{self, About, Is};
 use crate::touch::Touch;
-use crate::{Window, card, plan, planner, quick, settings, subs, with_window};
+use crate::{Window, card, plan, planner, quick, settings, with_window};
 
 /// The line with the buttons, the one with the days, and an event over whole days, of which so many rows are shown at most.
 const BAR: f64 = 52.0;
@@ -406,7 +406,7 @@ pub fn hide(w: &Window) {
         return;
     }
     card::close();
-    let page = subs::view();
+    let page = crate::stead::view();
     let mut of_mail: Vec<&NSView> = vec![&w.reader.scroll];
     of_mail.extend(page.as_deref());
     w.panes.cover(None, &of_mail);

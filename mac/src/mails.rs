@@ -40,6 +40,7 @@ use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
 use agent::needs::{self, Needs};
+use agent::rest::Rest;
 
 use crate::crowd::Crowd;
 use crate::{net, quiet, settings};
@@ -74,6 +75,7 @@ pub enum Ask {
     Look(String, Option<u16>, Box<dyn FnOnce(Vec<u32>) + Send>),
     /// What needs the person and what they wait for in all accounts, for the brief.
     Owed(Box<dyn FnOnce(Vec<Row>, Vec<Row>) + Send>),
+    Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// Everything unread in a place was read.
@@ -699,6 +701,11 @@ impl Mails {
         self.send(Ask::Owed(Box::new(give)));
     }
 
+    /// What needs the person, what could be answered and needs nothing, and of how many of the first nobody has said anything yet.
+    pub fn rests(&self, give: impl FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send + 'static) {
+        self.send(Ask::Rests(Box::new(give)));
+    }
+
     /// One of those lines, as the brief says it.
     pub fn told(&self, row: Row) -> Option<Told> {
         let mails = self.around(row.mail);
@@ -1219,6 +1226,12 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let (notes, now) = (needs::notes(dir), when::now());
                     let rows = needed.rows(&store, &mut index, &notes, None, now)?;
                     give(rows, needed.waits(&store, &mut index, &notes, None, now)?);
+                }
+                Ask::Rests(give) => {
+                    let (notes, now) = (needs::notes(dir), when::now());
+                    let rows = needed.rows(&store, &mut index, &notes, None, now)?;
+                    let unread = rows.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
+                    give(rows, needed.rests(&store, &mut index, &notes, None, now)?, unread);
                 }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {

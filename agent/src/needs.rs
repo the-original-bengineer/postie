@@ -1,6 +1,6 @@
-//! What needs the person: the conversations of the last weeks in the Inbox where somebody else wrote last and could be answered. That much is known
-//! without any agent. An agent that has read them can say more: whether an answer or a decision is wanted, who is waited for, what can be left alone,
-//! and why. What it says holds until the next mail of the conversation.
+//! What needs the person: the conversations of the last weeks in the Inbox where somebody else wrote last and asks something of them (`rest` says how that is
+//! told). That much is known without any agent. An agent that has read them can say more: whether an answer or a decision is wanted, who is waited for, what
+//! can be left alone, and why. What it says holds until the next mail of the conversation, and it counts more than the rule.
 //!
 //! Beside that, what the person waits for: conversations where they asked something and nobody has answered for a few days.
 use std::collections::{HashMap, HashSet};
@@ -14,6 +14,7 @@ use engine::place::Folder;
 use engine::store::{Head, Store};
 use serde_json::{Value, json};
 
+use crate::rest::{self, Rest};
 use crate::style;
 
 type Result<T> = std::result::Result<T, String>;
@@ -183,11 +184,22 @@ pub fn is_answerable((mail, head): &(Mail, Head)) -> bool {
     mail.flags & (SENT | LIST) == 0 && !is_robot(&head.from)
 }
 
+/// The last word of a conversation in the Inbox.
+#[derive(Clone, Copy)]
+struct Known {
+    mail: u32,
+    /// Whether somebody else wrote it and could be answered.
+    may: bool,
+    /// Why it needs nothing, if that is so, and until when that holds.
+    rest: Option<Rest>,
+    until: u32,
+}
+
 /// Works out the list. What it found about a conversation is good until something changes in it, so only the first time takes longer.
 #[derive(Default)]
 pub struct Needs {
-    /// By the row in the Inbox: the last word, and whether it could be answered.
-    known: HashMap<(u32, u16, u16), Option<(u32, bool)>>,
+    /// By the row in the Inbox.
+    known: HashMap<(u32, u16, u16), Option<Known>>,
     /// Whether the person asked somebody something in this mail of theirs. What was sent does not change any more.
     asked: HashMap<u32, bool>,
 }
@@ -201,6 +213,31 @@ impl Needs {
     /// The conversations that need the person: first where an answer is wanted, then where a decision is, then what no agent has looked at. Inside of each the
     /// newest first.
     pub fn rows(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<Row>> {
+        let mut found: Vec<_> = self.all(store, index, notes, account, now)?.into_iter().filter(|one| match one.0 {
+            Some(group) => matches!(group, Group::Reply | Group::Decide),
+            None => one.1.is_none(),
+        }).collect();
+        let rank = |group: &Option<Group>| match group { Some(Group::Reply) => 0, Some(Group::Decide) => 1, _ => 2 };
+        found.sort_by_key(|(group, _, row)| (rank(group), std::cmp::Reverse(index.date(row.mail))));
+        Ok(found.into_iter().map(|(_, _, row)| row).collect())
+    }
+
+    /// The others that could be answered and need nothing, each with why that is so, the newest first. They can leave the Inbox when the person says so.
+    pub fn rests(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<(Rest, Row)>> {
+        let mut found: Vec<_> = self.all(store, index, notes, account, now)?.into_iter().filter_map(|(group, rest, row)| match group {
+            Some(Group::Nothing) => Some((Rest::Settled, row)),
+            // Who waits for somebody else sees that in Follow Up.
+            Some(_) => None,
+            None => Some((rest?, row)),
+        }).collect();
+        found.sort_by_key(|(_, row)| std::cmp::Reverse(index.date(row.mail)));
+        Ok(found)
+    }
+
+    /// The conversations of the last weeks in the Inbox that could be answered, and those that an agent wants an answer to: what it said, why the rule thinks that
+    /// they need nothing, and their last word.
+    fn all(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<(Option<Group>, Option<Rest>, Row)>> {
+        let own = store.accounts().map_err(|trouble| trouble.to_string())?;
         let mut filter = Folder::Inbox.filter(account, 0);
         filter.since = now.saturating_sub(LATELY);
         let inbox = index.place(&filter);
@@ -211,17 +248,23 @@ impl Needs {
         for row in inbox {
             let key = (row.mail, row.count, row.flags);
             let about = match self.known.remove(&key) {
-                Some(about) => about,
-                None => {
+                Some(about) if about.is_none_or(|known| known.until > now) => about,
+                _ => {
                     let mails = store.conversation(row.mail).map_err(|trouble| trouble.to_string())?;
-                    last(&mails).map(|one| (one.0.id, is_answerable(one)))
+                    match last(&mails) {
+                        Some(one) if is_answerable(one) => {
+                            let (rest, until) = rest::why(store, &mails, one, &own, now)?;
+                            Some(Known { mail: one.0.id, may: true, rest, until })
+                        }
+                        one => one.map(|one| Known { mail: one.0.id, may: false, rest: None, until: u32::MAX }),
+                    }
                 }
             };
             known.insert(key, about);
-            let Some((mail, may)) = about else { continue };
+            let Some(Known { mail, may, rest, .. }) = about else { continue };
             let group = notes.of(mail, index.date(mail)).map(|note| note.group);
-            if group.map_or(may, |group| matches!(group, Group::Reply | Group::Decide)) && seen.insert(mail) {
-                found.push((group, Row { mail, ..row }));
+            if (may || matches!(group, Some(Group::Reply | Group::Decide))) && seen.insert(mail) {
+                found.push((group, rest, Row { mail, ..row }));
             }
         }
         // Another account is asked about next, and then these are wanted again.
@@ -229,9 +272,7 @@ impl Needs {
         if self.known.len() > 20_000 {
             self.known.clear();
         }
-        let rank = |group: &Option<Group>| match group { Some(Group::Reply) => 0, Some(Group::Decide) => 1, _ => 2 };
-        found.sort_by_key(|(group, row)| (rank(group), std::cmp::Reverse(index.date(row.mail))));
-        Ok(found.into_iter().map(|(_, row)| row).collect())
+        Ok(found)
     }
 
     /// The conversations where the person waits for others, the newest first: those that an agent says so about, and those where the person asked something and

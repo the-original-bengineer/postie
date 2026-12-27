@@ -211,7 +211,7 @@ pub fn end() {
     with_panel(|panel| if let Some(stop) = panel.ivars().stop.take() {
         stop.now();
     });
-    for stop in [MORNING.take(), PREPARING.take()].into_iter().flatten() {
+    for stop in [MORNING.take(), PREPARING.take(), CLEARING.take()].into_iter().flatten() {
         stop.now();
     }
 }
@@ -274,7 +274,7 @@ pub fn mornings() {
 
 fn look() {
     let (on, hour, nudges) = settings::with(|settings| (settings.agents && settings.sorts_needs, settings.sorts_at, settings.writes_nudges));
-    if on && MORNING.with_borrow(Option::is_none) && crate::has_accounts() {
+    if on && MORNING.with_borrow(Option::is_none) && !is_clearing() && crate::has_accounts() {
         let mut dir = std::path::PathBuf::new();
         with_mails(|mails| dir = mails.dir().into());
         let now = engine::when::now();
@@ -329,6 +329,77 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
     });
     if begun.is_err() {
         MORNING.set(None);
+    }
+}
+
+/// So many times Claude is asked at most while Needs You is cleared out. Each time it reads up to 60 conversations.
+const ROUNDS: usize = 20;
+
+thread_local! {
+    static CLEARING: RefCell<Option<Stop>> = const { RefCell::new(None) };
+}
+
+/// Claude is going through Needs You because the person has asked for it.
+pub fn is_clearing() -> bool {
+    CLEARING.with_borrow(Option::is_some)
+}
+
+pub fn stop_clearing() {
+    if let Some(stop) = CLEARING.with_borrow(Clone::clone) {
+        std::thread::spawn(move || stop.now());
+    }
+}
+
+/// Has Claude read everything in Needs You that nobody has looked at, and note what is still live. It can sort and do nothing else, and what leaves the Inbox is up
+/// to the person (`clear`). `then` hears how it went: whether all of it is done, or why not.
+pub fn clear_out(then: fn(Result<bool, String>)) {
+    if is_clearing() || !crate::has_accounts() {
+        return;
+    }
+    let mut dir = std::path::PathBuf::new();
+    with_mails(|mails| dir = mails.dir().into());
+    let (stop, app) = (Stop::default(), agents::way());
+    CLEARING.set(Some(stop.clone()));
+    let begun = std::thread::Builder::new().name("clear".into()).spawn(move || {
+        let run = || -> Result<bool, String> {
+            let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
+            let mut left = usize::MAX;
+            for round in 0..ROUNDS {
+                let (unsorted, _) = morning::work(&dir)?;
+                if round > 0 && unsorted == 0 {
+                    return Ok(true);
+                }
+                if unsorted >= left {
+                    // It has read what it could. The rest stays in the list, where the person sees it.
+                    return Ok(false);
+                }
+                left = unsorted;
+                let (mut wrong, mut over) = (None, false);
+                let question = Question { program: program.clone(), at: dir.join("claude"), app: app.clone(), session: None, reach: Reach::Sort, text: morning::clear(round == 0) };
+                claude::ask(&question, &stop, |said| match said {
+                    Said::Wrong(why) => wrong = Some(why),
+                    Said::Done => over = true,
+                    _ => {}
+                });
+                if stop.is_stopped() {
+                    return Ok(false);
+                }
+                match wrong {
+                    Some(why) => return Err(why),
+                    None if !over => return Err("It ended before it was done.".into()),
+                    None => {}
+                }
+            }
+            Ok(false)
+        };
+        let how = run();
+        DispatchQueue::main().exec_async(move || {
+            CLEARING.set(None);
+            then(how);
+        });
+    });
+    if begun.is_err() {
+        CLEARING.set(None);
     }
 }
 

@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 5dce7e95c8950608
+Reviewed: ed68baf0f8b9ad1a
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L58-L68) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting.
+Keep [Reach::has](../../../agent/src/lib.rs#L59-L69) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting.
 
 ## Verification
 
-Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L460-L486) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L487) checks that no other caller sees a title or a guest.
+Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L517-L543) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L544) checks that no other caller sees a title or a guest.

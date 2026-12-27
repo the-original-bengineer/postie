@@ -10,6 +10,7 @@ mod button;
 mod capsule;
 mod card;
 mod claude;
+mod clear;
 mod composer;
 mod crowd;
 mod deed;
@@ -72,6 +73,7 @@ mod sky;
 mod source;
 mod stack;
 mod start;
+mod stead;
 mod strip;
 mod style;
 mod subs;
@@ -249,7 +251,7 @@ impl Window {
     fn settle(&self) {
         self.tell();
         blank::show(&self.list, self.empty());
-        subs::settle();
+        stead::settle();
         self.recall();
     }
 
@@ -353,14 +355,14 @@ impl Window {
         if over {
             self.reader.close(None);
             self.list.back();
-            subs::settle();
+            stead::settle();
         }
         over
     }
 
     /// The list is out of sight while something lies over it, or it would show through where that has nothing drawn yet. The keys stay with it.
     pub fn veil(&self) {
-        let covered = self.panes.kind() == panes::Kind::Off && (self.reader.opened().is_some() || subs::view().is_some_and(|page| !page.isHidden()));
+        let covered = self.panes.kind() == panes::Kind::Off && (self.reader.opened().is_some() || stead::view().is_some_and(|page| !page.isHidden()));
         let light = if covered { 0.0 } else { 1.0 };
         if let Some(scroll) = self.list.enclosingScrollView().filter(|scroll| scroll.alphaValue() != light) {
             scroll.setAlphaValue(light);
@@ -373,7 +375,7 @@ impl Window {
 
     /// Hangs the panes where the settings want them, and shows them as large as they say. Says whether they stand somewhere else now.
     fn arrange(&self) -> bool {
-        let page = subs::view();
+        let page = stead::view();
         let mut of_mail: Vec<&NSView> = vec![&self.reader.scroll];
         of_mail.extend(page.as_deref());
         if panes::kind() != self.panes.kind() {
@@ -392,7 +394,7 @@ impl Window {
         [self.places.enclosingScrollView(), self.list.enclosingScrollView()].into_iter().flatten().for_each(|scroll| panes::enlarge(&scroll));
         reader::all().iter().for_each(|reader| panes::enlarge(&reader.scroll));
         composer::enlarge();
-        subs::enlarge();
+        stead::enlarge();
         shelf::enlarge();
         if moved {
             // Whoever looks now what is in sight sees the panes as they are, and not as they were.
@@ -2011,7 +2013,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -2054,6 +2056,7 @@ pub fn menu() {
                             What::Step(by) | What::Hit(by) => if by < 0 { "chevron.up" } else { "chevron.down" },
                             What::Claude => "sparkles",
                             What::Brief => "sun.horizon",
+                            What::Clear => "sparkles",
                             What::Day => "calendar.day.timeline.left",
                             What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Waits) => "hourglass",

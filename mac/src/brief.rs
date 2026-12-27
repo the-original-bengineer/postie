@@ -443,7 +443,7 @@ pub fn hide(w: &Window) {
             link.invalidate();
         }
     });
-    let page = crate::subs::view();
+    let page = crate::stead::view();
     let mut of_mail: Vec<&NSView> = vec![&w.reader.scroll];
     of_mail.extend(page.as_deref());
     w.panes.cover(None, &of_mail);
