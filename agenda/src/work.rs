@@ -1,5 +1,5 @@
 //! Does what the window wants, one thing after the other, and tells it what is new. Nothing here waits for the window, and the window never waits for this.
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -18,6 +18,12 @@ const EVERY: Duration = Duration::from_secs(300);
 const BACK: u32 = 14 * 86_400;
 const AHEAD: u32 = 42 * 86_400;
 
+#[derive(Debug, Default, PartialEq)]
+pub struct Availability {
+    pub busy: Vec<(u32, u32)>,
+    pub unknown_guests: Vec<String>,
+}
+
 pub enum Ask {
     /// The browser brought this for an account. The person may have wanted to see everybody at their company, and not only their calendar.
     Enter { code: Code, everyone: bool },
@@ -28,10 +34,13 @@ pub enum Ask {
     /// Look at everything now.
     Look,
     Show { account: String, id: String, on: bool },
+    AllowHolds { account: String, calendar: String, on: bool },
     /// Somebody else's calendar, and away with it.
     Add { account: String, address: String, name: String },
     Drop { account: String, address: String },
     Save { wish: Box<Wish>, random: String },
+    DismissCreate(String),
+    UndoCreate(Box<Event>),
     Remove { event: Box<Event>, all: bool },
     /// Puts these times into the calendar without a word for each, for an offer with this number, and says at the end what came of it.
     Hold { offer: u32, wishes: Vec<Option<(Wish, String)>> },
@@ -42,6 +51,7 @@ pub enum Ask {
     Mailed { account: String, uid: String, said: Answer },
     /// When these are busy, for whoever plans something with them.
     Busy { account: String, ids: Vec<String>, from: u32, till: u32, tell: Sender<Vec<(String, Option<Vec<(u32, u32)>>)>> },
+    Availability { guests: Vec<String>, from: u32, till: u32, tell: Sender<Option<Availability>> },
     Forget(String),
     End,
 }
@@ -54,6 +64,7 @@ pub enum Tell {
     Busy(bool),
     /// This was done, in words for the person.
     Done(String),
+    Saved { operation: String, event: Box<Event>, words: String },
     /// For each time of an offer what stands in the calendar now, or nothing where that did not work.
     Held(u32, Vec<Option<Event>>),
     /// The key of an address, to be kept or with nothing in it to be thrown away. Says whether that went well.
@@ -61,7 +72,7 @@ pub enum Tell {
     /// Something did not work: in words, and whether the person was waiting for it.
     Trouble(String, bool),
     /// An event was not saved, so the window with it is needed again.
-    Unsaved(Box<Wish>, String),
+    Unsaved { operation: String, wish: Box<Wish>, why: String },
 }
 
 pub struct Work<T: Fn(Tell)> {
@@ -70,8 +81,8 @@ pub struct Work<T: Fn(Tell)> {
     pub staff: Staff,
     pub dir: PathBuf,
     pub tell: T,
-    /// The versions of events that a change from here has replaced, each by the name of the event and of the version.
-    pub own: HashSet<(String, String)>,
+    /// Consecutive local versions, ending at the last receipt for this account, calendar and event.
+    pub own: HashMap<(String, String, String), Vec<String>>,
 }
 
 impl<T: Fn(Tell)> Work<T> {
@@ -79,6 +90,10 @@ impl<T: Fn(Tell)> Work<T> {
     pub fn run(mut self, asks: &Receiver<Ask>) {
         self.told();
         (self.tell)(Tell::Staff(Arc::new(self.staff.clone()), None));
+        for wish in self.book.pending_creates.values().filter(|wish| self.line.keys.contains_key(&wish.account)) {
+            (self.tell)(Tell::Unsaved { operation: String::new(), wish: Box::new(wish.clone()),
+                why: "An earlier save was interrupted. Save again to check Google for the original event before retrying.".into() });
+        }
         let mut next = Instant::now();
         loop {
             match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -114,16 +129,57 @@ impl<T: Fn(Tell)> Work<T> {
         (self.tell)(Tell::Trouble(trouble.to_string(), waited));
     }
 
-    fn save(&mut self, mut wish: Box<Wish>, random: &str) {
+    fn submit(&mut self, wish: &mut Wish, random: &str) -> Result<Event, Trouble> {
+        if wish.meets && wish.meet_id.is_empty() { wish.meet_id = random.into(); }
+        if wish.old.is_some() {
+            return self.line.save(wish, random);
+        }
+        if wish.create_id.is_empty() {
+            wish.create_id = format!("e{random}");
+            if self.book.pending_creates.contains_key(&wish.create_id) {
+                return Err(Trouble::Other("that event ID is already in use.".into()));
+            }
+        } else {
+            let original = self.book.pending_creates.get(&wish.create_id).ok_or_else(|| Trouble::Other("this save has already been resolved. Check your calendar.".into()))?;
+            if let Some(event) = self.line.created(original)? {
+                if original == wish { return Ok(event); }
+                self.book.pending_creates.remove(&wish.create_id);
+                self.book.put(event.clone());
+                self.kept();
+                if (wish.account.as_str(), wish.calendar.as_str()) != (&event.account, &event.calendar) {
+                    wish.create_id.clear();
+                    wish.meet_id.clear();
+                    return Err(Trouble::Other("the original event was already saved to its first calendar. Saving this card will create another event.".into()));
+                }
+                wish.account.clone_from(&event.account);
+                wish.calendar.clone_from(&event.calendar);
+                wish.old = Some(Box::new(event));
+                wish.create_id.clear();
+                return Err(Trouble::Other("the original event was already saved. Review your changes before updating it.".into()));
+            }
+            if wish.account != original.account || wish.calendar != original.calendar {
+                return Err(Trouble::Other("the earlier save is unresolved. Check the original calendar before starting a new event elsewhere.".into()));
+            }
+        }
+        self.book.pending_creates.insert(wish.create_id.clone(), wish.clone());
+        self.book.save(&self.dir).map_err(|_| Trouble::Other("could not record this calendar request on this Mac. Nothing was sent.".into()))?;
+        self.line.save(wish, random)
+    }
+
+    fn save(&mut self, mut wish: Box<Wish>, operation: String) {
         let same = |one: &&Event, old: &Event| (&one.account, &one.calendar, &one.id) == (&old.account, &old.calendar, &old.id);
         // The person was quicker than Google: this is meant for what their last change has made of the event, and not for what it was before.
-        if let Some(old) = wish.old.as_ref().filter(|old| self.own.contains(&(old.id.clone(), old.etag.clone())))
+        let key = |one: &Event| (one.account.clone(), one.calendar.clone(), one.id.clone());
+        if let Some(old) = wish.old.as_ref()
+            && let Some(versions) = self.own.get(&key(old)).filter(|versions| versions.contains(&old.etag))
             && let Some(new) = self.book.events.iter().find(|one| same(one, old)).cloned()
+            && versions.last() == Some(&new.etag)
         {
             *wish = wish.onto(&new);
         }
-        match self.line.save(&wish, random) {
+        match self.submit(&mut wish, &operation) {
             Ok(event) => {
+                self.book.pending_creates.remove(&wish.create_id);
                 let (old, asked) = (wish.old.as_deref(), event.others().count());
                 let said = match (old, asked) {
                     (None, 0) => "Added to your calendar".into(),
@@ -133,12 +189,17 @@ impl<T: Fn(Tell)> Work<T> {
                     (_, _) => "Event changed, and its guests were told".into(),
                 };
                 if let Some(old) = old.filter(|old| old.etag != event.etag) {
-                    self.own.insert((old.id.clone(), old.etag.clone()));
+                    let versions = self.own.entry(key(old)).or_default();
+                    if versions.last() != Some(&old.etag) {
+                        versions.clear();
+                        versions.push(old.etag.clone());
+                    }
+                    versions.push(event.etag.clone());
                 }
                 let many = !event.series.is_empty() || wish.repeats != crate::Repeat::Never;
-                self.book.put(event);
+                self.book.put(event.clone());
                 self.kept();
-                (self.tell)(Tell::Done(said));
+                (self.tell)(Tell::Saved { operation, event: Box::new(event), words: said });
                 if many {
                     // Google has made one of them for each time.
                     self.look(false);
@@ -152,7 +213,7 @@ impl<T: Fn(Tell)> Work<T> {
                         *wish = wish.onto(&new);
                     }
                 }
-                (self.tell)(Tell::Unsaved(wish, trouble.to_string()));
+                (self.tell)(Tell::Unsaved { operation, wish, why: trouble.to_string() });
             }
         }
     }
@@ -175,7 +236,7 @@ impl<T: Fn(Tell)> Work<T> {
             },
             Ask::Everyone { account, waited } => self.everyone(&account, waited),
             Ask::See(from, till) => {
-                if from < self.book.from || till > self.book.till {
+                if from < self.book.from || till > self.book.till || self.book.busy(from, till).is_none() {
                     // Around where the person looks, and with what they saw before when that is near.
                     let (from, till) = (from.saturating_sub(BACK), till.saturating_add(BACK));
                     let near = from < self.book.till && till > self.book.from && till.max(self.book.till) - from.min(self.book.from) < 190 * 86_400;
@@ -217,11 +278,45 @@ impl<T: Fn(Tell)> Work<T> {
                 self.book.list(&account, listed);
                 self.kept();
             }
-            Ask::Save { wish, random } => self.save(wish, &random),
+            Ask::AllowHolds { account, calendar, on } => {
+                let before = self.book.hold_calendars.clone();
+                if !on {
+                    self.book.hold_calendars.remove(&account);
+                } else if self.book.primary(&account).is_some_and(|one| one.account == account && one.id == calendar) {
+                    self.book.hold_calendars.insert(account, calendar);
+                } else {
+                    return (self.tell)(Tell::Trouble("That primary calendar is unavailable. No holds were enabled.".into(), true));
+                }
+                if let Err(error) = self.book.save(&self.dir) {
+                    self.book.hold_calendars = before;
+                    (self.tell)(Tell::Trouble(format!("Could not save the calendar permission for holds. {error}"), true));
+                }
+                self.told();
+            }
+            Ask::Save { wish, random } => self.save(wish, random),
+            Ask::DismissCreate(id) => {
+                self.book.pending_creates.remove(&id);
+                self.kept();
+            }
+            Ask::UndoCreate(event) => {
+                if event.is_mine && !event.id.is_empty() && !event.etag.is_empty() && event.others().next().is_none()
+                    && self.book.events.iter().any(|now| now == event.as_ref()) {
+                    self.do_it(Ask::Remove { event, all: false });
+                } else {
+                    (self.tell)(Tell::Trouble("This event changed. It was left in your calendar.".into(), true));
+                }
+            }
             Ask::Hold { offer, wishes } => {
                 let mut held = vec![];
                 for one in wishes {
-                    let event = one.and_then(|(wish, random)| self.line.save(&wish, &random).ok());
+                    let event = one.and_then(|(wish, random)| {
+                        let primary = self.book.hold_calendar(&wish.account)?;
+                        if primary.id != wish.calendar || primary.account != wish.account || !wish.guests.is_empty() || wish.old.is_some() || wish.meets
+                            || wish.title != crate::HOLD_TITLE || !wish.about.is_empty() || !wish.place.is_empty() || wish.repeats != crate::Repeat::Never
+                            || self.line.keys.iter().any(|(account, key)| !key.is_empty() && !self.book.accounts().contains(account))
+                            || !self.book.busy(wish.start, wish.end)?.is_empty() { return None; }
+                        self.line.save(&wish, &random).ok()
+                    });
                     event.iter().for_each(|event| self.book.put(event.clone()));
                     held.push(event);
                 }
@@ -273,7 +368,11 @@ impl<T: Fn(Tell)> Work<T> {
                 let mut busy = self.line.busy(&account, &ids, from, till).unwrap_or_default();
                 let _ = tell.send(ids.into_iter().map(|id| { let times = busy.remove(&id).flatten(); (id, times) }).collect());
             }
+            Ask::Availability { guests, from, till, tell } => {
+                _ = tell.send(self.availability(from, till, &guests));
+            }
             Ask::Forget(account) => {
+                self.own.retain(|(owner, _, _), _| owner != &account);
                 self.line.keys.remove(&account);
                 self.book.forget(&account);
                 self.staff.forget(&account);
@@ -310,6 +409,41 @@ impl<T: Fn(Tell)> Work<T> {
         (self.tell)(Tell::Staff(Arc::new(self.staff.clone()), waited.then(|| account.into())));
     }
 
+    /// Every connected account must be known. A guest who declines to share is a separate warning.
+    fn availability(&mut self, from: u32, till: u32, guests: &[String]) -> Option<Availability> {
+        let accounts = self.book.accounts();
+        if from >= till || !self.book.incomplete.is_empty() || !self.book.locked.is_empty()
+            || self.line.keys.iter().any(|(account, key)| !key.is_empty() && !accounts.contains(account))
+            || accounts.iter().any(|account| self.line.keys.get(account).is_none_or(String::is_empty)) {
+            return None;
+        }
+        let first = accounts.first()?;
+        let mut busy = match self.book.busy(from, till) {
+            Some(busy) => busy,
+            None => {
+                let mut busy = vec![];
+                for account in &accounts {
+                    let ids: Vec<_> = self.book.own_calendars().filter(|one| &one.account == account).map(|one| one.id.clone()).collect();
+                    if ids.is_empty() { return None; }
+                    let mut answer = self.line.busy(account, &ids, from, till).ok()?;
+                    for id in ids {
+                        busy.extend(answer.remove(&id)??);
+                    }
+                }
+                busy
+            }
+        };
+        let mut known = self.line.busy(first, guests, from, till).unwrap_or_default();
+        let mut unknown_guests = vec![];
+        for guest in guests {
+            match known.remove(guest).flatten() {
+                Some(times) => busy.extend(times),
+                None => unknown_guests.push(guest.clone()),
+            }
+        }
+        Some(Availability { busy, unknown_guests })
+    }
+
     /// Asks Google for everything.
     fn look(&mut self, waited: bool) {
         let accounts: Vec<String> = self.line.keys.iter().filter(|(_, key)| !key.is_empty()).map(|(account, _)| account.clone()).collect();
@@ -323,8 +457,14 @@ impl<T: Fn(Tell)> Work<T> {
         (self.tell)(Tell::Busy(true));
         for account in accounts {
             match self.line.calendars(&account) {
-                Ok(listed) => self.book.list(&account, listed),
-                Err(trouble) => self.trouble(&trouble, waited),
+                Ok(listed) => {
+                    self.book.incomplete.remove(&account);
+                    self.book.list(&account, listed);
+                }
+                Err(trouble) => {
+                    self.book.incomplete.insert(account.clone());
+                    self.trouble(&trouble, waited);
+                }
             }
         }
         self.fetch(waited);
@@ -334,6 +474,8 @@ impl<T: Fn(Tell)> Work<T> {
     }
 
     fn fetch(&mut self, waited: bool) {
+        // A partial response may leave later calendars unqueried. Retain events for display only.
+        self.book.coverage.clear();
         for calendar in self.book.calendars.clone() {
             // Those that nobody looks at wait until somebody does, but what makes the person busy is always known.
             if (calendar.shown || calendar.is_main) && !self.fetch_one(&calendar, waited) {
@@ -345,6 +487,7 @@ impl<T: Fn(Tell)> Work<T> {
 
     /// Says no when it makes no sense to go on with the others.
     fn fetch_one(&mut self, calendar: &Calendar, waited: bool) -> bool {
+        if let Some(ranges) = self.book.coverage.get_mut(&calendar.account) { ranges.remove(&calendar.id); }
         let said = self.line.events(calendar, self.book.from, self.book.till);
         let trouble = match said {
             Ok(events) => {

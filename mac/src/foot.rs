@@ -139,6 +139,10 @@ impl Foot {
 fn said(all: &[Unsent]) -> (String, bool) {
     let count = |draft: bool| all.iter().filter(|one| one.stuck && one.draft == draft).count();
     let words = |n: usize, one: &str, many: &str, rest: &str| if n == 1 { format!("1 {one} {rest}") } else { format!("{n} {many} {rest}") };
+    let uncertain = all.iter().filter(|one| one.uncertain).count();
+    if uncertain > 0 {
+        return (words(uncertain, "delivery", "deliveries", "unconfirmed"), true);
+    }
     match (count(false), count(true)) {
         (0, 0) => (words(all.len(), "message", "messages", "waiting to send"), false),
         (0, drafts) => (words(drafts, "draft", "drafts", "not saved"), true),
@@ -157,8 +161,9 @@ mod tests {
 
     #[test]
     fn what_needs_the_person_is_said_before_what_only_waits() {
-        let one = |stuck, draft| Unsent { id: 1, account: 1, marker: String::new(), to: String::new(), subject: String::new(), stuck, draft, why: String::new() };
+        let one = |stuck, draft| Unsent { id: 1, account: 1, marker: String::new(), to: String::new(), subject: String::new(), stuck, draft, why: String::new(), uncertain: false };
         let says = |all: &[Unsent]| said(all);
+        assert_eq!(says(&[Unsent { uncertain: true, ..one(true, false) }]), ("1 delivery unconfirmed".into(), true));
         assert_eq!(says(&[one(false, false)]), ("1 message waiting to send".into(), false));
         assert_eq!(says(&[one(false, false), one(false, false)]), ("2 messages waiting to send".into(), false));
         assert_eq!(says(&[one(true, false), one(false, false)]), ("1 message not sent".into(), true));

@@ -35,6 +35,7 @@ pub enum Trouble {
     Closed,
     /// The calendar or the event is not there, or not for this person.
     Gone,
+    Deleted,
     /// Somebody else has changed it since.
     Changed,
     Other(String),
@@ -47,7 +48,7 @@ impl std::fmt::Display for Trouble {
             Self::SignIn(address) => write!(out, "Google wants you to connect the calendar of {address} again."),
             Self::Off => write!(out, "The Google Calendar API is not turned on in your Google project yet. Turn it on there, wait a minute, and try again."),
             Self::Closed => write!(out, "You have not allowed this on Google\u{2019}s page yet."),
-            Self::Gone => write!(out, "It is not there any more, or it is not shared with you."),
+            Self::Gone | Self::Deleted => write!(out, "It is not there any more, or it is not shared with you."),
             Self::Changed => write!(out, "Somebody has changed this event in the meantime. What you changed is filled in again, so look at it and save once more."),
             Self::Other(why) => write!(out, "Google said no: {why}"),
         }
@@ -174,6 +175,9 @@ pub fn body(wish: &Wish, zone: &str, random: &str) -> Value {
         (start[other], end[other]) = (Value::Null, Value::Null);
     }
     let mut body = json!({ "summary": wish.title.trim(), "start": start, "end": end });
+    if old.is_none() {
+        body["id"] = if wish.create_id.is_empty() { format!("e{random}") } else { wish.create_id.clone() }.into();
+    }
     if old.is_none_or(|old| old.place != wish.place) {
         body["location"] = wish.place.trim().into();
     }
@@ -201,7 +205,8 @@ pub fn body(wish: &Wish, zone: &str, random: &str) -> Value {
     }
     let had = old.is_some_and(|old| old.call.starts_with("https://meet.google.com/"));
     if wish.meets && !had && old.is_none_or(|old| old.call.is_empty()) {
-        body["conferenceData"] = json!({ "createRequest": { "requestId": random, "conferenceSolutionKey": { "type": "hangoutsMeet" } } });
+        let request = if wish.meet_id.is_empty() { random } else { &wish.meet_id };
+        body["conferenceData"] = json!({ "createRequest": { "requestId": request, "conferenceSolutionKey": { "type": "hangoutsMeet" } } });
     } else if !wish.meets && had {
         body["conferenceData"] = Value::Null;
     }
@@ -291,7 +296,8 @@ impl Line {
                 403 if reason().contains("accessNotConfigured") || reason().contains("SERVICE_DISABLED") => return Err(Trouble::Off),
                 403 if reason().contains("SCOPE_INSUFFICIENT") || reason().contains("insufficientPermissions") => return Err(Trouble::Closed),
                 403 | 429 if code == 429 || reason().contains("ateLimitExceeded") => std::thread::sleep(Duration::from_millis(400 << n)),
-                404 | 410 => return Err(Trouble::Gone),
+                404 => return Err(Trouble::Gone),
+                410 => return Err(Trouble::Deleted),
                 412 => return Err(Trouble::Changed),
                 500..=599 if method == Method::Get => std::thread::sleep(Duration::from_millis(400 << n)),
                 _ => return Err(Trouble::Other(why(&said))),
@@ -305,7 +311,8 @@ impl Line {
         let (mut all, mut page) = (vec![], String::new());
         loop {
             let said = self.ask(account, Method::Get, &format!("/users/me/calendarList?maxResults=250{page}"), None, vec![])?;
-            for one in said["items"].as_array().into_iter().flatten() {
+            for one in said["items"].as_array().ok_or_else(|| Trouble::Other("The calendar list was incomplete.".into()))? {
+                if text(&one["id"]).is_empty() { return Err(Trouble::Other("A calendar had no identifier.".into())); }
                 let role = one["accessRole"].as_str().unwrap_or_default();
                 all.push(Calendar {
                     account: account.into(), id: text(&one["id"]), name: Some(text(&one["summaryOverride"])).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&one["summary"])),
@@ -345,10 +352,15 @@ impl Line {
             let path = format!("/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}{page}", escape(&calendar.id), escape(&written(from)), escape(&written(till)));
             let said = match self.ask(&calendar.account, Method::Get, &path, None, vec![]) {
                 // A colleague may show less than an event.
-                Err(Trouble::Gone | Trouble::Other(_)) if calendar.is_guest => return self.veiled(calendar, from, till),
+                Err(Trouble::Gone | Trouble::Deleted | Trouble::Other(_)) if calendar.is_guest => return self.veiled(calendar, from, till),
                 said => said?,
             };
-            all.extend(said["items"].as_array().into_iter().flatten().filter_map(|one| event(calendar, one)));
+            let incomplete = || Trouble::Other("The calendar response was incomplete.".into());
+            for one in said["items"].as_array().ok_or_else(incomplete)? {
+                if one["status"] == "cancelled" { continue; }
+                let event = event(calendar, one).filter(|one| one.start < one.end && !one.id.is_empty()).ok_or_else(incomplete)?;
+                all.push(event);
+            }
             match said["nextPageToken"].as_str() {
                 Some(next) => page = format!("&pageToken={}", escape(next)),
                 None => return Ok(all),
@@ -371,11 +383,26 @@ impl Line {
             let said = self.ask(account, Method::Post, "/freeBusy", Some(&json!({ "timeMin": written(from), "timeMax": written(till), "items": items })), vec![])?;
             for id in some {
                 let one = &said["calendars"][id];
-                let times = one["busy"].as_array().filter(|_| one["errors"].as_array().is_none_or(Vec::is_empty));
-                all.insert(id.clone(), times.map(|times| times.iter().filter_map(|time| Some((moment(time["start"].as_str()?)?, moment(time["end"].as_str()?)?))).collect()));
+                let times = one["busy"].as_array().filter(|_| one["errors"].is_null() || one["errors"].as_array().is_some_and(Vec::is_empty));
+                all.insert(id.clone(), times.and_then(|times| times.iter().map(|time| {
+                    let (start, end) = (moment(time["start"].as_str()?)?, moment(time["end"].as_str()?)?);
+                    (start < end).then_some((start, end))
+                }).collect()));
             }
         }
         Ok(all)
+    }
+
+    /// Only a missing ID permits another POST. A deleted event, an unreadable reply or a different ID does not.
+    pub fn created(&mut self, wish: &Wish) -> Result<Option<Event>> {
+        let path = format!("/calendars/{}/events/{}", escape(&wish.calendar), escape(&wish.create_id));
+        let said = match self.ask(&wish.account, Method::Get, &path, None, vec![]) {
+            Err(Trouble::Gone) => return Ok(None),
+            other => other?,
+        };
+        let calendar = Calendar { account: wish.account.clone(), id: wish.calendar.clone(), may_write: true, ..Calendar::default() };
+        event(&calendar, &said).filter(|one| one.id == wish.create_id && !one.etag.is_empty()).map(Some)
+            .ok_or_else(|| Trouble::Other("the original event could not be verified. No invitation was resent.".into()))
     }
 
     /// Puts it into the calendar, or changes what stands there. The guests hear of it from Google.
@@ -386,19 +413,29 @@ impl Line {
         let said = match &wish.old {
             None => self.ask(&wish.account, Method::Post, &format!("/calendars/{}/events?{how}", escape(&wish.calendar)), Some(&body), vec![])?,
             Some(old) => {
-                let more = Some(("If-Match", old.etag.clone())).filter(|one| !one.1.is_empty()).into_iter().collect();
+                if old.account != wish.account || old.calendar != wish.calendar || old.id.is_empty() || old.etag.is_empty() {
+                    return Err(Trouble::Changed);
+                }
+                let more = vec![("If-Match", old.etag.clone())];
                 self.ask(&old.account, Method::Patch, &format!("/calendars/{}/events/{}?{how}", escape(&old.calendar), escape(&old.id)), Some(&body), more)?
             }
         };
-        event(&calendar, &said).ok_or_else(|| Trouble::Other("the answer could not be read. Look into the calendar.".into()))
+        let expected = wish.old.as_ref().map_or_else(|| text(&body["id"]), |one| one.id.clone());
+        event(&calendar, &said).filter(|one| one.id == expected && !one.etag.is_empty())
+            .ok_or_else(|| Trouble::Other("the saved event could not be verified. Check your calendar before trying again.".into()))
     }
 
     /// Takes it out, and with `all` every one of its series. The guests hear that it does not take place.
     pub fn remove(&mut self, event: &Event, all: bool) -> Result<()> {
         let id = if all && !event.series.is_empty() { &event.series } else { &event.id };
-        match self.ask(&event.account, Method::Delete, &format!("/calendars/{}/events/{}?sendUpdates=all", escape(&event.calendar), escape(id)), None, vec![]) {
+        let path = format!("/calendars/{}/events/{}", escape(&event.calendar), escape(id));
+        let version = if id == &event.id { event.etag.clone() } else {
+            text(&self.ask(&event.account, Method::Get, &path, None, vec![])?["etag"])
+        };
+        if id.is_empty() || version.is_empty() { return Err(Trouble::Changed); }
+        match self.ask(&event.account, Method::Delete, &format!("{path}?sendUpdates=all"), None, vec![("If-Match", version)]) {
             // It is gone, which is what was wanted.
-            Ok(_) | Err(Trouble::Gone) => Ok(()),
+            Ok(_) | Err(Trouble::Gone | Trouble::Deleted) => Ok(()),
             Err(trouble) => Err(trouble),
         }
     }

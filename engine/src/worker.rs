@@ -20,7 +20,7 @@ use crate::invite::Said;
 use crate::index::{DRAFT, GONE, INBOX, LIST, Mail, SENT, SPAM, TRASH, UNREAD};
 use crate::message::{Message, attached, number};
 use crate::microsoft::{self, Microsoft, Way};
-use crate::outbox::{Post, Written};
+use crate::outbox::{DraftRevision, Post, Written};
 use crate::people::addresses;
 use crate::query::{self, Context};
 use crate::rule::Rule;
@@ -88,6 +88,8 @@ pub enum Event {
     Online(bool),
     /// The person does something with these mails.
     Act(Vec<u32>, Action),
+    /// A receipt belongs to this command alone. Passing a queue barrier does not imply success.
+    Assistant(Assistant, Box<dyn FnOnce(Receipt) + Send>),
     /// Takes the last of these back.
     Undo,
     /// What the person does next with some mails has this number.
@@ -161,6 +163,24 @@ pub struct Paper {
     pub from: Option<u32>,
     /// When the person wants to be told if nobody has answered, in seconds since 1970. 0 for not.
     pub remind: u32,
+}
+
+pub enum Assistant {
+    Act { mails: Vec<u32>, action: Action, name: u32 },
+    Undo(u32),
+    Draft { paper: Paper, expected: Option<DraftRevision>, automatic: bool },
+    Remove(DraftRevision),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Receipt {
+    Applied,
+    Saved(DraftRevision),
+    Unchanged,
+    Partial,
+    Expired,
+    Rejected,
+    Unknown,
 }
 
 /// Takes the mail, or nothing if it cannot be had now.
@@ -541,10 +561,14 @@ impl Worker {
         if let Some(n) = self.each.iter().position(|own| own.account.address == address) {
             return Ok(&mut self.each[n]);
         }
-        let id = self.each.iter().map(|own| own.account.id).max().unwrap_or(0).max(self.last) + 1;
+        let mut id = self.each.iter().map(|own| own.account.id).max().unwrap_or(0).max(self.last);
+        // Never reuse a journal left by a previously disconnected account.
+        loop {
+            id = id.checked_add(1).ok_or("No free account number remains.")?;
+            let path = self.books(id);
+            if !path.try_exists()? && !path.with_extension("db-wal").try_exists()? && !path.with_extension("db-shm").try_exists()? { break; }
+        }
         let account = Account { id, name: address.into(), address: address.into(), color: COLORS[self.each.len() % COLORS.len()], service: service.into() };
-        // What an earlier account with this number knew of its folders is not true for this one.
-        self.drop_books(id);
         self.store.add_account(&account)?;
         let own = self.own(account);
         own.next = 0;
@@ -986,6 +1010,11 @@ impl Worker {
                 }
                 self.poke();
             }
+            Event::Assistant(command, reply) => {
+                let result = self.assistant(command, now);
+                reply(result.as_ref().cloned().unwrap_or(Receipt::Unknown));
+                result?;
+            }
             Event::Name(name) => self.name = name,
             Event::Act(mails, action) => {
                 let (changed, undo) = self.store.act(&mails, action, now)?;
@@ -1005,13 +1034,7 @@ impl Worker {
                     _ => self.undo.len().checked_sub(1).filter(|_| self.fresh),
                 };
                 if let Some(n) = which {
-                    let (_, undo) = self.undo.remove(n);
-                    self.fresh &= n < self.undo.len();
-                    let (changed, late) = self.store.undo(&undo, now)?;
-                    self.acted(changed, false);
-                    if late {
-                        self.trouble("The draft has been deleted and cannot be brought back any more.".into());
-                    }
+                    self.unwind(n, now)?;
                 }
             }
             Event::Write(paper, after) => {
@@ -1189,7 +1212,7 @@ impl Worker {
                 match self.store.forget(id)? {
                     None => (self.around.tell)(Tell::Trouble(format!("{address} was not removed, because a mail written there has not reached {service} yet. Look among its drafts, and try again when it is there."))),
                     Some(gone) => {
-                        self.each.remove(n);
+                        if let Some(office) = self.each.remove(n).office { office.end(); }
                         self.drop_books(id);
                         // An answer to the old account that is still on its way must not reach a new one.
                         self.last = self.last.max(id);
@@ -1425,13 +1448,79 @@ impl Worker {
         whose.iter().any(|(who, since)| mail.date >= *since && fits(who, &address))
     }
 
+    fn unwind(&mut self, n: usize, now: i64) -> Result<Receipt> {
+        let (changed, late, skipped) = self.store.undo_checked(&self.undo[n].1, now)?;
+        self.undo.remove(n);
+        self.fresh &= n < self.undo.len();
+        if late {
+            self.trouble("The draft has been deleted and cannot be brought back any more.".into());
+        }
+        if changed.is_empty() { return Ok(Receipt::Expired); }
+        self.acted(changed, false);
+        Ok(if late || skipped { Receipt::Partial } else { Receipt::Applied })
+    }
+
+    fn assistant(&mut self, command: Assistant, now: i64) -> Result<Receipt> {
+        match command {
+            Assistant::Act { mails, action, name } => {
+                if matches!(action, Action::Trash | Action::Spam) || (action != Action::Read && name == 0) {
+                    return Ok(Receipt::Rejected);
+                }
+                for &id in &mails {
+                    let Ok(one) = self.store.mail(id) else { return Ok(Receipt::Rejected) };
+                    if one.flags & (GONE | TRASH | SPAM | DRAFT) != 0 || !self.each.iter().any(|a| a.account.id == one.account) {
+                        return Ok(Receipt::Rejected);
+                    }
+                }
+                let (changed, undo) = self.store.act(&mails, action, now)?;
+                if changed.is_empty() { return Ok(Receipt::Unchanged); }
+                let read = action == Action::Read;
+                if !read && !undo.is_empty() {
+                    self.did_as(name, undo);
+                }
+                self.acted(changed, read);
+                Ok(Receipt::Applied)
+            }
+            Assistant::Undo(name) => {
+                let Some(n) = self.undo.iter().position(|one| name != 0 && one.0 == name) else { return Ok(Receipt::Expired) };
+                self.unwind(n, now)
+            }
+            Assistant::Draft { paper, expected, automatic } => {
+                let Paper { account, marker, raw, thread, old, from, remind } = paper;
+                if !self.each.iter().any(|a| a.account.id == account) || self.gone.contains(&(account, marker.clone()))
+                    || expected.as_ref().map(|old| old.mail) != from || old != expected.is_some() {
+                    return Ok(Receipt::Rejected);
+                }
+                let written = Written { account, marker: &marker, raw: &raw, thread, old, remind };
+                let Some((saved, changed)) = self.store.save_assistant_draft(&written, expected.as_ref(), automatic, now)? else {
+                    return Ok(Receipt::Rejected);
+                };
+                self.acted(changed, false);
+                self.hurry(Some(account));
+                self.feed()?;
+                Ok(Receipt::Saved(saved))
+            }
+            Assistant::Remove(old) => {
+                if !self.each.iter().any(|a| a.account.id == old.account) { return Ok(Receipt::Rejected); }
+                let Some(changed) = self.store.remove_assistant_draft(&old, now)? else { return Ok(Receipt::Expired) };
+                self.gone.insert((old.account, old.marker));
+                self.acted(changed, false);
+                self.hurry(Some(old.account));
+                Ok(Receipt::Applied)
+            }
+        }
+    }
+
     /// Notes how to take back what was just done. What changed nothing cannot be taken back, and its number is used up.
     fn did(&mut self, changed: &[Mail], undo: Undo) {
-        const KEPT: usize = 20;
         let name = std::mem::take(&mut self.name);
-        if changed.is_empty() {
-            return;
+        if !changed.is_empty() {
+            self.did_as(name, undo);
         }
+    }
+
+    fn did_as(&mut self, name: u32, undo: Undo) {
+        const KEPT: usize = 20;
         if self.undo.len() == KEPT {
             self.undo.remove(0);
         }
@@ -1491,6 +1580,14 @@ impl Worker {
     /// An address with a password, or at Microsoft, has shown that it works.
     fn joined(&mut self, address: &str, pass: Pass, token: Option<(String, i64)>) -> Result<()> {
         let address = &*self.as_here(address);
+        if let Some(own) = self.each.iter_mut().find(|own| own.account.address == address)
+            && own.pass.as_ref().is_some_and(|had| had.service != pass.service) {
+            // The next service numbers mail differently. Keep the same mailbox's sending journal.
+            let id = own.account.id;
+            if let Some(office) = own.office.take() { office.end(); }
+            own.sync.again();
+            crate::imap::books::Books::reset_folders(&self.books(id), now())?;
+        }
         self.keep(address, pass.text());
         let own = self.account(address, &pass.service.name)?;
         let id = own.account.id;
@@ -1499,13 +1596,6 @@ impl Worker {
             own.account.service.clone_from(&pass.service.name);
             self.store.set_service(id, &pass.service.name)?;
             self.tell_accounts();
-        }
-        let Some(own) = self.each.iter_mut().find(|own| own.account.id == id) else { return Ok(()) };
-        if own.pass.as_ref().is_some_and(|had| had.service != pass.service) {
-            // Whatever still waits there is asked anew at the other one, which numbers its mails in its own way.
-            own.office = None;
-            own.sync.again();
-            self.drop_books(id);
         }
         let Some(own) = self.each.iter_mut().find(|own| own.account.id == id) else { return Ok(()) };
         (own.key, own.refused, own.troubles) = (pass.text(), (0, 0), 0);

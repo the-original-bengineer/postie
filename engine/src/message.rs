@@ -240,6 +240,15 @@ pub struct Attached {
 }
 
 impl Message<'_> {
+    /// Delivery recovery needs one unambiguous top-level Message-ID.
+    pub(crate) fn has_marker(&self, marker: &str) -> bool {
+        let mut ids = self.payload.headers.iter().filter(|h| h.name.eq_ignore_ascii_case("Message-ID"));
+        let Some(id) = ids.next() else { return false };
+        let id = id.value.trim();
+        let bare = id.strip_prefix('<').and_then(|s| s.strip_suffix('>')).unwrap_or(id);
+        !marker.is_empty() && bare == marker && ids.next().is_none()
+    }
+
     /// What an answer or a forwarded copy has to know about this mail.
     pub fn origin(&self) -> Origin {
         let line = |name: &str| words(self.payload.header(name));

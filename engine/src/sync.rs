@@ -401,10 +401,17 @@ impl Sync {
             return Ok(Some(self.call(Job::Labels, 1.0, Method::Get, "labels".into(), None)));
         }
         let due = self.due(now);
-        let doubtful = store.step(|step| changes::doubtful(step, self.account, due))?;
-        if let Some((mail, gmail)) = doubtful.into_iter().find(|(mail, _)| !self.busy.contains(mail) && self.failed.get(&About::Change(*mail)).is_none_or(|(_, until)| *until == 0)) {
+        let doubtful = store.step(|step| {
+            let next = changes::doubtful(step, self.account, due)?.into_iter().find(|(mail, _)| !self.busy.contains(mail)
+                && self.failed.get(&About::Change(*mail)).is_none_or(|(_, until)| *until == 0));
+            let Some((mail, gmail)) = next else { return Ok(None) };
+            // Gmail's minimal response can omit the history needed to check whether these labels are current.
+            let how = if changes::has_folders(step, self.account)? { "minimal" } else { "metadata&fields=id,threadId,labelIds,historyId" };
+            Ok(Some((mail, gmail, how)))
+        })?;
+        if let Some((mail, gmail, how)) = doubtful {
             self.busy.insert(mail);
-            return Ok(Some(self.call(Job::Look(mail), 20.0, Method::Get, format!("messages/{gmail:x}?format=minimal"), None)));
+            return Ok(Some(self.call(Job::Look(mail), 20.0, Method::Get, format!("messages/{gmail:x}?format={how}"), None)));
         }
         if listing.is_none() && now >= checked {
             store.step(|step| step.execute("UPDATE accounts SET listing = ? WHERE id = ?", params![COMPARE, self.account]).map(|_| ()))?;

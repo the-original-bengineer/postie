@@ -265,7 +265,11 @@ fn hours() -> (u32, u32) {
 
 /// The next time after `now` that suits the person, for so many minutes.
 fn soon(now: u32, minutes: u32) -> (u32, u32) {
-    let from = grid::next(now, &planner::book().busy(now, now + 14 * 86_400).unwrap_or_default(), minutes, hours());
+    let from = match planner::book().busy(now, now + 14 * 86_400) {
+        Some(times) => grid::next(now, &times, minutes, hours()),
+        // The editor still needs a starting value. It will show that this time is unverified.
+        None => (now + 60).next_multiple_of(1800),
+    };
     (from, from + minutes * 60)
 }
 
@@ -384,6 +388,11 @@ fn haunt() {
     }));
 }
 
+/// Trial only: identify the event editor even when another app has keyboard focus.
+pub fn is_it(window: &NSWindow) -> bool {
+    OPEN.with_borrow(|open| open.last().is_some_and(|plan| std::ptr::eq(&*plan.window, window)))
+}
+
 /// Trial only: types this into the line of the card in front.
 pub fn type_in(words: &str) {
     let plan = OPEN.with_borrow(|open| open.last().cloned());
@@ -403,6 +412,11 @@ pub fn shut() {
 pub fn open_again(wish: Wish) {
     show(wish, false, None);
     OPEN.with_borrow(|open| if let Some(plan) = open.last() { plan.is_unsaved.set(true) });
+}
+
+pub fn refreshed() {
+    let cards = OPEN.with_borrow(Clone::clone);
+    for card in cards { card.show(); }
 }
 
 fn show(wish: Wish, by_claude: bool, at: Option<NSRect>) {
@@ -892,9 +906,14 @@ impl Plan {
 
     /// Everybody who should come, the person first, each with when they are busy. `None` for whom that is not known yet.
     fn everybody(&self) -> Vec<(String, String, Option<Busy>)> {
-        let (known, book, old) = (self.known.borrow(), planner::book(), self.first.old.as_ref().map(|old| old.id.clone()).unwrap_or_default());
-        let mine = book.taken(known.from, known.till).filter(|one| one.id != old).map(|one| (one.start, one.end)).collect();
-        let mut all = vec![("You".to_string(), String::new(), Some(Some(mine)))];
+        let (known, book, old) = (self.known.borrow(), planner::book(), self.first.old.as_deref());
+        let mine = book.busy(known.from, known.till).map(|times| match old {
+            None => times,
+            Some(old) => book.taken(known.from, known.till)
+                .filter(|one| (&one.account, &one.calendar, &one.id) != (&old.account, &old.calendar, &old.id))
+                .map(|one| (one.start, one.end)).collect(),
+        });
+        let mut all = vec![("You".to_string(), String::new(), Some(mine))];
         all.extend(self.wish.borrow().invited().into_iter().map(|(name, address)| {
             let busy = known.all.get(&address.to_lowercase()).cloned();
             (if name.is_empty() { address.clone() } else { name }, address, busy)
@@ -908,7 +927,7 @@ impl Plan {
         self.rows(&all, (start, end, whole));
         let busy: Option<Vec<(String, Busy)>> = all.iter().map(|(name, _, busy)| Some((name.clone(), busy.clone()?))).collect();
         let mut times = vec![];
-        if let Some(busy) = busy.filter(|_| !whole && end > start) {
+        if let Some(busy) = busy.filter(|all| !whole && end > start && all.first().is_some_and(|one| one.1.is_some())) {
             let known = self.known.borrow();
             let taken: Vec<(u32, u32)> = busy.iter().flat_map(|one| one.1.iter().flatten().copied()).collect();
             if all.len() > 1 || taken.iter().any(|(from, till)| *from < end && *till > start) {
@@ -928,6 +947,7 @@ impl Plan {
         let known: Option<Vec<(String, Busy)>> = all.iter().map(|(name, _, busy)| Some((name.clone(), busy.clone()?))).collect();
         let (says, is_free) = match known {
             _ if whole || end <= start => (String::new(), true),
+            _ if all.first().is_some_and(|one| one.2 == Some(None)) => ("Your availability is unknown".into(), false),
             Some(known) => suits(&known, start, end),
             None if crate::is_offline() => ("You are offline".into(), true),
             None => ("Looking\u{2026}".into(), true),
@@ -1118,7 +1138,12 @@ impl Plan {
             return self.close();
         }
         let id = self.id;
-        crate::ask("Close without saving?", "Nothing was sent, and what you changed here is lost.", &["Close".into()], move |_| with(id, Plan::close));
+        let pending = self.wish.borrow().create_id.clone();
+        let words = if pending.is_empty() { "What you changed here is lost." } else { "Google may already have saved this event. Closing discards the pending request on this Mac." };
+        crate::ask("Close without saving?", words, &["Close".into()], move |_| with(id, |plan| {
+            if !pending.is_empty() { planner::ask(agenda::work::Ask::DismissCreate(pending.clone())); }
+            plan.close();
+        }));
     }
 
     fn send(&self) {

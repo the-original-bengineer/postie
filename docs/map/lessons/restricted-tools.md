@@ -2,8 +2,8 @@
 type: lesson
 universe: live
 status: verified
-verified: 2026-12-27
-revision: 8b991fc
+verified: 2026-12-28
+revision: main
 kinds: [assistant, permission, job, api]
 applies: [agent/src/lib.rs, agent/src/brief.rs, agent/src/claude.rs, agent/src/tools.rs, agent/src/talk.rs, agent/src/morning.rs, mac/src/claude.rs]
 regression: agent/tests/whole.rs
@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 1fd84d1400bf41a9
+Reviewed: 4e8413b087e0619b
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L89-L99) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting.
+Keep [Reach::has](../../../agent/src/lib.rs#L102-L118) aligned with [Line::may](../../../agent/src/talk.rs#L84-L104). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting.
 
 ## Verification
 
-Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L674-L709) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L710) checks that no other caller sees a title or a guest.
+Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L748-L786) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L788) checks that no other caller sees a title or a guest.

@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn a_download_goes_on_and_a_broken_one_is_thrown_away() {
         let dir = own("load");
-        let bytes: Vec<u8> = (0..3_000_000u32).map(|n| (n * n >> 7) as u8).collect();
+        let bytes: Vec<u8> = (0..3_000_000u32).map(|n| (n.wrapping_mul(n) >> 7) as u8).collect();
         std::fs::write(dir.join("there"), &bytes).unwrap();
         let hash = sha256(&dir.join("there"), &AtomicBool::new(false)).unwrap();
         let mut one = Piece { url: leaked(format!("file://{}", dir.join("there").display())), name: "one", size: bytes.len() as u64, sha256: leaked(hash) };

@@ -15,7 +15,8 @@ use engine::place::Folder;
 use engine::rich::{self, Line, Look, Piece};
 use engine::store::{Account, Head, Store};
 use engine::when;
-use engine::worker::Paper;
+use engine::outbox::DraftRevision;
+use engine::worker::{Paper, Receipt};
 use serde_json::{Map, Value, json};
 
 use crate::brief::{self, Brief, Fact};
@@ -127,6 +128,7 @@ impl Desk {
             Value::Object(given) => given,
             _ => return Err("This needs its arguments by name.".into()),
         };
+        let _snapshot = self.store.assistant_snapshot().map_err(broken)?;
         match tool {
             "list_accounts" => self.accounts(),
             "list_conversations" => self.list(given),
@@ -147,8 +149,8 @@ impl Desk {
             "save_writing_style" => self.note_style(given),
             "organise" => self.organise(given),
             "undo" => self.undo(),
-            "write_draft" if alone => self.may_answer(given).and_then(|()| self.write(given, None)),
-            "write_draft" => self.write(given, None),
+            "write_draft" if alone => self.may_answer(given).and_then(|()| self.write(given, None, true)).map(|(done, _)| done),
+            "write_draft" => self.write(given, None, false).map(|(done, _)| done),
             "change_draft" => self.change(given),
             _ => Err(format!("There is no tool called {tool}.")),
         }
@@ -183,7 +185,7 @@ impl Desk {
     }
 
     fn accounts(&self) -> Done<Value> {
-        let index = self.store.load(false).map_err(broken)?;
+        let index = self.store.assistant_index().map_err(broken)?;
         let unread = index.unread();
         let all = self.owners()?.into_iter().map(|own| {
             let labels: Vec<String> = self.store.labels(own.id).map_err(broken)?.into_iter().map(|label| label.2).collect();
@@ -195,6 +197,7 @@ impl Desk {
 
     /// One conversation, shown by one of its mails.
     fn line(&self, row: &Row, owners: &[Account]) -> Done<Value> {
+        if !self.store.assistant_can_read(row.mail).map_err(broken)? { return Err(NOBODY.into()); }
         let (mail, head) = (self.store.mail(row.mail).map_err(broken)?, self.store.head(row.mail).map_err(broken)?);
         let has = |flag: u16| row.flags & flag != 0;
         let files: Vec<&str> = head.files.lines().collect();
@@ -236,7 +239,7 @@ impl Desk {
                 Folder::Label(self.label(own.id, name)?)
             }
         };
-        let mut index = self.store.load(false).map_err(broken)?;
+        let mut index = self.store.assistant_index().map_err(broken)?;
         let rows = index.place(&folder.filter(account.map(|own| own.id), when::midnight(when::now(), 0)));
         self.lines(&rows, limit)
     }
@@ -247,7 +250,7 @@ impl Desk {
             return Err("There is nothing to search for. Give a \"query\".".into());
         }
         let mut found = self.app.find(query, account.map(|own| own.id)).ok_or(SLOW)?;
-        let index = self.store.load(false).map_err(broken)?;
+        let index = self.store.assistant_index().map_err(broken)?;
         // The app may know of a mail that came after this index was read.
         found.retain(|mail| (*mail as usize) < index.len() && index.flags(*mail) & (GONE | TRASH | SPAM) == 0);
         found.sort_by_key(|mail| std::cmp::Reverse(index.date(*mail)));
@@ -266,10 +269,9 @@ impl Desk {
         Ok(answer)
     }
 
-    /// The mails of a conversation outside of Trash and Spam, oldest first.
+    /// The messages that this assistant is allowed to read, oldest first.
     fn conversation(&self, mail: u32) -> Done<Vec<(engine::index::Mail, Head)>> {
-        let mut all = self.store.conversation(mail).map_err(broken)?;
-        all.retain(|(one, _)| one.flags & (GONE | TRASH | SPAM) == 0);
+        let all = self.store.assistant_conversation(mail).map_err(broken)?;
         if all.is_empty() { Err(NOBODY.into()) } else { Ok(all) }
     }
 
@@ -280,11 +282,12 @@ impl Desk {
 
     /// What the person has before them, with the open conversation as a whole.
     fn before(&self) -> Done<Value> {
-        let before = self.app.before().ok_or(SLOW)?;
+        let mut before = self.app.before().ok_or(SLOW)?;
+        before.picked.retain(|mail| self.store.assistant_can_read(*mail).unwrap_or(false));
         let mut answer = json!({ "list": before.place, "now": clock::written(when::now()) });
         match before.open {
             // A draft or a thrown away mail can be open too, and then there is nothing to give.
-            Some(mail) => answer["open"] = self.whole(mail, false).unwrap_or_else(|_| "Something from Trash or Spam, which is not open to agents.".into()),
+            Some(mail) => answer["open"] = self.whole(mail, false).unwrap_or_else(|_| "This message is not open to agents.".into()),
             None => answer["open"] = Value::Null,
         }
         if before.picked.len() > 1 {
@@ -340,7 +343,7 @@ impl Desk {
             _ => return Err("\"whose\" is mine or theirs.".into()),
         };
         let (account, limit) = (self.account(given_)?, Self::limit(given_)?);
-        let mut index = self.store.load(false).map_err(broken)?;
+        let mut index = self.store.assistant_index().map_err(broken)?;
         let since = when::midnight(when::now(), 0).saturating_sub(days * 86_400);
         let account = account.map(|own| own.id);
         if theirs {
@@ -348,7 +351,7 @@ impl Desk {
             let owners = self.owners()?;
             let mut rows = vec![];
             for row in index.place(&Filter { since, ..Folder::Sent.filter(account, 0) }) {
-                let mails = self.store.conversation(row.mail).map_err(broken)?;
+                let mails = self.store.assistant_conversation(row.mail).map_err(broken)?;
                 if let Some((last, head)) = needs::last(&mails)
                     && last.flags & SENT != 0
                     && addresses(&head.to).iter().any(|(_, to)| !owners.iter().any(|own| own.address.eq_ignore_ascii_case(to)))
@@ -362,7 +365,7 @@ impl Desk {
         filter.since = since;
         let mut rows = vec![];
         for row in index.place(&filter) {
-            let mails = self.store.conversation(row.mail).map_err(broken)?;
+            let mails = self.store.assistant_conversation(row.mail).map_err(broken)?;
             if let Some(last) = needs::last(&mails).filter(|last| needs::is_answerable(last)) {
                 rows.push(Row { mail: last.0.id, ..row });
             }
@@ -373,7 +376,7 @@ impl Desk {
     /// What the list Needs You shows, or else Follow Up, with what was said about each.
     fn needs(&self, account: Option<&Account>, limit: usize, waits: bool) -> Done<Value> {
         let (notes, now) = (needs::notes(&self.dir), when::now());
-        let mut index = self.store.load(false).map_err(broken)?;
+        let mut index = self.store.assistant_index().map_err(broken)?;
         let (mut all, account) = (Needs::default(), account.map(|own| own.id));
         let rows = if waits { all.waits(&self.store, &mut index, &notes, &chase::open(&self.dir), account, now) } else { all.rows(&self.store, &mut index, &notes, account, now) }.map_err(broken)?;
         let mut answer = self.lines(&rows, limit)?;
@@ -390,7 +393,7 @@ impl Desk {
 
     /// What could be answered and is not in Needs You, each with the reason.
     fn set_aside(&self, account: Option<&Account>, limit: usize) -> Done<Value> {
-        let (notes, mut index) = (needs::notes(&self.dir), self.store.load(false).map_err(broken)?);
+        let (notes, mut index) = (needs::notes(&self.dir), self.store.assistant_index().map_err(broken)?);
         let all = Needs::default().rests(&self.store, &mut index, &notes, account.map(|own| own.id), when::now()).map_err(broken)?;
         // What an agent has read already needs no second look.
         let all: Vec<_> = all.into_iter().filter(|one| one.0 != Rest::Settled).collect();
@@ -422,7 +425,7 @@ impl Desk {
 
     /// What the person has sent in the last days and no agent has read for promises.
     fn sent_lately(&self, given: &Map<String, Value>) -> Done<Value> {
-        let index = self.store.load(false).map_err(broken)?;
+        let index = self.store.assistant_index().map_err(broken)?;
         let all = promises::unread(&self.store, &index, &self.dir, when::now(), Self::limit(given)?).map_err(broken)?;
         Ok(json!({ "mails": all }))
     }
@@ -574,7 +577,7 @@ impl Desk {
         };
         if given(given_, "samples", Value::as_bool)?.unwrap_or(false) {
             let account = self.account(given_)?.map(|own| own.id);
-            answer["sent"] = style::samples(&self.store, &self.store.load(false).map_err(broken)?, account)?.into();
+            answer["sent"] = style::samples(&self.store, &self.store.assistant_index().map_err(broken)?, account)?.into();
         }
         Ok(answer)
     }
@@ -624,6 +627,7 @@ impl Desk {
             if one.flags & (TRASH | SPAM) != 0 {
                 return Err(format!("Mail {mail} lies in Trash or Spam, where only the person can change something. Nothing was done."));
             }
+            if one.flags & DRAFT != 0 { return Err("Drafts cannot be organised by an agent.".into()); }
             accounts.insert(one.account);
             // Two mails of one conversation are one thing to do.
             if seen.insert((one.account, one.thread)) {
@@ -650,17 +654,22 @@ impl Desk {
             "remind" => Action::Remind(Self::until(given_)?),
             _ => Action::Unremind,
         };
-        if !self.app.act(&each, action) {
-            self.note(&format!("{name}, not known whether it was done: {each:?}"));
-            return Err(SLOW.into());
+        match self.app.act(&each, action) {
+            Receipt::Applied => {}
+            Receipt::Unchanged => return Ok(json!({ "done": "Nothing changed.", "can_be_undone": false })),
+            Receipt::Unknown => return Err(SLOW.into()),
+            _ => return Err("The app declined the change. Refresh the conversation and check its current state.".into()),
         }
         self.note(&format!("{name}: {each:?}"));
         Ok(json!({ "done": name, "conversations": subjects, "can_be_undone": action != Action::Read }))
     }
 
     fn undo(&self) -> Done<Value> {
-        if !self.app.undo() {
-            return Err("There is nothing of yours to take back.".into());
+        match self.app.undo() {
+            Receipt::Applied => {}
+            Receipt::Partial => return Ok(json!({ "done": "Partly undone. Later changes were kept.", "partial": true })),
+            Receipt::Unknown => return Err(SLOW.into()),
+            _ => return Err("There is nothing of yours to take back. The change may have expired.".into()),
         }
         self.note("undo");
         Ok(json!({ "done": "The last change was taken back." }))
@@ -671,12 +680,13 @@ impl Desk {
     }
 
     /// Remembers how a draft came about, so that it can be written anew. Who gets it is in there, and of its text only a mark.
-    fn remember(&self, marker: &str, given: &Map<String, Value>, mark: u64) {
+    fn remember(&self, saved: &DraftRevision, given: &Map<String, Value>, mark: u64) {
+        let marker = saved.marker.as_str();
         let mut all = self.drafts();
         all.retain(|one| one["marker"] != marker);
         let mut given = given.clone();
         given.remove("body");
-        all.push(json!({ "marker": marker, "given": given, "mark": mark }));
+        all.push(json!({ "marker": marker, "given": given, "mark": mark, "outbox": saved.id, "revision": saved.revision }));
         let first = all.len().saturating_sub(DRAFTS);
         let all = all.split_off(first);
         learn(&self.dir, &all);
@@ -699,6 +709,9 @@ impl Desk {
         if self.app.is_writing(&marker).ok_or(SLOW)? {
             return Err("The person has this draft open right now. Tell them what you would change, or ask them to close it first.".into());
         }
+        let owned = self.store.assistant_draft(mail).map_err(broken)?
+            .filter(|owned| known["outbox"] == owned.id && known["revision"] == owned.revision)
+            .ok_or("The person has changed this draft since, so it is theirs now. Leave it as it is.")?;
         let now = self.store.body(mail).map_err(broken)?.ok_or("The text of this draft is not on this Mac yet. Try again in a moment.")?;
         if known["mark"].as_u64() != Some(mark(&compose::plain(&now))) {
             return Err("The person has changed this draft since, so it is theirs now. Tell them what you would change.".into());
@@ -707,14 +720,14 @@ impl Desk {
         for (name, value) in given_.iter().filter(|(name, _)| *name != "mail") {
             all.insert(name.clone(), value.clone());
         }
-        self.write(&all, Some((marker, mail)))
+        self.write(&all, Some(owned), false).map(|(done, _)| done)
     }
 
     /// What somebody has to look at first is nothing to answer in the morning: where a draft stands already, where the sender may be somebody else, and what a machine or a list has sent.
     fn may_answer(&self, given_: &Map<String, Value>) -> Done<()> {
         let mail = given(given_, "reply_to", number)?.ok_or("Which mail does it answer? Give reply_to.")?;
         let mails = self.conversation(mail)?;
-        if mails.iter().any(|(one, _)| one.flags & DRAFT != 0) {
+        if self.store.has_draft(mail).map_err(broken)? {
             return Err("There is a draft in this conversation already. Leave it as it is.".into());
         }
         let Some(last) = needs::last(&mails) else { return Err(NOBODY.into()) };
@@ -728,21 +741,23 @@ impl Desk {
     pub fn nudge(&self, mail: u32, body: &str) -> Done<String> {
         let given: Map<String, Value> = [("reply_to".to_string(), Value::from(mail)), ("body".into(), body.into())].into_iter().collect();
         self.may_answer(&given)?;
-        self.write(&given, None)?;
-        Ok(self.drafts().last().and_then(|one| one["marker"].as_str()).unwrap_or_default().into())
+        self.write(&given, None, true).map(|(_, saved)| saved.marker)
     }
 
     /// Where the draft with this marker stands, by its account and its number, as long as nobody but whoever wrote it here has touched it.
-    pub fn untouched(&self, marker: &str) -> Option<(u16, u32)> {
+    pub fn untouched(&self, marker: &str) -> Option<DraftRevision> {
+        let _snapshot = self.store.assistant_snapshot().ok()?;
         let mail = self.store.marked(marker).ok()??;
         let known = self.drafts().into_iter().find(|one| one["marker"] == *marker)?;
+        let owned = self.store.assistant_draft(mail).ok()??;
+        if known["outbox"] != owned.id || known["revision"] != owned.revision { return None; }
         let now = self.store.body(mail).ok()??;
         let is_same = known["mark"].as_u64() == Some(mark(&compose::plain(&now))) && !self.app.is_writing(marker)?;
-        is_same.then_some((self.store.mail(mail).ok()?.account, mail))
+        is_same.then_some(owned)
     }
 
     /// Writes a new draft, or the one with this marker and number once more.
-    fn write(&self, given_: &Map<String, Value>, old: Option<(String, u32)>) -> Done<Value> {
+    fn write(&self, given_: &Map<String, Value>, old: Option<DraftRevision>, automatic: bool) -> Done<(Value, DraftRevision)> {
         let body = text(given_, "body")?;
         if body.is_empty() {
             return Err("There is no text. Give a \"body\".".into());
@@ -798,34 +813,26 @@ impl Desk {
         cc.extend(Some(writer.cc).filter(|line| !line.is_empty()));
         let (to, cc) = (to.join(", "), cc.join(", "));
         let letter = Letter { from: person(&writer.name, &own.address), to: to.clone(), cc: cc.clone(), bcc: writer.bcc.clone(), subject: subject.clone(), html, origin, ..Letter::default() };
-        let (marker, from) = old.map_or_else(|| (self.app.marker(&own.address), None), |(marker, mail)| (marker, Some(mail)));
+        let (marker, from) = old.as_ref().map_or_else(|| (self.app.marker(&own.address), None), |old| (old.marker.clone(), Some(old.mail)));
         let mark = mark(&compose::plain(&letter.html));
         let raw = letter.raw(&marker, when::now());
         // As when the person opens a draft again and changes it.
         let paper = Paper { account: own.id, marker: marker.clone(), raw, thread: answered.as_ref().map(|mail| mail.thread), old: from.is_some(), from, remind: 0 };
-        if !self.app.draft(paper) {
-            self.note(&format!("write_draft, not known whether it was saved: to {to}"));
-            return Err(SLOW.into());
-        }
+        let saved = match self.app.draft(paper, old, automatic) {
+            Receipt::Saved(saved) => saved,
+            Receipt::Unknown => return Err(SLOW.into()),
+            _ => return Err("The draft could not be saved. It may have been opened, changed or scheduled. Check Drafts before trying again.".into()),
+        };
         self.note(&format!("{}: to {to}", if from.is_some() { "change_draft" } else { "write_draft" }));
-        self.remember(&marker, given_, mark);
+        self.remember(&saved, given_, mark);
         let mut done = json!({ "done": if from.is_some() { "Changed. It is still a draft and was not sent." } else { "Saved as a draft. It was not sent." }, "account": own.address, "to": to, "subject": subject });
         for (name, line) in [("cc", cc), ("bcc", writer.bcc)] {
             if !line.is_empty() {
                 done[name] = line.into();
             }
         }
-        if let Some(mail) = self.draft_with(&marker) {
-            done["mail"] = mail.into();
-        }
-        Ok(done)
-    }
-
-    /// The number of the draft with this marker, if it stands in the lists already.
-    fn draft_with(&self, marker: &str) -> Option<u32> {
-        let mut index = self.store.load(true).ok()?;
-        let drafts = index.place(&Folder::Drafts.filter(None, 0));
-        drafts.iter().take(50).map(|row| row.mail).find(|mail| self.store.marker_of(*mail).ok().flatten().as_deref() == Some(marker))
+        done["mail"] = saved.mail.into();
+        Ok((done, saved))
     }
 }
 

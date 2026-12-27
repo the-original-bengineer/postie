@@ -1551,7 +1551,19 @@ fn calendar(form: &mut Form, now: &Settings) {
         if on {
             crate::holds::begin();
         }
+        again();
     });
+    if now.holds_times {
+        let book = crate::planner::book();
+        for account in book.accounts() {
+            let Some(primary) = book.primary(&account) else { continue };
+            let calendar = primary.id.clone();
+            let on = book.hold_calendar(&account).is_some();
+            form.check(&format!("Allow holds on the primary calendar of {account}"), on, move |on| {
+                crate::planner::ask(agenda::work::Ask::AllowHolds { account: account.clone(), calendar: calendar.clone(), on });
+            });
+        }
+    }
     let (minutes, names): (Vec<u16>, Vec<String>) = crate::planner::REMINDERS.iter().map(|(minutes, name)| (*minutes, name.to_string())).unzip();
     form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
 }

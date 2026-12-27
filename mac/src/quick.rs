@@ -212,8 +212,9 @@ pub fn hour(mtm: MainThreadMarker, midnight: u32, from: u32, make: impl Fn() + '
     menu.add(&format!("New Event at {}\u{2026}", when::at(start)), "calendar.badge.plus", make);
     // Up to what comes next, and not into another day.
     let last = (start + BLOCK).min(when::midnight(midnight, -1));
-    let end = book.busy(start, last).unwrap_or_default().iter().map(|busy| busy.0).filter(|next| *next >= start).min().unwrap_or(last);
-    let is_free = !book.busy(start, start + 60).unwrap_or_default().iter().any(|(a, b)| *a <= start && *b > start);
+    let busy = book.busy(start, last);
+    let end = busy.iter().flatten().map(|busy| busy.0).filter(|next| *next >= start).min().unwrap_or(last);
+    let is_free = busy.is_some_and(|times| !times.iter().any(|(a, b)| *a <= start && *b > start));
     if is_free && end >= start + LEAST {
         menu.add(&format!("Block {} \u{2013} {} for Focus", when::at(start), when::at(end)), "moon", move || {
             // It has no guests, so nobody hears of it, and it goes again with Delete.

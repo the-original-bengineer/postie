@@ -416,10 +416,15 @@ fn put_aside(mails: &[u32]) {
 }
 
 /// Gives what is done next with some mails a number, by which it can be taken back.
-pub fn name() -> u32 {
+pub fn next_name() -> u32 {
     thread_local! { static LAST: Cell<u32> = const { Cell::new(0) } }
-    let name = LAST.get() + 1;
+    let name = LAST.get().wrapping_add(1).max(1);
     LAST.set(name);
+    name
+}
+
+pub fn name() -> u32 {
+    let name = next_name();
     with_mails(|mails| mails.tell(Event::Name(name)));
     name
 }

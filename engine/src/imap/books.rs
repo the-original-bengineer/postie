@@ -119,7 +119,7 @@ pub struct Record {
 }
 
 pub struct Books {
-    db: Connection,
+    db: Option<Connection>,
     folders: Vec<Folder>,
     /// How each mail was before the changes that are not in the journal yet. `None` for one that was not there.
     was: BTreeMap<i64, (u64, Option<Labels>)>,
@@ -218,21 +218,28 @@ fn role(name: &str, attributes: &[String], between: &str) -> Role {
 }
 
 impl Books {
-    /// A file that cannot be read is made anew. Everything in it can be had from the service again.
+    /// The sending journal cannot be reconstructed from the server. Leave it and its WAL in place on every error.
     pub fn open(file: &Path, now: i64) -> Result<Self> {
-        Self::try_open(file, now).or_else(|_| {
-            for end in ["", "-wal", "-shm"] {
-                let _ = std::fs::remove_file(format!("{}{end}", file.display()));
-            }
-            Self::try_open(file, now)
-        })
+        Self::open_with_timeout(file, now, 10_000)
     }
 
-    fn try_open(file: &Path, now: i64) -> Result<Self> {
+    /// Switching the same mailbox to another service invalidates folder IDs, never delivery history.
+    pub fn reset_folders(file: &Path, now: i64) -> Result<()> {
+        let mut books = Self::open(file, now)?;
+        let db = books.db.as_mut().ok_or(rusqlite::Error::InvalidQuery)?;
+        let step = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        step.execute_batch("DELETE FROM facts; DELETE FROM folders; DELETE FROM mails; DELETE FROM places;
+            DELETE FROM journal; DELETE FROM origins; DELETE FROM talks; DELETE FROM links; DELETE FROM names;")?;
+        step.execute("INSERT INTO facts VALUES ('first', ?)", [now])?;
+        step.commit()
+    }
+
+    fn open_with_timeout(file: &Path, now: i64, timeout_ms: u32) -> Result<Self> {
         let db = Connection::open(file)?;
         db.set_prepared_statement_cache_capacity(64);
         // In words, because rusqlite's `busy_timeout` needs a newer SQLite than macOS 14 and 15 have.
-        db.execute_batch("PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA temp_store = MEMORY;
+        db.pragma_update(None, "busy_timeout", timeout_ms)?;
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2000; PRAGMA temp_store = MEMORY;
             CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, between_ TEXT NOT NULL, role INTEGER NOT NULL, validity INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, low INTEGER NOT NULL DEFAULT 0, modseq INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS mails (n INTEGER PRIMARY KEY AUTOINCREMENT, id INTEGER NOT NULL UNIQUE, mark INTEGER NOT NULL, thread INTEGER NOT NULL, date INTEGER NOT NULL);
@@ -248,38 +255,56 @@ impl Books {
             CREATE TABLE IF NOT EXISTS names (uid INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, marker TEXT NOT NULL DEFAULT '', thread INTEGER NOT NULL DEFAULT 0, row TEXT NOT NULL DEFAULT '');")?;
         // A new file starts at a number that no earlier one can have reached, so nobody goes on from a place that this one does not know.
         db.execute("INSERT OR IGNORE INTO facts VALUES ('first', ?)", [now])?;
-        let mut this = Self { db, folders: vec![], was: BTreeMap::new(), new: BTreeSet::new(), opened: now };
+        let mut this = Self { db: Some(db), folders: vec![], was: BTreeMap::new(), new: BTreeSet::new(), opened: now };
         this.read_folders()?;
         Ok(this)
     }
 
+    fn db(&self) -> Result<&Connection> {
+        self.db.as_ref().ok_or_else(|| rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ABORT), Some("The mail journal needs to be reopened after rollback failed.".into())
+        ))
+    }
+
     /// From here to `end` it is all or nothing, so that no change is ever known without being in the journal.
     pub fn begin(&self) -> Result<()> {
-        self.db.execute_batch("BEGIN IMMEDIATE")
+        self.db()?.execute_batch("BEGIN IMMEDIATE")
     }
 
     pub fn end(&mut self, good: bool) -> Result<()> {
-        if good && self.db.execute_batch("COMMIT").is_ok() {
-            return Ok(());
-        }
+        let commit = if good {
+            match self.db()?.execute_batch("COMMIT") {
+                Ok(()) => return Ok(()),
+                Err(error) => Err(error),
+            }
+        } else {
+            Ok(())
+        };
         self.was.clear();
         self.new.clear();
-        self.db.execute_batch("ROLLBACK")?;
-        self.read_folders()
+        let rollback = if self.db()?.is_autocommit() { Ok(()) } else { self.db()?.execute_batch("ROLLBACK") };
+        let recovery = rollback.and_then(|()| self.read_folders());
+        if recovery.is_err() {
+            // Do not let any subsequent call send mail using a half-recovered journal.
+            self.db.take();
+            self.folders.clear();
+        }
+        commit.and(recovery)
     }
 
     pub fn fact(&self, name: &str) -> Result<i64> {
-        Ok(self.db.prepare_cached("SELECT value FROM facts WHERE name = ?")?.query_row([name], |row| row.get(0)).optional()?.unwrap_or(0))
+        Ok(self.db()?.prepare_cached("SELECT value FROM facts WHERE name = ?")?.query_row([name], |row| row.get(0)).optional()?.unwrap_or(0))
     }
 
     pub fn set_fact(&self, name: &str, value: i64) -> Result<()> {
-        self.db.prepare_cached("INSERT OR REPLACE INTO facts VALUES (?, ?)")?.execute(params![name, value]).map(drop)
+        self.db()?.prepare_cached("INSERT OR REPLACE INTO facts VALUES (?, ?)")?.execute(params![name, value]).map(drop)
     }
 
     fn read_folders(&mut self) -> Result<()> {
-        self.folders = self.db.prepare_cached("SELECT id, name, between_, role, validity, next, low, modseq FROM folders ORDER BY role, id")?.query_map([], |row| {
+        let folders = self.db()?.prepare_cached("SELECT id, name, between_, role, validity, next, low, modseq FROM folders ORDER BY role, id")?.query_map([], |row| {
             Ok(Folder { id: row.get(0)?, name: row.get(1)?, between: row.get(2)?, role: ROLES[usize::from(row.get::<_, u8>(3)?.min(6))].0, validity: row.get(4)?, next: row.get(5)?, low: row.get(6)?, modseq: row.get::<_, i64>(7)?.cast_unsigned() })
         })?.collect::<Result<_>>()?;
+        self.folders = folders;
         Ok(())
     }
 
@@ -322,7 +347,7 @@ impl Books {
         let gone: Vec<i64> = self.folders.iter().filter(|folder| !now.iter().any(|(name, ..)| *name == folder.name)).map(|folder| folder.id).collect();
         for id in gone {
             self.forget(id)?;
-            self.db.prepare_cached("DELETE FROM folders WHERE id = ?")?.execute([id])?;
+            self.db()?.prepare_cached("DELETE FROM folders WHERE id = ?")?.execute([id])?;
         }
         for (name, between, role) in now {
             let known = self.folders.iter().find(|folder| folder.name == name);
@@ -330,7 +355,7 @@ impl Books {
                 let id = folder.id;
                 self.touch_all(id)?;
             }
-            self.db.prepare_cached("INSERT INTO folders (name, between_, role) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET between_ = ?2, role = ?3")?.execute(params![name, between, role.number()])?;
+            self.db()?.prepare_cached("INSERT INTO folders (name, between_, role) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET between_ = ?2, role = ?3")?.execute(params![name, between, role.number()])?;
         }
         self.read_folders()
     }
@@ -341,13 +366,13 @@ impl Books {
         let under = format!("{}{}", folder.name, folder.between);
         let inside: Vec<(i64, String)> = self.folders.iter().filter_map(|one| Some((one.id, format!("{name}{}{}", folder.between, one.name.strip_prefix(&under)?)))).collect();
         for (id, name) in inside.iter().map(|(id, name)| (*id, &**name)).chain([(id, name)]) {
-            self.db.prepare_cached("UPDATE OR REPLACE folders SET name = ? WHERE id = ?")?.execute(params![name, id])?;
+            self.db()?.prepare_cached("UPDATE OR REPLACE folders SET name = ? WHERE id = ?")?.execute(params![name, id])?;
         }
         self.read_folders()
     }
 
     pub fn looked(&mut self, seen: &Folder) -> Result<()> {
-        self.db.prepare_cached("UPDATE folders SET validity = ?, next = ?, low = ?, modseq = ? WHERE id = ?")?.execute(params![seen.validity, seen.next, seen.low, seen.modseq.cast_signed(), seen.id])?;
+        self.db()?.prepare_cached("UPDATE folders SET validity = ?, next = ?, low = ?, modseq = ? WHERE id = ?")?.execute(params![seen.validity, seen.next, seen.low, seen.modseq.cast_signed(), seen.id])?;
         if let Some(folder) = self.folders.iter_mut().find(|folder| folder.id == seen.id) {
             *folder = seen.clone();
         }
@@ -356,24 +381,24 @@ impl Books {
 
     /// How many mails are known in a folder, and how many of them are unread.
     pub fn count(&self, folder: i64) -> Result<(u32, u32)> {
-        self.db.prepare_cached("SELECT count(*), ifnull(sum(flags & 1 = 0), 0) FROM places WHERE folder = ?")?.query_row([folder], |row| Ok((row.get(0)?, row.get(1)?)))
+        self.db()?.prepare_cached("SELECT count(*), ifnull(sum(flags & 1 = 0), 0) FROM places WHERE folder = ?")?.query_row([folder], |row| Ok((row.get(0)?, row.get(1)?)))
     }
 
     /// Everything that was known of a folder, because its numbers count no more.
     pub fn forget(&mut self, folder: i64) -> Result<()> {
         self.touch_all(folder)?;
-        self.db.prepare_cached("DELETE FROM places WHERE folder = ?")?.execute([folder]).map(drop)
+        self.db()?.prepare_cached("DELETE FROM places WHERE folder = ?")?.execute([folder]).map(drop)
     }
 
     fn touch_all(&mut self, folder: i64) -> Result<()> {
-        let mails: Vec<i64> = self.db.prepare_cached("SELECT DISTINCT mail FROM places WHERE folder = ?")?.query_map([folder], |row| row.get(0))?.collect::<Result<_>>()?;
+        let mails: Vec<i64> = self.db()?.prepare_cached("SELECT DISTINCT mail FROM places WHERE folder = ?")?.query_map([folder], |row| row.get(0))?.collect::<Result<_>>()?;
         mails.into_iter().try_for_each(|mail| self.touch(mail))
     }
 
     /// Remembers how a mail was, before something about it changes.
     fn touch(&mut self, n: i64) -> Result<()> {
         if !self.was.contains_key(&n) {
-            let id: i64 = self.db.prepare_cached("SELECT id FROM mails WHERE n = ?")?.query_row([n], |row| row.get(0))?;
+            let id: i64 = self.db()?.prepare_cached("SELECT id FROM mails WHERE n = ?")?.query_row([n], |row| row.get(0))?;
             let labels = self.labels(n)?;
             self.was.insert(n, (id.cast_unsigned(), labels));
         }
@@ -382,7 +407,7 @@ impl Books {
 
     /// The labels of a mail, or nothing when it is nowhere.
     pub fn labels(&self, n: i64) -> Result<Option<Labels>> {
-        let mut places = self.db.prepare_cached("SELECT folder, flags FROM places WHERE mail = ?")?;
+        let mut places = self.db()?.prepare_cached("SELECT folder, flags FROM places WHERE mail = ?")?;
         let places = places.query_map([n], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<Vec<(i64, u8)>>>()?;
         Ok(self.as_labels(&places))
     }
@@ -417,7 +442,7 @@ impl Books {
             // Each version of a draft is a mail of its own, although its marker stays the same.
             let id = if folder.role == Role::Drafts { number(&["draft", &at]) } else { head.id.unwrap_or_else(|| identity(&head.headers, &at)) };
             let marker = marker(&head.headers).map_or_else(|| nameless(id), String::from);
-            let known: Option<i64> = self.db.prepare_cached("SELECT n FROM mails WHERE id = ?")?.query_row([id.cast_signed()], |row| row.get(0)).optional()?;
+            let known: Option<i64> = self.db()?.prepare_cached("SELECT n FROM mails WHERE id = ?")?.query_row([id.cast_signed()], |row| row.get(0)).optional()?;
             let n = match known {
                 Some(n) => {
                     self.touch(n)?;
@@ -428,14 +453,14 @@ impl Books {
                     let written = date(get("Date")).filter(|date| *date > 0);
                     let date = match written { Some(date) if head.came == 0 || head.came - date > 7 * 86_400_000 => date, _ => head.came };
                     let thread = head.thread.map_or_else(|| self.belongs(&head.headers, &marker), Ok)?;
-                    self.db.prepare_cached("INSERT INTO mails (id, mark, thread, date) VALUES (?, ?, ?, ?)")?.execute(params![id.cast_signed(), mark(&marker).cast_signed(), thread.cast_signed(), date])?;
-                    let n = self.db.last_insert_rowid();
+                    self.db()?.prepare_cached("INSERT INTO mails (id, mark, thread, date) VALUES (?, ?, ?, ?)")?.execute(params![id.cast_signed(), mark(&marker).cast_signed(), thread.cast_signed(), date])?;
+                    let n = self.db()?.last_insert_rowid();
                     self.was.insert(n, (id, None));
                     self.new.insert(n);
                     n
                 }
             };
-            self.db.prepare_cached("INSERT OR REPLACE INTO places VALUES (?, ?, ?, ?, ?)")?.execute(params![folder.id, head.uid, n, head.flags, head.size as i64])?;
+            self.db()?.prepare_cached("INSERT OR REPLACE INTO places VALUES (?, ?, ?, ?, ?)")?.execute(params![folder.id, head.uid, n, head.flags, head.size as i64])?;
         }
         Ok(())
     }
@@ -445,8 +470,9 @@ impl Books {
         let get = |name: &str| header(headers, name).trim();
         let refs = get("References");
         let mut before = names(refs).chain(names(get("In-Reply-To")));
+        let db = self.db()?;
         let parent = names(get("In-Reply-To")).chain(names(refs).rev()).take(20).find_map(|one| {
-            self.db.prepare_cached("SELECT thread FROM mails WHERE mark = ? LIMIT 1").and_then(|mut one_| one_.query_row([mark(one).cast_signed()], |row| row.get::<_, i64>(0)).optional()).transpose()
+            db.prepare_cached("SELECT thread FROM mails WHERE mark = ? LIMIT 1").and_then(|mut one_| one_.query_row([mark(one).cast_signed()], |row| row.get::<_, i64>(0)).optional()).transpose()
         }).transpose()?;
         Ok(parent.map_or_else(|| before.next().map(mark), |thread| Some(thread.cast_unsigned())).unwrap_or_else(|| mark(names(get("Message-ID")).next().unwrap_or(marker))))
     }
@@ -454,24 +480,24 @@ impl Books {
     /// A mail that was moved or copied by us, and whose new number the service told.
     pub fn place(&mut self, n: i64, place: Place) -> Result<()> {
         self.touch(n)?;
-        self.db.prepare_cached("INSERT OR REPLACE INTO places VALUES (?, ?, ?, ?, ?)")?.execute(params![place.folder, place.uid, n, place.flags, place.size as i64]).map(drop)
+        self.db()?.prepare_cached("INSERT OR REPLACE INTO places VALUES (?, ?, ?, ?, ?)")?.execute(params![place.folder, place.uid, n, place.flags, place.size as i64]).map(drop)
     }
 
     pub fn flag(&mut self, folder: i64, uid: u32, flags: u8) -> Result<()> {
-        let known: Option<(i64, u8)> = self.db.prepare_cached("SELECT mail, flags FROM places WHERE folder = ? AND uid = ?")?.query_row(params![folder, uid], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        let known: Option<(i64, u8)> = self.db()?.prepare_cached("SELECT mail, flags FROM places WHERE folder = ? AND uid = ?")?.query_row(params![folder, uid], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         if let Some((mail, old)) = known.filter(|(_, old)| *old != flags) {
             let _ = old;
             self.touch(mail)?;
-            self.db.prepare_cached("UPDATE places SET flags = ? WHERE folder = ? AND uid = ?")?.execute(params![flags, folder, uid])?;
+            self.db()?.prepare_cached("UPDATE places SET flags = ? WHERE folder = ? AND uid = ?")?.execute(params![flags, folder, uid])?;
         }
         Ok(())
     }
 
     pub fn remove(&mut self, folder: i64, uid: u32) -> Result<()> {
-        let mail: Option<i64> = self.db.prepare_cached("SELECT mail FROM places WHERE folder = ? AND uid = ?")?.query_row(params![folder, uid], |row| row.get(0)).optional()?;
+        let mail: Option<i64> = self.db()?.prepare_cached("SELECT mail FROM places WHERE folder = ? AND uid = ?")?.query_row(params![folder, uid], |row| row.get(0)).optional()?;
         if let Some(mail) = mail {
             self.touch(mail)?;
-            self.db.prepare_cached("DELETE FROM places WHERE folder = ? AND uid = ?")?.execute(params![folder, uid])?;
+            self.db()?.prepare_cached("DELETE FROM places WHERE folder = ? AND uid = ?")?.execute(params![folder, uid])?;
         }
         Ok(())
     }
@@ -500,7 +526,7 @@ impl Books {
                 (_, None) => {
                     // A place that is only marked still belongs to it.
                     if self.places(n)?.is_empty() {
-                        self.db.prepare_cached("DELETE FROM mails WHERE n = ?")?.execute([n])?;
+                        self.db()?.prepare_cached("DELETE FROM mails WHERE n = ?")?.execute([n])?;
                     }
                     if was.is_none() {
                         continue;
@@ -524,9 +550,9 @@ impl Books {
     fn write(&self, id: u64, kind: u8, added: &str, removed: &str) -> Result<()> {
         // When the Mac lost its power, the last lines may be gone although somebody has read them. So each start has numbers of its own.
         let next = (self.top()? + 1).max(self.opened);
-        self.db.prepare_cached("INSERT INTO journal VALUES (?, ?, ?, ?, ?)")?.execute(params![next, id.cast_signed(), kind, added, removed])?;
+        self.db()?.prepare_cached("INSERT INTO journal VALUES (?, ?, ?, ?, ?)")?.execute(params![next, id.cast_signed(), kind, added, removed])?;
         if next % 1000 == 0 {
-            self.db.prepare_cached("DELETE FROM journal WHERE n < (SELECT n FROM journal ORDER BY n DESC LIMIT 1 OFFSET ?)")?.execute([REMEMBERED])?;
+            self.db()?.prepare_cached("DELETE FROM journal WHERE n < (SELECT n FROM journal ORDER BY n DESC LIMIT 1 OFFSET ?)")?.execute([REMEMBERED])?;
         }
         Ok(())
     }
@@ -536,11 +562,11 @@ impl Books {
         self.begin()?;
         let done = (|| {
             let away = "FROM mails WHERE NOT EXISTS (SELECT 1 FROM places WHERE mail = n AND flags & ?1 = 0)";
-            let gone = self.db.prepare(&format!("SELECT id {away}"))?.query_map([DOOMED], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>>>()?;
+            let gone = self.db()?.prepare(&format!("SELECT id {away}"))?.query_map([DOOMED], |row| row.get::<_, i64>(0))?.collect::<Result<Vec<_>>>()?;
             for id in gone {
                 self.write(id.cast_unsigned(), 1, "", "")?;
             }
-            self.db.execute(&format!("DELETE {away} AND NOT EXISTS (SELECT 1 FROM places WHERE mail = n)"), [DOOMED])?;
+            self.db()?.execute(&format!("DELETE {away} AND NOT EXISTS (SELECT 1 FROM places WHERE mail = n)"), [DOOMED])?;
             self.set_fact("listed", 1)
         })();
         self.end(done.is_ok())?;
@@ -549,19 +575,19 @@ impl Books {
 
     /// The number of the newest change.
     pub fn top(&self) -> Result<i64> {
-        let last: Option<i64> = self.db.prepare_cached("SELECT max(n) FROM journal")?.query_row([], |row| row.get(0))?;
+        let last: Option<i64> = self.db()?.prepare_cached("SELECT max(n) FROM journal")?.query_row([], |row| row.get(0))?;
         last.map_or_else(|| self.fact("first"), Ok)
     }
 
     /// Changes after this one, or nothing when they are not all known any more.
     pub fn since(&self, start: i64, most: usize) -> Result<Option<Vec<Record>>> {
-        let oldest: Option<i64> = self.db.prepare_cached("SELECT min(n) FROM journal")?.query_row([], |row| row.get(0))?;
+        let oldest: Option<i64> = self.db()?.prepare_cached("SELECT min(n) FROM journal")?.query_row([], |row| row.get(0))?;
         let (first, top) = (self.fact("first")?, self.top()?);
         if start > top || start < oldest.map_or(top, |oldest| oldest - 1).max(first) {
             return Ok(None);
         }
         let words = |text: String| text.split(' ').filter(|word| !word.is_empty()).map(String::from).collect::<Vec<_>>();
-        self.db.prepare_cached("SELECT n, id, kind, added, removed FROM journal WHERE n > ? ORDER BY n LIMIT ?")?.query_map(params![start, most as i64], |row| {
+        self.db()?.prepare_cached("SELECT n, id, kind, added, removed FROM journal WHERE n > ? ORDER BY n LIMIT ?")?.query_map(params![start, most as i64], |row| {
             Ok(Record { n: row.get(0)?, id: row.get::<_, i64>(1)?.cast_unsigned(), what: match row.get::<_, u8>(2)? { 0 => What::Came, 1 => What::Gone, _ => What::Labels(words(row.get(3)?), words(row.get(4)?)) } })
         })?.collect::<Result<_>>().map(Some)
     }
@@ -571,40 +597,40 @@ impl Books {
     }
 
     pub fn mail(&self, id: u64) -> Result<Option<Known>> {
-        self.db.prepare_cached("SELECT n, id, thread, date FROM mails WHERE id = ?")?.query_row([id.cast_signed()], Self::known).optional()
+        self.db()?.prepare_cached("SELECT n, id, thread, date FROM mails WHERE id = ?")?.query_row([id.cast_signed()], Self::known).optional()
     }
 
     /// Mails with this marker, the newest first.
     pub fn marked(&self, mark: u64) -> Result<Vec<Known>> {
-        self.db.prepare_cached("SELECT n, id, thread, date FROM mails WHERE mark = ? ORDER BY n DESC")?.query_map([mark.cast_signed()], Self::known)?.collect()
+        self.db()?.prepare_cached("SELECT n, id, thread, date FROM mails WHERE mark = ? ORDER BY n DESC")?.query_map([mark.cast_signed()], Self::known)?.collect()
     }
 
     pub fn mark_of(&self, n: i64) -> Result<u64> {
-        self.db.prepare_cached("SELECT mark FROM mails WHERE n = ?")?.query_row([n], |row| row.get::<_, i64>(0)).map(i64::cast_unsigned)
+        self.db()?.prepare_cached("SELECT mark FROM mails WHERE n = ?")?.query_row([n], |row| row.get::<_, i64>(0)).map(i64::cast_unsigned)
     }
 
     pub fn thread(&self, thread: u64) -> Result<Vec<Known>> {
-        self.db.prepare_cached("SELECT n, id, thread, date FROM mails WHERE thread = ? ORDER BY n")?.query_map([thread.cast_signed()], Self::known)?.collect()
+        self.db()?.prepare_cached("SELECT n, id, thread, date FROM mails WHERE thread = ? ORDER BY n")?.query_map([thread.cast_signed()], Self::known)?.collect()
     }
 
     /// Where a mail lies. Where it is only marked to go comes last.
     pub fn places(&self, n: i64) -> Result<Vec<Place>> {
-        self.db.prepare_cached("SELECT folder, uid, flags, size FROM places WHERE mail = ? ORDER BY flags & 4, folder")?
+        self.db()?.prepare_cached("SELECT folder, uid, flags, size FROM places WHERE mail = ? ORDER BY flags & 4, folder")?
             .query_map([n], |row| Ok(Place { folder: row.get(0)?, uid: row.get(1)?, flags: row.get(2)?, size: row.get::<_, i64>(3)? as usize }))?.collect()
     }
 
     pub fn at(&self, folder: i64, uid: u32) -> Result<Option<Known>> {
-        self.db.prepare_cached("SELECT n, id, thread, date FROM mails WHERE n = (SELECT mail FROM places WHERE folder = ? AND uid = ?)")?.query_row(params![folder, uid], Self::known).optional()
+        self.db()?.prepare_cached("SELECT n, id, thread, date FROM mails WHERE n = (SELECT mail FROM places WHERE folder = ? AND uid = ?)")?.query_row(params![folder, uid], Self::known).optional()
     }
 
     /// The numbers of all mails in a folder, in order.
     pub fn uids(&self, folder: i64) -> Result<Vec<u32>> {
-        self.db.prepare_cached("SELECT uid FROM places WHERE folder = ? ORDER BY uid")?.query_map([folder], |row| row.get(0))?.collect()
+        self.db()?.prepare_cached("SELECT uid FROM places WHERE folder = ? ORDER BY uid")?.query_map([folder], |row| row.get(0))?.collect()
     }
 
     /// Mails in the order in which they were listed, after the one with this number. With a label only those that have it.
     pub fn listed(&self, label: Option<&str>, after: i64, most: usize) -> Result<Vec<(i64, u64)>> {
-        let mut all = self.db.prepare_cached("SELECT places.mail, mails.id, places.folder, places.flags FROM places JOIN mails ON mails.n = places.mail WHERE places.mail > ? ORDER BY places.mail")?;
+        let mut all = self.db()?.prepare_cached("SELECT places.mail, mails.id, places.folder, places.flags FROM places JOIN mails ON mails.n = places.mail WHERE places.mail > ? ORDER BY places.mail")?;
         let mut rows = all.query([after])?;
         let mut found: Vec<(i64, u64)> = vec![];
         let mut places: Vec<(i64, u8)> = vec![];
@@ -634,79 +660,82 @@ impl Books {
 
     /// Where a mail was before it was thrown away, so that it can go back there.
     pub fn origin(&self, id: u64) -> Result<Option<i64>> {
-        self.db.prepare_cached("SELECT folder FROM origins WHERE id = ?")?.query_row([id.cast_signed()], |row| row.get(0)).optional()
+        self.db()?.prepare_cached("SELECT folder FROM origins WHERE id = ?")?.query_row([id.cast_signed()], |row| row.get(0)).optional()
     }
 
     pub fn set_origin(&self, id: u64, folder: i64) -> Result<()> {
-        self.db.prepare_cached("INSERT OR REPLACE INTO origins VALUES (?, ?)")?.execute(params![id.cast_signed(), folder]).map(drop)
+        self.db()?.prepare_cached("INSERT OR REPLACE INTO origins VALUES (?, ?)")?.execute(params![id.cast_signed(), folder]).map(drop)
     }
 
     pub fn no_origin(&self, id: u64) -> Result<()> {
-        self.db.prepare_cached("DELETE FROM origins WHERE id = ?")?.execute([id.cast_signed()]).map(drop)
+        self.db()?.prepare_cached("DELETE FROM origins WHERE id = ?")?.execute([id.cast_signed()]).map(drop)
     }
 
     /// How far a mail is on its way out.
     pub fn sending(&self, mark: u64) -> Result<Sending> {
-        let step: Option<u8> = self.db.prepare_cached("SELECT step FROM sending WHERE mark = ?")?.query_row([mark.cast_signed()], |row| row.get(0)).optional()?;
-        Ok(match step { None => Sending::Not, Some(1) => Sending::Maybe, Some(2) => Sending::Nobody, Some(3) => Sending::Gone, Some(_) => Sending::Done })
+        let step: Option<u8> = self.db()?.prepare_cached("SELECT step FROM sending WHERE mark = ?")?.query_row([mark.cast_signed()], |row| row.get(0)).optional()?;
+        Ok(match step {
+            None => Sending::Not, Some(1) => Sending::Maybe, Some(2) => Sending::Nobody, Some(3) => Sending::Gone, Some(4) => Sending::Done,
+            Some(other) => return Err(rusqlite::Error::IntegralValueOutOfRange(0, i64::from(other))),
+        })
     }
 
     /// Is on the disk when this returns.
     pub fn set_sending(&self, mark: u64, step: Sending, raw: &[u8]) -> Result<()> {
-        self.db.execute_batch("PRAGMA synchronous = FULL")?;
+        self.db()?.execute_batch("PRAGMA synchronous = FULL")?;
         let done = match step {
-            Sending::Not => self.db.execute("DELETE FROM sending WHERE mark = ?", [mark.cast_signed()]),
-            step => self.db.execute("INSERT OR REPLACE INTO sending VALUES (?, ?, ?)", params![mark.cast_signed(), step as u8, raw]),
+            Sending::Not => self.db()?.execute("DELETE FROM sending WHERE mark = ?", [mark.cast_signed()]),
+            step => self.db()?.execute("INSERT OR REPLACE INTO sending VALUES (?, ?, ?)", params![mark.cast_signed(), step as u8, raw]),
         };
-        self.db.execute_batch("PRAGMA synchronous = NORMAL")?;
+        self.db()?.execute_batch("PRAGMA synchronous = NORMAL")?;
         done.map(drop)
     }
 
     /// A mail that went out and is not among the sent ones yet.
     pub fn unfiled(&self) -> Result<Option<(u64, Vec<u8>)>> {
-        self.db.prepare_cached("SELECT mark, raw FROM sending WHERE step = 3 LIMIT 1")?.query_row([], |row| Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get(1)?))).optional()
+        self.db()?.prepare_cached("SELECT mark, raw FROM sending WHERE step = 3 LIMIT 1")?.query_row([], |row| Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get(1)?))).optional()
     }
 
     // For a service that has long names in place of numbers.
 
     /// What the service calls a folder, and from where its changes are read next.
     pub fn link(&self, folder: i64) -> Result<Option<(String, String)>> {
-        self.db.prepare_cached("SELECT id, link FROM links WHERE folder = ?")?.query_row([folder], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+        self.db()?.prepare_cached("SELECT id, link FROM links WHERE folder = ?")?.query_row([folder], |row| Ok((row.get(0)?, row.get(1)?))).optional()
     }
 
     /// The folder that the service calls so.
     pub fn linked(&self, id: &str) -> Result<Option<i64>> {
-        self.db.prepare_cached("SELECT folder FROM links WHERE id = ?")?.query_row([id], |row| row.get(0)).optional()
+        self.db()?.prepare_cached("SELECT folder FROM links WHERE id = ?")?.query_row([id], |row| row.get(0)).optional()
     }
 
     pub fn set_link(&self, folder: i64, id: &str, link: &str) -> Result<()> {
-        self.db.prepare_cached("INSERT OR REPLACE INTO links VALUES (?, ?, ?)")?.execute(params![folder, id, link]).map(drop)
+        self.db()?.prepare_cached("INSERT OR REPLACE INTO links VALUES (?, ?, ?)")?.execute(params![folder, id, link]).map(drop)
     }
 
     pub fn drop_links(&self) -> Result<()> {
-        self.db.prepare_cached("DELETE FROM links WHERE folder NOT IN (SELECT id FROM folders)")?.execute([]).map(drop)
+        self.db()?.prepare_cached("DELETE FROM links WHERE folder NOT IN (SELECT id FROM folders)")?.execute([]).map(drop)
     }
 
     /// The number of a mail that the service calls so, which it gets when it has none.
     pub fn uid(&self, id: &str) -> Result<u32> {
-        if let Some(uid) = self.db.prepare_cached("SELECT uid FROM names WHERE id = ?")?.query_row([id], |row| row.get(0)).optional()? {
+        if let Some(uid) = self.db()?.prepare_cached("SELECT uid FROM names WHERE id = ?")?.query_row([id], |row| row.get(0)).optional()? {
             return Ok(uid);
         }
-        self.db.prepare_cached("INSERT INTO names (id) VALUES (?)")?.execute([id])?;
-        Ok(self.db.last_insert_rowid() as u32)
+        self.db()?.prepare_cached("INSERT INTO names (id) VALUES (?)")?.execute([id])?;
+        Ok(self.db()?.last_insert_rowid() as u32)
     }
 
     pub fn name(&self, uid: u32) -> Result<Option<String>> {
-        self.db.prepare_cached("SELECT id FROM names WHERE uid = ?")?.query_row([uid], |row| row.get(0)).optional()
+        self.db()?.prepare_cached("SELECT id FROM names WHERE uid = ?")?.query_row([uid], |row| row.get(0)).optional()
     }
 
     /// The marker and the conversation that we gave a mail when we wrote it. The service may give it others when it goes out.
     pub fn own(&self, uid: u32) -> Result<Option<(String, u64)>> {
-        self.db.prepare_cached("SELECT marker, thread FROM names WHERE uid = ? AND marker != ''")?.query_row([uid], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))).optional()
+        self.db()?.prepare_cached("SELECT marker, thread FROM names WHERE uid = ? AND marker != ''")?.query_row([uid], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?.cast_unsigned()))).optional()
     }
 
     pub fn set_own(&self, uid: u32, marker: &str, thread: u64) -> Result<()> {
-        self.db.prepare_cached("UPDATE names SET marker = ?, thread = ? WHERE uid = ?")?.execute(params![marker, thread.cast_signed(), uid]).map(drop)
+        self.db()?.prepare_cached("UPDATE names SET marker = ?, thread = ? WHERE uid = ?")?.execute(params![marker, thread.cast_signed(), uid]).map(drop)
     }
 
     /// To which conversation a draft belongs that is on its way to the service. When nobody hears how it is called there, it is still known by its marker.
@@ -716,7 +745,7 @@ impl Books {
     }
 
     pub fn meant(&self, marker: &str) -> Result<Option<u64>> {
-        self.db.prepare_cached("SELECT thread FROM names WHERE id = ?")?.query_row([format!("draft {marker}")], |row| row.get::<_, i64>(0)).optional().map(|thread| thread.map(i64::cast_unsigned))
+        self.db()?.prepare_cached("SELECT thread FROM names WHERE id = ?")?.query_row([format!("draft {marker}")], |row| row.get::<_, i64>(0)).optional().map(|thread| thread.map(i64::cast_unsigned))
     }
 
     /// The service counts a mail of the person to this conversation, which has another number here.
@@ -724,26 +753,26 @@ impl Books {
         if theirs == ours || !self.thread(theirs)?.is_empty() {
             return Ok(());
         }
-        self.db.prepare_cached("INSERT OR IGNORE INTO talks VALUES (?, ?)")?.execute(params![theirs.cast_signed(), ours.cast_signed()]).map(drop)
+        self.db()?.prepare_cached("INSERT OR IGNORE INTO talks VALUES (?, ?)")?.execute(params![theirs.cast_signed(), ours.cast_signed()]).map(drop)
     }
 
     /// The number here of a conversation at the service.
     pub fn talk(&self, theirs: u64) -> Result<u64> {
-        Ok(self.db.prepare_cached("SELECT ours FROM talks WHERE theirs = ?")?.query_row([theirs.cast_signed()], |row| row.get::<_, i64>(0)).optional()?.map_or(theirs, i64::cast_unsigned))
+        Ok(self.db()?.prepare_cached("SELECT ours FROM talks WHERE theirs = ?")?.query_row([theirs.cast_signed()], |row| row.get::<_, i64>(0)).optional()?.map_or(theirs, i64::cast_unsigned))
     }
 
     /// What a list shows of a mail came with the listing. It is kept until somebody asks for it.
     pub fn set_row(&self, uid: u32, row: &str) -> Result<()> {
-        self.db.prepare_cached("UPDATE names SET row = ? WHERE uid = ?")?.execute(params![row, uid]).map(drop)
+        self.db()?.prepare_cached("UPDATE names SET row = ? WHERE uid = ?")?.execute(params![row, uid]).map(drop)
     }
 
     pub fn row(&self, uid: u32) -> Result<Option<String>> {
-        self.db.prepare_cached("SELECT row FROM names WHERE uid = ? AND row != ''")?.query_row([uid], |row| row.get(0)).optional()
+        self.db()?.prepare_cached("SELECT row FROM names WHERE uid = ? AND row != ''")?.query_row([uid], |row| row.get(0)).optional()
     }
 
     /// Every mail with where it lies, for a look from outside.
     pub fn all(&self) -> Result<HashMap<u64, Labels>> {
-        self.db.prepare_cached("SELECT id, n FROM mails")?.query_map([], |row| Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get::<_, i64>(1)?)))?
+        self.db()?.prepare_cached("SELECT id, n FROM mails")?.query_map([], |row| Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get::<_, i64>(1)?)))?
             .filter_map(|one| one.and_then(|(id, n)| Ok(self.labels(n)?.map(|labels| (id, labels)))).transpose()).collect()
     }
 }
@@ -752,26 +781,91 @@ impl Books {
 mod tests {
     use super::*;
 
+    #[test]
+    fn commit_errors_survive_a_successful_rollback() {
+        let mut books = Books::open(Path::new(":memory:"), 10).unwrap();
+        books.db().unwrap().execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TABLE parent(key INTEGER PRIMARY KEY);
+            CREATE TABLE child(value INTEGER REFERENCES parent(key) DEFERRABLE INITIALLY DEFERRED);").unwrap();
+        books.begin().unwrap();
+        books.set_fact("changed", 42).unwrap();
+        books.db().unwrap().execute("INSERT INTO child VALUES(999)", []).unwrap();
+        assert_eq!(books.end(true).unwrap_err().sqlite_error_code(), Some(rusqlite::ErrorCode::ConstraintViolation));
+        assert_eq!(books.fact("changed").unwrap(), 0);
+        for (commit, expected) in [(false, 0), (true, 42)] {
+            books.begin().unwrap();
+            books.set_fact("changed", 42).unwrap();
+            books.end(commit).unwrap();
+            assert_eq!(books.fact("changed").unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_busy_open_preserves_the_sending_journal() {
+        let dir = std::env::temp_dir().join(format!("books-busy-{}-{}", std::process::id(), crate::when::now()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("test.db");
+        let mut first = Books::open(&file, 10).unwrap();
+        first.set_sending(421, Sending::Maybe, b"synthetic envelope").unwrap();
+        first.begin().unwrap();
+        let error = Books::open_with_timeout(&file, 20, 10).err().expect("writer is busy");
+        assert_eq!(error.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseBusy));
+        first.end(false).unwrap();
+        drop(first);
+        assert_eq!(Books::open(&file, 30).unwrap().sending(421).unwrap(), Sending::Maybe);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rebuilding_folder_mappings_preserves_uncertain_and_unfiled_sends() {
+        let dir = std::env::temp_dir().join(format!("books-rebuild-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("test.db");
+        let db = Books::open(&file, 10).unwrap();
+        db.set_sending(1, Sending::Maybe, b"unconfirmed").unwrap();
+        db.set_sending(2, Sending::Gone, b"accepted").unwrap();
+        db.set_fact("folders", 9).unwrap();
+        drop(db);
+        Books::reset_folders(&file, 20).unwrap();
+        let db = Books::open(&file, 30).unwrap();
+        assert_eq!(db.fact("folders").unwrap(), 0);
+        assert_eq!(db.sending(1).unwrap(), Sending::Maybe);
+        assert_eq!(db.unfiled().unwrap(), Some((2, b"accepted".to_vec())));
+        drop(db);
+        let broken = dir.join("broken.db");
+        std::fs::write(&broken, b"synthetic unreadable journal").unwrap();
+        assert!(Books::open(&broken, 40).is_err());
+        assert_eq!(std::fs::read(broken).unwrap(), b"synthetic unreadable journal");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_recovery_retires_the_connection() {
+        let mut books = Books::open(Path::new(":memory:"), 10).unwrap();
+        books.db().unwrap().execute_batch("DROP TABLE folders").unwrap();
+        books.begin().unwrap();
+        assert!(books.end(false).is_err());
+        assert!(books.begin().is_err());
+        assert!(books.set_sending(1, Sending::Maybe, &[]).is_err());
+    }
+
     fn head(uid: u32, flags: u8, marker: &str, more: &[(&str, &str)]) -> Head {
         let mut headers = vec![("Message-ID".into(), format!("<{marker}>")), ("From".into(), "a@x.example".into())];
         headers.extend(more.iter().map(|(name, value)| ((*name).into(), (*value).into())));
         Head { uid, flags, size: 100, came: 1_800_000_000_000, headers, ..Head::default() }
     }
 
-    fn books(name: &str) -> Books {
-        let file = std::env::temp_dir().join(format!("books-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_file(&file);
-        let mut books = Books::open(&file, 5_000).unwrap();
+    fn books() -> Books {
+        let mut books = Books::open(Path::new(":memory:"), 5_000).unwrap();
         let like = |words: &[&str]| words.iter().map(|word| (*word).to_string()).collect::<Vec<_>>();
         books.list_folders(&[(like(&[]), "/".into(), "INBOX".into()), (like(&["\\sent"]), "/".into(), "Out".into()), (like(&[]), "/".into(), "Sent".into()), (like(&[]), "/".into(), "Papierkorb".into()), (like(&["\\noselect"]), "/".into(), "Shelf".into()),
             (like(&[]), "/".into(), "Shelf/Bills".into()), (like(&["\\all"]), "/".into(), "All Mail".into()), (like(&[]), "/".into(), "Archive".into()), (like(&[]), "/".into(), "Drafts".into())]).unwrap();
-        std::fs::remove_file(&file).unwrap();
         books
     }
 
     #[test]
     fn folders_have_a_role() {
-        let books = books("roles");
+        let books = books();
         let role = |name: &str| books.folders().iter().find(|folder| folder.name == name).map(|folder| folder.role);
         assert_eq!([role("INBOX"), role("Out"), role("Sent"), role("Papierkorb"), role("Shelf"), role("Shelf/Bills"), role("All Mail"), role("Archive")],
             [Some(Role::Inbox), Some(Role::Sent), Some(Role::Own), Some(Role::Trash), None, Some(Role::Own), None, Some(Role::Archive)]);
@@ -779,7 +873,7 @@ mod tests {
 
     #[test]
     fn a_mail_in_several_folders_is_one() {
-        let mut books = books("one");
+        let mut books = books();
         let of = |books: &Books, role: Role| books.with_role(role).unwrap().clone();
         let (inbox, sent, trash) = (of(&books, Role::Inbox), of(&books, Role::Sent), of(&books, Role::Trash));
         books.put(&inbox, &[head(1, 0, "a", &[]), head(2, SEEN, "b", &[("References", "<a> <x>")])]).unwrap();

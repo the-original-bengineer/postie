@@ -149,7 +149,7 @@ pub fn suits(all: &[(String, Busy)], from: u32, till: u32) -> (String, bool) {
 }
 
 /// How often something comes back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Repeat {
     #[default]
     Never,
@@ -168,9 +168,16 @@ impl Repeat {
     ];
 }
 
+pub const HOLD_TITLE: &str = "Time held";
+
 /// What the person wants to stand in a calendar.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wish {
+    /// Kept across an uncertain create and its reopened editor. A new card starts without an ID.
+    pub create_id: String,
+    /// Conference creation is idempotent independently of the calendar event.
+    #[serde(default)]
+    pub meet_id: String,
     pub account: String,
     pub calendar: String,
     pub title: String,
@@ -191,6 +198,8 @@ pub struct Wish {
 impl Wish {
     pub fn of(event: &Event) -> Self {
         Self {
+            create_id: String::new(),
+            meet_id: String::new(),
             account: event.account.clone(), calendar: event.calendar.clone(), title: event.title.clone(), start: event.start, end: event.end, whole_day: event.whole_day,
             guests: event.others().filter(|guest| !guest.is_room).map(|guest| engine::compose::person(&guest.name, &guest.address)).collect(),
             meets: !event.call.is_empty(), place: event.place.clone(), about: event.about.clone(), repeats: Repeat::Never, old: Some(Box::new(event.clone())),

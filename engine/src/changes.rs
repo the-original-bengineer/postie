@@ -55,7 +55,31 @@ pub enum Action {
 
 /// What takes the last action back.
 #[derive(Debug, Default)]
-pub struct Undo(Vec<(u32, Vec<(String, bool)>)>, Vec<(u32, Thrown)>);
+pub struct Undo {
+    labels: Vec<(u32, Vec<(String, bool)>)>,
+    drafts: Vec<(u32, Thrown)>,
+    through: i64,
+}
+
+impl Undo {
+    pub fn is_empty(&self) -> bool {
+        self.labels.is_empty() && self.drafts.is_empty()
+    }
+}
+
+// The worker keeps its Undo stack and these last-writer numbers for the lifetime of one connection.
+// The mutually exclusive folder choices are one field, as are reminder and snooze times.
+fn field(label: &str) -> &str {
+    match label {
+        "INBOX" | "TRASH" | "SPAM" => "place",
+        "WAITS" | "SNOOZED" | "BACK" => "time",
+        other => other,
+    }
+}
+
+fn edited(step: &Transaction, mail: u32, label: &str) -> Result<()> {
+    step.prepare_cached("INSERT OR REPLACE INTO postie_edits (mail, field) VALUES (?, ?)")?.execute(params![mail, field(label)]).map(drop)
+}
 
 /// A change that Gmail did not make. The list shows the state at Gmail again.
 #[derive(Debug, PartialEq)]
@@ -188,6 +212,9 @@ impl Shown {
     /// The person wants the label on or off. `unsure` when Gmail may have changed it by itself, as it does for mail in Trash.
     fn click(&mut self, step: &Transaction, label: &str, on: bool, unsure: bool) -> Result<()> {
         let is_on = self.has(step, label)?;
+        if is_on != on {
+            edited(step, self.mail.id, label)?;
+        }
         if OWN.iter().any(|(name, _)| *name == label) {
             return self.show(step, label, on);
         }
@@ -395,15 +422,17 @@ pub(crate) fn doubtful(step: &Transaction, account: u16, before: i64) -> Result<
 }
 
 fn wait(step: &Transaction, mail: u32, until: u32) -> Result<()> {
+    edited(step, mail, "WAITS")?;
     step.prepare_cached("INSERT INTO later VALUES (?1, ?2) ON CONFLICT DO UPDATE SET until = ?2")?.execute(params![mail, until]).map(|_| ())
 }
 
 impl Undo {
     /// Takes back what was done later, and then this.
     pub fn after(mut self, later: Self) -> Self {
-        let first = std::mem::replace(&mut self.0, later.0);
-        self.0.extend(first);
-        self.1.extend(later.1);
+        let first = std::mem::replace(&mut self.labels, later.labels);
+        self.labels.extend(first);
+        self.drafts.extend(later.drafts);
+        self.through = self.through.max(later.through);
         self
     }
 }
@@ -426,7 +455,7 @@ impl Store {
                     let folders = has_folders(step, mail.mail.account)?;
                     let thrown = outbox::throw(step, mail.mail.account, "", mail.gmail, now, !folders)?;
                     let is_thrown = thrown.is_some();
-                    undo.1.extend(thrown.map(|thrown| (*id, thrown)));
+                    undo.drafts.extend(thrown.map(|thrown| (*id, thrown)));
                     if !folders {
                         if is_thrown {
                             mail.hide(step, true)?;
@@ -502,9 +531,10 @@ impl Store {
                 } else if !back.is_empty() {
                     mail.save(step)?;
                     changed.push(mail.mail);
-                    undo.0.push((*id, back));
+                    undo.labels.push((*id, back));
                 }
             }
+            undo.through = step.query_row("SELECT coalesce(max(serial), 0) FROM postie_edits", [], |row| row.get(0))?;
             Ok((changed, undo))
         })
     }
@@ -582,9 +612,23 @@ impl Store {
 
     /// Gives the mails as they are now, and whether some draft could not be brought back any more.
     pub fn undo(&mut self, undo: &Undo, now: i64) -> Result<(Vec<Mail>, bool)> {
+        self.undo_checked(undo, now).map(|(mails, late, _)| (mails, late))
+    }
+
+    /// Also report fields skipped because somebody made a later decision, even if the value is the same again.
+    pub fn undo_checked(&mut self, undo: &Undo, now: i64) -> Result<(Vec<Mail>, bool, bool)> {
         self.step(|step| {
+            let mut skipped = false;
+            let mut later = step.prepare_cached("SELECT field FROM postie_edits WHERE mail = ? AND serial > ?")?;
+            // Snapshot before applying any part of a multi-action rule.
+            let mut protected = HashSet::new();
+            for (id, _) in &undo.labels {
+                for label in later.query_map(params![id, undo.through], |row| row.get::<_, String>(0))? {
+                    protected.insert((*id, label?));
+                }
+            }
             let (mut changed, mut late) = (vec![], false);
-            for (id, thrown) in &undo.1 {
+            for (id, thrown) in &undo.drafts {
                 let back = outbox::bring_back(step, thrown, now)?;
                 late |= !back;
                 if let Some(mut mail) = by_id(step, *id)?.filter(|mail| back && mail.mail.flags & GONE != 0) {
@@ -592,17 +636,20 @@ impl Store {
                     changed.push(mail.mail);
                 }
             }
-            for (id, back) in &undo.0 {
-                let Some(mut mail) = by_id(step, *id)? else { continue };
+            for (id, back) in &undo.labels {
+                let Some(mut mail) = by_id(step, *id)? else { skipped = true; continue };
+                let remaining: Vec<_> = back.iter().filter(|(label, _)| !protected.contains(&(*id, field(label).to_string()))).collect();
+                skipped |= remaining.len() != back.len();
+                if remaining.is_empty() { continue; }
                 let places = ["TRASH", "SPAM", "INBOX"];
-                let returns = back.iter().any(|(label, on)| !on && places[..2].contains(&label.as_str()));
-                for (label, on) in back {
+                let returns = remaining.iter().copied().any(|(label, on)| !on && places[..2].contains(&label.as_str()));
+                for (label, on) in remaining {
                     mail.click(step, label, *on, returns && !places.contains(&label.as_str()))?;
                 }
                 mail.save(step)?;
                 changed.push(mail.mail);
             }
-            Ok((changed, late))
+            Ok((changed, late, skipped))
         })
     }
 }

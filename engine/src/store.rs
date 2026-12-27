@@ -321,12 +321,64 @@ impl Store {
                 let mut store = Self(db);
                 store.begin_rows()?;
                 store.0.execute_batch(&format!("BEGIN; {} COMMIT;", steps[old as usize..].concat()))?;
+                store.postie_tables()?;
                 return Ok(store);
             }
             16 => {}
             newer => return Err(rusqlite::Error::IntegralValueOutOfRange(0, newer)),
         }
-        Ok(Self(db))
+        let store = Self(db);
+        store.postie_tables()?;
+        Ok(store)
+    }
+
+    // The fork owns these tables. Keep the upstream schema version, including when opening an older store.
+    fn postie_tables(&self) -> Result<()> {
+        self.0.execute_batch("CREATE TABLE IF NOT EXISTS postie_drafts (
+            id INTEGER PRIMARY KEY REFERENCES outbox(id) ON DELETE CASCADE,
+            revision INTEGER NOT NULL, shown INTEGER NOT NULL UNIQUE
+        );
+        CREATE TEMP TABLE postie_confirmation (id INTEGER PRIMARY KEY, candidate TEXT NOT NULL);
+        CREATE TEMP TABLE postie_edits (
+            serial INTEGER PRIMARY KEY, mail INTEGER NOT NULL, field TEXT NOT NULL,
+            UNIQUE(mail, field)
+        );")
+    }
+
+    /// Keep the access rule in the query. A schema view over the outbox can obstruct migrations.
+    pub(crate) fn owned_drafts() -> String {
+        format!("(SELECT o.id, o.account, o.marker, d.shown, d.revision FROM postie_drafts d JOIN outbox o ON o.id = d.id
+            JOIN mails m ON m.id = d.shown AND m.gmail = o.mail AND m.account = o.account
+            WHERE o.version = d.revision AND o.wish = 1 AND o.after = 0 AND o.step IN (0, 1, 2, 4)
+              AND o.marker != '' AND m.flags & {} = {DRAFT}
+              AND NOT EXISTS (SELECT 1 FROM outbox other WHERE other.id != o.id AND other.marker = o.marker))",
+            GONE | TRASH | SPAM | DRAFT)
+    }
+
+    fn visible_mails() -> String {
+        format!("(SELECT * FROM mails WHERE flags & {} = 0 AND (flags & {DRAFT} = 0 OR id IN (SELECT shown FROM {})))",
+            GONE | TRASH | SPAM, Self::owned_drafts())
+    }
+
+    /// Keep the visibility check, headers, body and files on the same revision during a tool call.
+    /// The assistant reads through its own connection. The mail worker can keep writing in WAL mode.
+    pub fn assistant_snapshot(&self) -> Result<impl Drop + '_> {
+        self.0.unchecked_transaction()
+    }
+
+    /// Filter individual messages before grouping them into threads or counting matches.
+    pub fn assistant_index(&self) -> Result<Index> {
+        self.load_from(false, &Self::visible_mails())
+    }
+
+    pub fn assistant_can_read(&self, mail: u32) -> Result<bool> {
+        self.0.prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM {} WHERE id = ?)", Self::visible_mails()))?.query_row([mail], |row| row.get(0))
+    }
+
+    /// Presence is needed for the automatic reply guard even when the draft is private.
+    pub fn has_draft(&self, mail: u32) -> Result<bool> {
+        self.0.prepare_cached("SELECT EXISTS (SELECT 1 FROM mails one JOIN mails m USING (account, thread)
+            WHERE one.id = ? AND m.flags & ? = ?)")?.query_row(params![mail, DRAFT | GONE | TRASH | SPAM, DRAFT], |row| row.get(0))
     }
 
     /// Takes the first words of a mail from its text where its row has none.
@@ -415,7 +467,7 @@ impl Store {
 
     /// The mails that are here, and the lowest number that no mail ever had. That can be higher than `next`, when the latest mails are gone again.
     pub fn known(&self) -> Result<(Bits, u32)> {
-        let next = self.0.query_row("SELECT ifnull(max(seq), -1) + 1 FROM sqlite_sequence WHERE name = 'mails'", [], |row| row.get(0))?;
+        let next = self.0.query_row("SELECT ifnull(max(seq), -1) + 1 FROM main.sqlite_sequence WHERE name = 'mails'", [], |row| row.get(0))?;
         let mut here = Bits::new(next as usize);
         let mut mails = self.0.prepare("SELECT id FROM mails")?;
         let mut rows = mails.query([])?;
@@ -453,8 +505,12 @@ impl Store {
 
     /// Every mail in the lists. `apart` gives each a line of its own, not one to a conversation.
     pub fn load(&self, apart: bool) -> Result<Index> {
+        self.load_from(apart, "mails")
+    }
+
+    fn load_from(&self, apart: bool, source: &str) -> Result<Index> {
         let mut index = Index::new(apart);
-        let mut all = self.0.prepare("SELECT id, account, thread, date, flags, labels FROM mails")?;
+        let mut all = self.0.prepare(&format!("SELECT id, account, thread, date, flags, labels FROM {source}"))?;
         let mut rows = all.query([])?;
         while let Some(row) = rows.next()? {
             let labels = numbers(row.get_ref(5)?.as_blob()?);
@@ -657,11 +713,19 @@ impl Store {
 
     /// Every mail of the conversation that `mail` is part of, oldest first, the ones in Trash and Spam too.
     pub fn conversation(&self, mail: u32) -> Result<Vec<(Mail, Head)>> {
-        let mut all = self.0.prepare_cached(
+        self.conversation_from(mail, "mails")
+    }
+
+    pub fn assistant_conversation(&self, mail: u32) -> Result<Vec<(Mail, Head)>> {
+        self.conversation_from(mail, &Self::visible_mails())
+    }
+
+    fn conversation_from(&self, mail: u32, source: &str) -> Result<Vec<(Mail, Head)>> {
+        let mut all = self.0.prepare_cached(&format!(
             "SELECT m.id, m.account, m.thread, m.date, m.flags, h.sender, h.recipients, h.subject, h.preview, h.files
-             FROM mails one JOIN mails m ON m.account = one.account AND m.thread = one.thread JOIN heads h ON h.mail = m.id
+             FROM {source} one JOIN {source} m ON m.account = one.account AND m.thread = one.thread JOIN heads h ON h.mail = m.id
              WHERE one.id = ? AND m.flags & 32768 = 0 ORDER BY m.date, m.id",
-        )?;
+        ))?;
         let mails = all.query_map([mail], |row| {
             let mail = Mail { id: row.get(0)?, account: row.get(1)?, thread: row.get::<_, i64>(2)?.cast_unsigned(), date: row.get(3)?, flags: row.get(4)?, labels: vec![] };
             Ok((mail, Head { from: row.get(5)?, to: row.get(6)?, subject: row.get(7)?, preview: row.get(8)?, files: row.get(9)? }))

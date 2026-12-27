@@ -2,7 +2,7 @@
 //!
 //! A mail first becomes a draft at Gmail, and then that draft is sent. Gmail uses the draft up when it sends it, so after a lost answer the
 //! draft itself tells what happened: when it is still there after a minute, nothing went out and the same draft may be sent again. When it is
-//! gone, the sent copy in its conversation is the proof. Without that proof the person is told, and nothing is sent again.
+//! gone, only a sent copy with the same Message-ID is proof. Without that proof the person is told, and nothing is sent again.
 //!
 //! A mail that is still being written goes the same way as far as its draft, which is then replaced each time the person has changed it. All
 //! of this hangs on the Message-ID: it stays the same from the first word until the mail is sent or thrown away.
@@ -49,6 +49,21 @@ const AWAY: u8 = 2;
 /// The mails that have something to do before the time in the first parameter.
 pub(crate) const WAITING: &str = "(step != 4 OR wish = 2) AND NOT (step = 2 AND wish = 1 AND known = version AND untidy = 0) AND NOT (step IN (0, 2) AND wish = 0 AND after > ?1 AND (after <= ?1 + 60000 OR step = 2 AND known = version))";
 
+/// The exact assistant save which is still eligible for editing or unattended removal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftRevision {
+    pub id: i64,
+    pub account: u16,
+    pub marker: String,
+    pub mail: u32,
+    pub revision: i64,
+}
+
+fn owned(db: &rusqlite::Connection, mail: u32) -> Result<Option<DraftRevision>> {
+    db.prepare_cached(&format!("SELECT id, account, marker, revision FROM {} WHERE shown = ?", Store::owned_drafts()))?
+        .query_row([mail], |row| Ok(DraftRevision { id: row.get(0)?, account: row.get(1)?, marker: row.get(2)?, mail, revision: row.get(3)? })).optional()
+}
+
 /// A mail as the person has written it so far.
 pub struct Written<'a> {
     pub account: u16,
@@ -89,6 +104,7 @@ pub(crate) enum Ask {
     Send,
     Look,
     Proof,
+    Confirm(String),
     Leftovers,
     /// Which draft is this mail? Gmail deletes a draft by a number of its own.
     Which,
@@ -116,6 +132,8 @@ pub struct Unsent {
     pub subject: String,
     /// It does not go any further without the person. Otherwise it leaves by itself as soon as the way is free.
     pub stuck: bool,
+    /// Sent status is unresolved. Do not present this as a confirmed rejection or queue another send.
+    pub uncertain: bool,
     /// The person only wanted to keep it.
     pub draft: bool,
     /// What Gmail said about it, or nothing.
@@ -168,69 +186,119 @@ struct Drafts<'a> {
 struct Thread<'a> {
     #[serde(borrow)]
     messages: Vec<Message<'a>>,
+    #[serde(rename = "nextPageToken")]
+    next: Option<String>,
+}
+
+impl Message<'_> {
+    fn is_sent_copy(&self) -> bool {
+        self.label_ids.iter().any(|label| label == "SENT") && !self.label_ids.iter().any(|label| label == "DRAFT")
+    }
 }
 
 impl Store {
     /// Puts a mail in the outbox. It leaves at `after`, in milliseconds since 1970, or stays a draft without that. Gives its number, or nothing
     /// when a mail with this marker is already on its way or thrown away: then it needs another marker.
     pub fn write(&mut self, mail: &Written, after: Option<i64>) -> Result<Option<i64>> {
-        // An empty marker would find any draft.
+        self.step(|step| Self::write_in(step, mail, after))
+    }
+
+    fn write_in(step: &Transaction, mail: &Written, after: Option<i64>) -> Result<Option<i64>> {
         if mail.marker.is_empty() || mail.marker.contains(|c: char| c.is_whitespace() || c.is_control()) {
             return Ok(None);
         }
         let (wish, after) = (if after.is_some() { SEND } else { KEEP }, after.unwrap_or_default());
-        self.step(|step| {
-            let known: Option<(i64, u8, u8)> = step.prepare_cached("SELECT id, step, wish FROM outbox WHERE account = ? AND marker = ?")?
-                .query_row(params![mail.account, mail.marker], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
-            match known {
-                Some((id, 0 | 1 | 2 | 4, SEND | KEEP)) => {
-                    // Nothing is under way for one that was stuck, so it may begin again.
-                    step.prepare_cached("UPDATE outbox SET raw = ?, after = ?, wish = ?, remind = ?, version = version + 1, trouble = '',
-                        step = CASE WHEN step != 4 THEN step WHEN draft = '' THEN 0 ELSE 2 END WHERE id = ?")?.execute(params![mail.raw, after, wish, mail.remind, id])?;
-                    Ok(Some(id))
-                }
-                // It was thrown away in a list while the person goes on writing. What Gmail has of it is looked for if nobody knows.
-                Some((id, 0 | 1 | 2 | 4 | 6, AWAY)) => {
-                    step.prepare_cached("UPDATE outbox SET raw = ?, after = ?, wish = ?, remind = ?, version = version + 1, trouble = '',
-                        step = CASE WHEN step IN (0, 1) THEN step WHEN draft != '' THEN 2 WHEN length(raw) = 0 THEN 1 ELSE 0 END WHERE id = ?")?.execute(params![mail.raw, after, wish, mail.remind, id])?;
-                    Ok(Some(id))
-                }
-                Some(_) => Ok(None),
-                None => {
-                    let thread = mail.thread.filter(|thread| !is_ours(*thread)).map_or(String::new(), |thread| format!("{thread:x}"));
-                    step.prepare_cached("INSERT INTO outbox (account, after, marker, raw, thread, wish, step, remind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?
-                        .execute(params![mail.account, after, mail.marker, mail.raw, thread, wish, if mail.old { Step::Making } else { Step::New } as u8, mail.remind])?;
-                    Ok(Some(step.last_insert_rowid()))
-                }
+        let known: Option<(i64, u8, u8)> = step.prepare_cached("SELECT id, step, wish FROM outbox WHERE account = ? AND marker = ?")?
+            .query_row(params![mail.account, mail.marker], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+        match known {
+            Some((id, 0 | 1 | 2 | 4, SEND | KEEP)) => {
+                // Nothing is under way for one that was stuck, so it may begin again.
+                step.prepare_cached("UPDATE outbox SET raw = ?, after = ?, wish = ?, remind = ?, version = version + 1, trouble = '',
+                    step = CASE WHEN step != 4 THEN step WHEN draft = '' THEN 0 ELSE 2 END WHERE id = ?")?.execute(params![mail.raw, after, wish, mail.remind, id])?;
+                Ok(Some(id))
             }
+            // It was thrown away in a list while the person goes on writing. What Gmail has of it is looked for if nobody knows.
+            Some((id, 0 | 1 | 2 | 4 | 6, AWAY)) => {
+                step.prepare_cached("UPDATE outbox SET raw = ?, after = ?, wish = ?, remind = ?, version = version + 1, trouble = '',
+                    step = CASE WHEN step IN (0, 1) THEN step WHEN draft != '' THEN 2 WHEN length(raw) = 0 THEN 1 ELSE 0 END WHERE id = ?")?.execute(params![mail.raw, after, wish, mail.remind, id])?;
+                Ok(Some(id))
+            }
+            Some(_) => Ok(None),
+            None => {
+                let thread = mail.thread.filter(|thread| !is_ours(*thread)).map_or(String::new(), |thread| format!("{thread:x}"));
+                step.prepare_cached("INSERT INTO outbox (account, after, marker, raw, thread, wish, step, remind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?
+                    .execute(params![mail.account, after, mail.marker, mail.raw, thread, wish, if mail.old { Step::Making } else { Step::New } as u8, mail.remind])?;
+                Ok(Some(step.last_insert_rowid()))
+            }
+        }
+    }
+
+    pub fn assistant_draft(&self, mail: u32) -> Result<Option<DraftRevision>> {
+        owned(&self.0, mail)
+    }
+
+    /// Recheck ownership, save the new version and publish it to the lists in a single write transaction.
+    pub fn save_assistant_draft(&mut self, mail: &Written, expected: Option<&DraftRevision>, automatic: bool, now: i64) -> Result<Option<(DraftRevision, Vec<Mail>)>> {
+        self.step(|step| {
+            if let Some(old) = expected {
+                if old.account != mail.account || old.marker != mail.marker || owned(step, old.mail)?.as_ref() != Some(old) {
+                    return Ok(None);
+                }
+            } else if mail.old || step.query_row("SELECT EXISTS (SELECT 1 FROM outbox WHERE marker = ?)", [mail.marker], |row| row.get::<_, bool>(0))? {
+                return Ok(None);
+            }
+            if automatic && let Some(thread) = mail.thread && step.query_row(
+                "SELECT EXISTS (SELECT 1 FROM mails WHERE account = ? AND thread = ? AND flags & ? = ?)",
+                params![mail.account, thread.cast_signed(), DRAFT | GONE | crate::index::TRASH | crate::index::SPAM, DRAFT], |row| row.get::<_, bool>(0)
+            )? {
+                return Ok(None);
+            }
+            let Some(id) = Self::write_in(step, mail, None)? else { return Ok(None) };
+            let changed = Self::show_in(step, id, expected.map(|old| old.mail), now)?;
+            let shown = changed.iter().find(|one| one.flags & (DRAFT | GONE) == DRAFT).ok_or(rusqlite::Error::QueryReturnedNoRows)?.id;
+            step.execute("INSERT OR REPLACE INTO postie_drafts (id, revision, shown) SELECT id, version, ? FROM outbox WHERE id = ?", params![shown, id])?;
+            let current = owned(step, shown)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            Ok(Some((current, changed)))
+        })
+    }
+
+    pub fn remove_assistant_draft(&mut self, expected: &DraftRevision, now: i64) -> Result<Option<Vec<Mail>>> {
+        self.step(|step| {
+            if owned(step, expected.mail)?.as_ref() != Some(expected) {
+                return Ok(None);
+            }
+            let changed = Self::throw_in(step, expected.account, &expected.marker, Some(expected.mail), now)?;
+            Ok((!changed.is_empty()).then_some(changed))
         })
     }
 
     /// Puts a draft among the mails here as the person has written it by now, so that nobody waits for Gmail to see it. `from` is the mail in the lists that
     /// it was opened from. Gives the mails that changed.
     pub fn show(&mut self, id: i64, from: Option<u32>, now: i64) -> Result<Vec<Mail>> {
-        self.step(|step| {
-            let (account, raw, thread, wish, after, mail) = step.prepare_cached("SELECT account, raw, thread, wish, after, mail FROM outbox WHERE id = ?")?
-                .query_row([id], |row| Ok((row.get::<_, u16>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, String>(2)?, row.get::<_, u8>(3)?, row.get::<_, i64>(4)?, row.get::<_, i64>(5)?.cast_unsigned())))?;
-            let before = if mail != 0 { changes::by_gmail(step, account, mail)? } else { from.map(|mail| changes::by_id(step, mail)).transpose()?.flatten() };
-            let before = before.filter(|one| one.mail.account == account && one.mail.flags & DRAFT != 0);
-            // One that leaves in a moment is no draft, unless it is among them already.
-            if wish == AWAY || wish == SEND && after <= now + SOON && before.is_none() {
-                return Ok(vec![]);
-            }
-            let gmail = before.as_ref().map(|one| one.gmail).or((mail != 0).then_some(mail)).unwrap_or(OURS | id.cast_unsigned());
-            let thread = crate::message::number(&thread).or(before.as_ref().map(|one| one.mail.thread)).unwrap_or(gmail);
-            let mut changed = vec![];
-            // The lists and the word index know a mail by its number here, so another text and another time make another mail.
-            if let Some(mut one) = before {
-                step.prepare_cached("DELETE FROM mails WHERE id = ?")?.execute([one.mail.id])?;
-                one.mail.flags |= GONE;
-                changed.push(one.mail);
-            }
-            changed.extend(place(step, account, &raw, (gmail, thread), "DRAFT", now)?);
-            step.prepare_cached("UPDATE outbox SET mail = ? WHERE id = ?")?.execute([gmail.cast_signed(), id])?;
-            Ok(changed)
-        })
+        self.step(|step| Self::show_in(step, id, from, now))
+    }
+
+    fn show_in(step: &Transaction, id: i64, from: Option<u32>, now: i64) -> Result<Vec<Mail>> {
+        let (account, raw, thread, wish, after, mail) = step.prepare_cached("SELECT account, raw, thread, wish, after, mail FROM outbox WHERE id = ?")?
+            .query_row([id], |row| Ok((row.get::<_, u16>(0)?, row.get::<_, Vec<u8>>(1)?, row.get::<_, String>(2)?, row.get::<_, u8>(3)?, row.get::<_, i64>(4)?, row.get::<_, i64>(5)?.cast_unsigned())))?;
+        let before = if mail != 0 { changes::by_gmail(step, account, mail)? } else { from.map(|mail| changes::by_id(step, mail)).transpose()?.flatten() };
+        let before = before.filter(|one| one.mail.account == account && one.mail.flags & DRAFT != 0);
+        // One that leaves in a moment is no draft, unless it is among them already.
+        if wish == AWAY || wish == SEND && after <= now + SOON && before.is_none() {
+            return Ok(vec![]);
+        }
+        let gmail = before.as_ref().map(|one| one.gmail).or((mail != 0).then_some(mail)).unwrap_or(OURS | id.cast_unsigned());
+        let thread = crate::message::number(&thread).or(before.as_ref().map(|one| one.mail.thread)).unwrap_or(gmail);
+        let mut changed = vec![];
+        // The lists and the word index know a mail by its number here, so another text and another time make another mail.
+        if let Some(mut one) = before {
+            step.prepare_cached("DELETE FROM mails WHERE id = ?")?.execute([one.mail.id])?;
+            one.mail.flags |= GONE;
+            changed.push(one.mail);
+        }
+        changed.extend(place(step, account, &raw, (gmail, thread), "DRAFT", now)?);
+        step.prepare_cached("UPDATE outbox SET mail = ? WHERE id = ?")?.execute([gmail.cast_signed(), id])?;
+        Ok(changed)
     }
 
     /// The number of a mail in the outbox.
@@ -262,15 +330,17 @@ impl Store {
 
     /// Throws a mail away that was not sent, and its draft at Gmail a little later. `draft` is the mail that shows it here. Gives the mails that changed.
     pub fn throw_away(&mut self, account: u16, marker: &str, draft: Option<u32>, now: i64) -> Result<Vec<Mail>> {
-        self.step(|step| {
-            let mut shown = draft.map(|mail| changes::by_id(step, mail)).transpose()?.flatten().filter(|one| one.mail.account == account && one.mail.flags & DRAFT != 0);
-            let Some(Thrown(id, _)) = throw(step, account, marker, shown.as_ref().map_or(0, |one| one.gmail), now, true)? else { return Ok(vec![]) };
-            let mail: i64 = step.prepare_cached("SELECT mail FROM outbox WHERE id = ?")?.query_row([id], |row| row.get(0))?;
-            if mail != 0 && let Some(now) = changes::by_gmail(step, account, mail.cast_unsigned())? {
-                shown = Some(now);
-            }
-            shown.map(|mut one| { one.hide(step, true)?; Ok(one.mail) }).into_iter().collect()
-        })
+        self.step(|step| Self::throw_in(step, account, marker, draft, now))
+    }
+
+    fn throw_in(step: &Transaction, account: u16, marker: &str, draft: Option<u32>, now: i64) -> Result<Vec<Mail>> {
+        let mut shown = draft.map(|mail| changes::by_id(step, mail)).transpose()?.flatten().filter(|one| one.mail.account == account && one.mail.flags & DRAFT != 0);
+        let Some(Thrown(id, _)) = throw(step, account, marker, shown.as_ref().map_or(0, |one| one.gmail), now, true)? else { return Ok(vec![]) };
+        let mail: i64 = step.prepare_cached("SELECT mail FROM outbox WHERE id = ?")?.query_row([id], |row| row.get(0))?;
+        if mail != 0 && let Some(now) = changes::by_gmail(step, account, mail.cast_unsigned())? {
+            shown = Some(now);
+        }
+        shown.map(|mut one| { one.hide(step, true)?; Ok(one.mail) }).into_iter().collect()
     }
 
     /// The person takes that back. Too late, and it gives nothing.
@@ -288,13 +358,14 @@ impl Store {
 
     /// The mails that should have left by now, and the drafts that could not be saved, the oldest first.
     pub fn unsent(&self, now: i64) -> Result<Vec<Unsent>> {
-        let mut all = self.0.prepare_cached("SELECT id, account, marker, substr(raw, 1, 65536), step = 4, wish = 1, trouble FROM outbox
+        let mut all = self.0.prepare_cached("SELECT id, account, marker, substr(raw, 1, 65536), step = 4, wish = 1, trouble,
+            wish = 0 AND (step IN (3, 5) OR (step = 4 AND trouble = '')) FROM outbox
             WHERE length(raw) > 0 AND (step = 4 AND wish IN (0, 1) OR wish = 0 AND step IN (0, 1, 2, 3, 5) AND after <= ?) ORDER BY id")?;
         all.query_map([now - HANGS], |row| {
             let headers = mime::headers(&row.get::<_, Vec<u8>>(3)?).0;
             let line = |name: &str| crate::message::words(mime::header(&headers, name));
             let to: Vec<String> = ["To", "Cc", "Bcc"].iter().flat_map(|name| crate::people::addresses(&line(name))).map(|(name, address)| if name.is_empty() { address } else { name }).collect();
-            Ok(Unsent { id: row.get(0)?, account: row.get(1)?, marker: row.get(2)?, to: to.join(", "), subject: line("Subject"), stuck: row.get(4)?, draft: row.get(5)?, why: crate::worker::why(row.get::<_, String>(6)?.as_bytes()) })
+            Ok(Unsent { id: row.get(0)?, account: row.get(1)?, marker: row.get(2)?, to: to.join(", "), subject: line("Subject"), stuck: row.get(4)?, draft: row.get(5)?, why: crate::worker::why(row.get::<_, String>(6)?.as_bytes()), uncertain: row.get(7)? })
         })?.collect()
     }
 
@@ -351,6 +422,7 @@ pub(crate) fn throw(step: &Transaction, account: u16, marker: &str, gmail: u64, 
         .query_row(params![account, marker, gmail.cast_signed()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).optional()?;
     match known {
         Some((id, 0 | 1 | 2 | 4, wish @ (SEND | KEEP), after)) => {
+            step.execute("DELETE FROM postie_drafts WHERE id = ?", [id])?;
             step.prepare_cached("UPDATE outbox SET wish = 2, after = ? WHERE id = ?")?.execute([now + TAKE_BACK, id])?;
             Ok(Some(Thrown(id, Some((wish, after)))))
         }
@@ -405,12 +477,16 @@ pub(crate) fn next(step: &Transaction, account: u16, busy: &[i64], now: i64, all
             Step::Ready if (wish == KEEP || after > now + SOON) && out.known != out.version && rested(3_000) => Ask::Change,
             // A lost answer may have left a second draft of it, or an older text in this one.
             Step::Ready if wish == KEEP && out.untidy && now >= out.first + changes::LATE && rested(1_000) => Ask::Leftovers,
-            Step::Ready if wish == KEEP && !out.untidy && out.known == out.version && rested(REMEMBERED) => {
+            Step::Ready if wish == KEEP && !out.untidy && out.known == out.version && rested(REMEMBERED)
+                && !step.query_row(&format!("SELECT EXISTS (SELECT 1 FROM {} WHERE id = ?)", Store::owned_drafts()), [out.id], |row| row.get::<_, bool>(0))? => {
                 step.prepare_cached("DELETE FROM outbox WHERE id = ?")?.execute([out.id])?;
                 continue;
             }
             Step::Sending if rested(2_000) => Ask::Look,
-            Step::Gone if rested(1_000) => Ask::Proof,
+            Step::Gone if rested(1_000) => {
+                let candidate = step.query_row("SELECT candidate FROM postie_confirmation WHERE id = ?", [out.id], |row| row.get(0)).optional()?;
+                candidate.map_or(Ask::Proof, Ask::Confirm)
+            }
             Step::Tidy if !out.draft.is_empty() && rested(1_000) => Ask::Remove,
             Step::Tidy if out.untidy && out.mail != 0 && !is_ours(out.mail) && rested(1_000) && !changes::has_folders(step, account)? => Ask::Which,
             Step::Tidy if out.untidy && now >= out.first + changes::LATE && rested(1_000) => Ask::Leftovers,
@@ -469,9 +545,10 @@ impl Out {
             Ask::Look => (Method::Get, format!("drafts/{}?format=minimal", self.draft), None, None),
             // Such a one answers nothing, so its place for the conversation keeps where the next page begins.
             Ask::Which => (Method::Get, format!("drafts?maxResults=500&includeSpamTrash=true{}", if self.thread.is_empty() { String::new() } else { format!("&pageToken={}", self.thread) }), None, None),
-            // Our own office knows which mail is meant. Gmail tells only what else is in the conversation.
+            // The IMAP/Graph adapter looks up the exact sending journal entry. Gmail lists only IDs, so verify the header separately.
             Ask::Proof if changes::has_folders(step, step.query_row("SELECT account FROM outbox WHERE id = ?", [self.id], |row| row.get(0))?)? => (Method::Get, format!("threads/{}?format=minimal&of={}", self.thread, in_address(&self.marker)), None, None),
-            Ask::Proof => (Method::Get, format!("threads/{}?format=minimal", self.thread), None, None),
+            Ask::Proof => (Method::Get, format!("messages?maxResults=2&labelIds=SENT&q=rfc822msgid:{}", in_address(&self.marker)), None, None),
+            Ask::Confirm(id) => (Method::Get, format!("messages/{id}?format=metadata&metadataHeaders=Message-ID"), None, None),
             Ask::Remove => (Method::Delete, format!("drafts/{}", self.draft), None, None),
         })
     }
@@ -555,10 +632,14 @@ impl Out {
             (Ask::Send, _) if reply.is_lost() => (self.step, self.first) = (Step::Sending, now),
             (Ask::Send, Reply::Answer(200, body)) => {
                 let mail: Message = serde_json::from_slice(body).unwrap_or_default();
-                self.wait(step, &mail.id)?;
-                self.arrive(step, account, &mail, now, all)?;
-                news = Some(Post::Sent(self.marker.clone()));
-                (self.step, self.draft) = (Step::Tidy, String::new());
+                if crate::message::number(&mail.id).is_none_or(|id| id == 0) && !changes::has_folders(step, account)? {
+                    (self.step, self.first) = (Step::Gone, now);
+                } else {
+                    self.wait(step, &mail.id)?;
+                    self.arrive(step, account, &mail, now, all)?;
+                    news = Some(Post::Sent(self.marker.clone()));
+                    (self.step, self.draft) = (Step::Tidy, String::new());
+                }
             }
             (Ask::Send, Reply::Answer(404, _)) => (self.step, self.first) = (Step::Gone, now),
             (Ask::Make | Ask::Change | Ask::Send, Reply::Answer(..500, body)) => {
@@ -578,20 +659,42 @@ impl Out {
                     (self.step, self.draft, self.thread) = (Step::Ready, draft.id, draft.message.thread_id);
                 }
             },
-            (Ask::Look, Reply::Answer(200, _)) if now >= self.first + LATE => self.step = Step::Ready,
+            (Ask::Look, Reply::Answer(200, body)) if now >= self.first + LATE => {
+                let draft = serde_json::from_slice::<Draft>(body).unwrap_or_default();
+                self.step = if !self.draft.is_empty() && draft.id == self.draft { Step::Ready } else { Step::Gone };
+            }
             (Ask::Look, Reply::Answer(404, _)) => self.step = Step::Gone,
-            (Ask::Proof, Reply::Answer(200 | 404, body)) => {
-                let thread: Thread = serde_json::from_slice(body).unwrap_or_default();
-                // shortcut: at Gmail a mail that the person sent into the same conversation from another device within these minutes would count as well.
-                let sent = |m: &Message| m.label_ids.iter().any(|label| label == "SENT") && m.internal_date.parse().is_ok_and(|at: i64| at >= self.first - SEARCH);
-                if let Some(mail) = thread.messages.iter().find(|m| sent(m)) {
+            (Ask::Proof | Ask::Confirm(_), _) => {
+                let mut confirmed = None;
+                if let Reply::Answer(200, body) = reply {
+                    match ask {
+                        Ask::Proof => {
+                            let page = serde_json::from_slice::<Thread>(body).unwrap_or_default();
+                            let folders = changes::has_folders(step, account)?;
+                            let mut matches = page.messages.into_iter().filter(|mail| !folders || mail.is_sent_copy());
+                            if let Some(mail) = matches.next() && matches.next().is_none() && page.next.is_none()
+                                && crate::message::number(&mail.id).is_some_and(|id| id != 0) {
+                                if folders {
+                                    confirmed = Some(mail);
+                                } else {
+                                    step.execute("INSERT OR REPLACE INTO postie_confirmation VALUES (?, ?)", params![self.id, mail.id])?;
+                                }
+                            }
+                        }
+                        Ask::Confirm(id) => {
+                            let mail: Message = serde_json::from_slice(body).unwrap_or_default();
+                            if mail.id == *id && mail.is_sent_copy() && mail.has_marker(&self.marker) {
+                                confirmed = Some(mail);
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                if let Some(mail) = confirmed {
                     self.wait(step, &mail.id)?;
-                    self.arrive(step, account, mail, now, all)?;
+                    self.arrive(step, account, &mail, now, all)?;
                     news = Some(Post::Sent(self.marker.clone()));
                     (self.step, self.draft) = (Step::Tidy, String::new());
-                } else if now >= self.first + SEARCH {
-                    (self.step, self.draft) = (Step::Stuck, String::new());
-                    news = Some(Post::Stuck(self.marker.clone(), String::new()));
                 }
             }
             (Ask::Leftovers, Reply::Answer(200, body)) => {
@@ -623,6 +726,18 @@ impl Out {
             (Ask::Remove, Reply::Answer(200 | 204 | 404, _)) => (self.draft, self.mail, self.untidy) = (String::new(), 0, self.untidy && !self.marker.is_empty()),
             _ => {}
         }
+        if *ask == Ask::Look && self.step == Step::Sending && now >= self.first + LATE {
+            self.step = Step::Gone;
+        }
+        if matches!(ask, Ask::Proof | Ask::Confirm(_)) {
+            if self.step == Step::Gone && now >= self.first + SEARCH {
+                (self.step, self.draft) = (Step::Stuck, String::new());
+                news = Some(Post::Stuck(self.marker.clone(), String::new()));
+            }
+            if matches!(ask, Ask::Confirm(_)) || self.step != Step::Gone {
+                step.execute("DELETE FROM postie_confirmation WHERE id = ?", [self.id])?;
+            }
+        }
         self.renumber(step, account, shown, all)?;
         self.leave(step, &trouble, account, all)?;
         Ok(news)
@@ -653,5 +768,112 @@ mod tests {
         assert_eq!((leaves(0xcd, 0), leaves(0xef, 0)), (None, None));
         drop(store);
         let _ = std::fs::remove_file(path);
+    }
+
+    fn reply(store: &mut Store, wanted: Ask, answer: Reply, now: i64) -> Option<Post> {
+        let mut news = News::default();
+        let (out, ask) = store.step(|db| next(db, 1, &[], now, &mut news)).unwrap().unwrap();
+        assert_eq!(ask, wanted);
+        let (_, path, ..) = store.step(|db| out.begin(db, &ask, now)).unwrap();
+        match &ask {
+            Ask::Proof => assert!(path.contains("labelIds=SENT&q=rfc822msgid:mine@example.org")),
+            Ask::Confirm(id) => assert_eq!(path, format!("messages/{id}?format=metadata&metadataHeaders=Message-ID")),
+            _ => {}
+        }
+        store.step(|db| out.answer(db, &ask, &answer, now, &mut news)).unwrap()
+    }
+
+    fn pending() -> Store {
+        let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        store.0.execute_batch("INSERT INTO accounts (id, name, address, color) VALUES (1, 'Mailbox', 'person@example.org', 0)").unwrap();
+        let raw = b"Message-ID: <mine@example.org>\r\nFrom: person@example.org\r\nTo: colleague@example.org\r\nSubject: Actual send\r\n\r\nPending mail";
+        store.write(&Written { account: 1, raw, marker: "mine@example.org", thread: Some(0xab), old: false, remind: 0 }, Some(999_999)).unwrap().unwrap();
+        let made = br#"{"id":"draft-1","message":{"id":"a1","threadId":"ab"}}"#;
+        assert!(reply(&mut store, Ask::Make, Reply::Answer(200, made.to_vec()), 1_000_000).is_none());
+        store
+    }
+
+    fn uncertain() -> Store {
+        let mut store = pending();
+        assert!(reply(&mut store, Ask::Send, Reply::Lost, 1_000_001).is_none());
+        assert!(reply(&mut store, Ask::Look, Reply::Answer(404, vec![]), 1_003_001).is_none());
+        store
+    }
+
+    #[test]
+    fn recovery_needs_the_exact_sent_copy() {
+        let mut store = uncertain();
+        let candidate = || Reply::Answer(200, br#"{"messages":[{"id":"dd","threadId":"ab"}]}"#.to_vec());
+        let exact = br#"{"id":"dd","threadId":"ab","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":"<mine@example.org>"}]}}"#;
+        for (i, bad) in [
+            String::from_utf8_lossy(exact).replace("mine@", "other@"),
+            String::from_utf8_lossy(exact).replace("SENT", "DRAFT"),
+            String::from_utf8_lossy(exact).replace("dd", "ee"),
+            r#"{"id":"dd","threadId":"ab","labelIds":["SENT"]}"#.to_string(),
+        ].iter().enumerate() {
+            let now = 1_006_000 + 5_000 * i as i64;
+            assert!(reply(&mut store, Ask::Proof, candidate(), now).is_none());
+            assert!(reply(&mut store, Ask::Confirm("dd".into()), Reply::Answer(200, bad.as_bytes().to_vec()), now + 2_000).is_none());
+            assert!(store.outgoing(1, "mine@example.org").unwrap().is_some());
+        }
+        assert!(reply(&mut store, Ask::Proof, candidate(), 1_030_000).is_none());
+        assert_eq!(reply(&mut store, Ask::Confirm("dd".into()), Reply::Answer(200, exact.to_vec()), 1_032_000), Some(Post::Sent("mine@example.org".into())));
+        assert!(store.outgoing(1, "mine@example.org").unwrap().is_none());
+    }
+
+    #[test]
+    fn ambiguous_or_unavailable_proof_does_not_resend() {
+        for answer in [
+            Reply::Answer(200, br#"{"messages":[{"id":"aa"},{"id":"bb"}]}"#.to_vec()),
+            Reply::Answer(200, br#"{"messages":[{"id":"aa","labelIds":["SENT"],"internalDate":"760000"}],"nextPageToken":"next"}"#.to_vec()),
+            Reply::Answer(403, vec![]),
+        ] {
+            let mut store = uncertain();
+            assert!(matches!(reply(&mut store, Ask::Proof, answer, 1_301_001), Some(Post::Stuck(_, _))));
+            assert!(store.unsent(2_000_000).unwrap()[0].stuck);
+            assert!(store.step(|db| next(db, 1, &[], 2_000_000, &mut News::default())).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn a_normal_send_acknowledgement_finishes_delivery() {
+        let mut store = pending();
+        let sent = br#"{"id":"ee","threadId":"ab"}"#;
+        assert_eq!(reply(&mut store, Ask::Send, Reply::Answer(200, sent.to_vec()), 1_000_003), Some(Post::Sent("mine@example.org".into())));
+        assert!(store.outgoing(1, "mine@example.org").unwrap().is_none());
+    }
+
+    #[test]
+    fn review_thread_activity_is_not_proof_of_this_send() {
+        for candidate in [
+            br#"{"messages":[{"id":"dd","labelIds":["SENT"],"internalDate":"760000"}]}"#.as_slice(),
+            br#"{"messages":[{"id":"dd","threadId":"ab","labelIds":["SENT"]}]}"#.as_slice(),
+        ] {
+            let mut store = uncertain();
+            assert!(reply(&mut store, Ask::Proof, Reply::Answer(200, candidate.to_vec()), 1_020_000).is_none());
+            let other = br#"{"id":"dd","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":"<nearby@example.org>"}]}}"#;
+            assert!(reply(&mut store, Ask::Confirm("dd".into()), Reply::Answer(200, other.to_vec()), 1_023_000).is_none());
+            assert!(store.unsent(1_024_000).unwrap()[0].uncertain);
+            let exact = br#"{"id":"ee","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":"<mine@example.org>"}]}}"#;
+            assert!(reply(&mut store, Ask::Proof, Reply::Answer(200, br#"{"messages":[{"id":"ee"}]}"#.to_vec()), 1_120_000).is_none());
+            assert_eq!(reply(&mut store, Ask::Confirm("ee".into()), Reply::Answer(200, exact.to_vec()), 1_123_000), Some(Post::Sent("mine@example.org".into())));
+        }
+    }
+
+    #[test]
+    fn review_minimal_thread_cannot_resolve_delivery() {
+        let mut store = uncertain();
+        let minimal = br#"{"messages":[{"id":"aa","labelIds":["SENT"]}]}"#;
+        assert!(matches!(reply(&mut store, Ask::Proof, Reply::Answer(200, minimal.to_vec()), 1_303_000), Some(Post::Stuck(_, _))));
+        let out = store.unsent(1_304_000).unwrap();
+        assert!(out[0].uncertain && out[0].stuck);
+    }
+
+    #[test]
+    fn unusable_acknowledgements_require_reconciliation() {
+        let mut store = pending();
+        assert!(reply(&mut store, Ask::Send, Reply::Answer(200, b"{}".to_vec()), 1_000_001).is_none());
+        assert!(store.unsent(1_030_000).unwrap()[0].uncertain);
+        assert!(reply(&mut store, Ask::Proof, Reply::Answer(200, b"{}".to_vec()), 1_040_000).is_none());
     }
 }

@@ -2,15 +2,15 @@
 type: object
 universe: live
 status: verified
-verified: 2026-12-27
-revision: 27d4f68
+verified: 2026-12-28
+revision: main
 cluster: calendar
 entity: agenda/src/lib.rs
 ---
 
 # Google events and proposed edits
 
-Reviewed: c0c421e6dbfdcd2c
+Reviewed: 2ca8e798d7ff8c57
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,11 +21,11 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L173) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L21-L55) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L175) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L27-L76) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L164) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
+The [Mac planner](../../../mac/src/planner.rs#L167) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience. The book tracks confirmed coverage separately for each account and calendar. Automatic holds require permission for the sending account’s primary calendar and confirmed free time.
 
 ## If you change this
 
@@ -36,14 +36,14 @@ The [Mac planner](../../../mac/src/planner.rs#L164) consumes updates from the wo
 
 The worker updates [Book](../../../agenda/src/book.rs#L14). The planner displays it and sends requests back through the worker. The [week](../../../mac/src/week.rs) and [My Day](../../../mac/src/today.rs) draw the same events. The day leaves out the calendars of colleagues. The [brief](../../../mac/src/brief.rs) reads the person's own meetings of today and tomorrow through [Day](../../../agenda/src/day.rs#L21), which also has its words. [Sky](../../../agenda/src/sky.rs#L89) and [Weather](../../../agenda/src/weather.rs#L70) are plain functions of a moment beside it.
 
-The [picker of colleagues](../../../mac/src/mates.rs) shows what [Crowd](../../../agenda/src/staff.rs#L229) makes of the mail, the meetings and the directory of the company. A tick in it adds a calendar at once.
+The [picker of colleagues](../../../mac/src/mates.rs) shows what [Crowd](../../../agenda/src/staff.rs#L223) makes of the mail, the meetings and the directory of the company. A tick in it adds a calendar at once.
 
 A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L193). A name in it only makes a guest when [meant](../../../agenda/src/said.rs#L64) is sure of one address.
 
 ## See
 
-[Save handling](../../../agenda/src/work.rs#L174-L190) and [invitation path](../processes/invitation.md).
+[Save handling](../../../agenda/src/work.rs#L169-L219) and [invitation path](../processes/invitation.md).
 
 ## Verification
 
-Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L281), [RSVPs](../../../agenda/tests/whole.rs#L349) and [missing access](../../../agenda/tests/whole.rs#L404).
+Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L296), [RSVPs](../../../agenda/tests/whole.rs#L370) and [missing access](../../../agenda/tests/whole.rs#L425).

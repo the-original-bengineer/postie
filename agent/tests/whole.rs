@@ -18,13 +18,13 @@ use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
 use engine::index::{DRAFT, FILES, FLAGGED, GONE, INBOX, LIST, Mail, SENT, SPAM, TRASH, UNREAD};
-use engine::outbox::Written;
+use engine::outbox::{DraftRevision, Written};
 use engine::place::Folder;
 use engine::query::{Context, mails_without};
 use engine::store::{Head, New, Store};
 use engine::when;
 use engine::words::Words;
-use engine::worker::Paper;
+use engine::worker::{Paper, Receipt};
 use serde_json::{Value, json};
 
 struct Fake {
@@ -48,6 +48,18 @@ fn now() -> i64 {
     i64::from(when::now()) * 1000
 }
 
+impl Fake {
+    fn human_draft(&self, paper: Paper) -> bool {
+        self.drafts.lock().unwrap().push(String::from_utf8(paper.raw.clone()).unwrap());
+        let written = Written { account: paper.account, raw: &paper.raw, marker: &paper.marker, thread: paper.thread, old: paper.old, remind: paper.remind };
+        let mut store = self.store.lock().unwrap();
+        // As the engine does it: no time to leave, so it is a draft.
+        let id = store.write(&written, None).unwrap().unwrap();
+        store.show(id, paper.from, now()).unwrap();
+        true
+    }
+}
+
 impl App for Fake {
     fn is_open(&self) -> bool {
         self.open.load(Ordering::Relaxed)
@@ -55,25 +67,26 @@ impl App for Fake {
 
     fn find(&self, text: &str, account: Option<u16>) -> Option<Vec<u32>> {
         let store = self.store.lock().unwrap();
-        let (index, words, now) = (store.load(false).ok()?, Words::open(&self.dir.join("words")).ok()?, when::now());
+        let (index, words, now) = (store.assistant_index().ok()?, Words::open(&self.dir.join("words")).ok()?, when::now());
         let context = Context { now, offset: &when::offset, account, place: &|name| Folder::named(name).map(|folder| folder.filter(account, when::midnight(now, 0))) };
         Some(mails_without(GONE | TRASH | SPAM, text, &index, &words, &context, &|mail, body| store.read(mail, body).unwrap_or_default()))
     }
 
-    fn act(&self, mails: &[u32], action: Action) -> bool {
+    fn act(&self, mails: &[u32], action: Action) -> Receipt {
         let mut store = self.store.lock().unwrap();
         let all: Vec<u32> = mails.iter().flat_map(|mail| store.conversation(*mail).unwrap()).map(|(mail, _)| mail).filter(|mail| mail.flags & (DRAFT | TRASH | SPAM) == 0).map(|mail| mail.id).collect();
-        let (_, undo) = store.act(&all, action, now()).unwrap();
-        if action != Action::Read {
+        let (changed, undo) = store.act(&all, action, now()).unwrap();
+        if changed.is_empty() { return Receipt::Unchanged; }
+        if action != Action::Read && !undo.is_empty() {
             self.undo.lock().unwrap().push(undo);
         }
-        true
+        Receipt::Applied
     }
 
-    fn undo(&self) -> bool {
-        let Some(undo) = self.undo.lock().unwrap().pop() else { return false };
-        self.store.lock().unwrap().undo(&undo, now()).unwrap();
-        true
+    fn undo(&self) -> Receipt {
+        let Some(undo) = self.undo.lock().unwrap().pop() else { return Receipt::Expired };
+        let (changed, _, skipped) = self.store.lock().unwrap().undo_checked(&undo, now()).unwrap();
+        if changed.is_empty() { Receipt::Expired } else if skipped { Receipt::Partial } else { Receipt::Applied }
     }
 
     fn origin(&self, mail: u32) -> Option<Origin> {
@@ -89,14 +102,13 @@ impl App for Fake {
         format!("{}@{}", self.count.fetch_add(1, Ordering::Relaxed), address.split('@').nth(1).unwrap())
     }
 
-    fn draft(&self, paper: Paper) -> bool {
-        self.drafts.lock().unwrap().push(String::from_utf8(paper.raw.clone()).unwrap());
+    fn draft(&self, paper: Paper, expected: Option<DraftRevision>, automatic: bool) -> Receipt {
+        if self.writing.load(Ordering::Relaxed) { return Receipt::Rejected; }
         let written = Written { account: paper.account, raw: &paper.raw, marker: &paper.marker, thread: paper.thread, old: paper.old, remind: paper.remind };
-        let mut store = self.store.lock().unwrap();
-        // As the engine does it: no time to leave, so it is a draft.
-        let id = store.write(&written, None).unwrap().unwrap();
-        store.show(id, paper.from, now()).unwrap();
-        true
+        let saved = self.store.lock().unwrap().save_assistant_draft(&written, expected.as_ref(), automatic, now()).unwrap();
+        let Some((saved, _)) = saved else { return Receipt::Rejected };
+        self.drafts.lock().unwrap().push(String::from_utf8(paper.raw).unwrap());
+        Receipt::Saved(saved)
     }
 
     fn is_writing(&self, _: &str) -> Option<bool> {
@@ -359,7 +371,7 @@ fn changes_only_drafts_of_its_own() {
     let marker = trial.app.store.lock().unwrap().marker_of(second["mail"].as_u64().unwrap() as u32).unwrap().unwrap();
     let account = trial.app.store.lock().unwrap().mail(second["mail"].as_u64().unwrap() as u32).unwrap().account;
     let raw = Letter { from: "ben@northlane.example".into(), to: "ana@post.example".into(), subject: "Boxes".into(), html: "<div>Thursday it is, my own words.</div>".into(), ..Letter::default() }.raw(&marker, when::now());
-    trial.app.draft(Paper { account, marker, raw, thread: None, old: true, from: Some(second["mail"].as_u64().unwrap() as u32), remind: 0 });
+    trial.app.human_draft(Paper { account, marker, raw, thread: None, old: true, from: Some(second["mail"].as_u64().unwrap() as u32), remind: 0 });
     let theirs = trial.with(DRAFT, TRASH).into_iter().find(|mail| trial.app.store.lock().unwrap().body(*mail).unwrap().is_some_and(|body| body.contains("my own words"))).unwrap();
     assert!(trial.call("change_draft", json!({ "mail": theirs, "body": "Friday." })).unwrap_err().contains("theirs now"));
     // One that no agent wrote, and one that is no draft.
@@ -570,13 +582,13 @@ fn holds_what_was_offered_until_one_is_taken() {
     let day = when::midnight(when::now(), -1);
     assert_eq!(hold.times.iter().map(|time| time.0).collect::<Vec<_>>(), [600, 840, 990].map(|minutes| when::by_clock(day, minutes)));
     assert!(look().is_empty(), "each is told once");
-    holds::put(&trial.app.dir, hold.mail, vec![("main".into(), "a".into()), ("main".into(), "b".into()), ("main".into(), "c".into())]).unwrap();
+    holds::put(&trial.app.dir, hold.mail, ["a", "b", "c"].into_iter().map(|id| (hold.account.clone(), "main".into(), id.into(), "v1".into())).collect()).unwrap();
 
     std::thread::sleep(std::time::Duration::from_millis(1100));
     write(2, 0, false, "<p>14:00 is perfect, thank you!</p>");
     let news = look();
     let [News::Picked(hold, n)] = &news[..] else { panic!("{news:?}") };
-    assert_eq!((*n, &*hold.events[*n].1), (1, "b"));
+    assert_eq!((*n, &*hold.events[*n].2), (1, "b"));
     assert!(look().is_empty() && holds::open(&trial.app.dir).len() == 1);
     holds::end(&trial.app.dir, hold.mail).unwrap();
     assert!(holds::open(&trial.app.dir).is_empty());
@@ -896,14 +908,12 @@ fn asks_claude_and_ends_it() {
 
     // The person stops it, during its answer and before it began.
     let (stop, question) = (Stop::default(), stand_in(&trial, &format!("{BEGIN}; exec sleep 30")));
-    let (other, since) = (stop.clone(), std::time::Instant::now());
-    let late = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        other.now();
-    });
+    let since = std::time::Instant::now();
     let mut said = vec![];
-    claude::ask(&question, &stop, |one| said.push(one));
-    late.join().unwrap();
+    claude::ask(&question, &stop, |one| {
+        if matches!(one, Said::Began(_)) { stop.now(); }
+        said.push(one);
+    });
     assert!(said == [Said::Began("s".into())] && since.elapsed().as_secs() < 10, "{said:?}");
     said.clear();
     claude::ask(&question, &stop, |one| said.push(one));
@@ -963,4 +973,195 @@ fn lives_through_a_restart_of_the_app() {
     late.join().unwrap();
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(door::path(&trial.app.dir)).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+fn authored(trial: &Trial) -> (String, u16, u32) {
+    let first = trial
+        .call("write_draft", json!({"account":"billing@northlane.example", "to":["a@post.example"], "subject":"Draft", "body":"Unchanged words"}))
+        .unwrap();
+    let id = first["mail"].as_u64().unwrap() as u32;
+    let db = trial.app.store.lock().unwrap();
+    (db.marker_of(id).unwrap().unwrap(), db.mail(id).unwrap().account, id)
+}
+
+#[test]
+fn human_draft_is_private_even_in_a_readable_thread() {
+    let trial = Trial::new("review-private");
+    let original = trial.with(INBOX, SENT | DRAFT | TRASH | SPAM)[0];
+    let row = trial.app.store.lock().unwrap().mail(original).unwrap();
+    let marker = "private@post.example".to_string();
+    let raw = Letter {
+        from: "person@post.example".into(),
+        to: "a@post.example".into(),
+        subject: "Human".into(),
+        html: "<div>Only the person wrote this sentence.</div>".into(),
+        ..Letter::default()
+    }
+    .raw(&marker, when::now());
+    assert!(trial.app.human_draft(Paper { account: row.account, marker, raw, thread: Some(row.thread), old: false, from: None, remind: 0 }));
+    let got = trial.call("read_conversation", json!({"mail":original})).unwrap();
+    assert!(got["mails"].as_array().unwrap().iter().any(|x| x["mail"] == original));
+    let list = trial.call("list_conversations", json!({"folder":"drafts"})).unwrap();
+    let sees = |v: &Value| v.to_string().contains("Only the person wrote this sentence");
+    assert!(!sees(&got) && !sees(&list));
+    let draft = trial.app.store.lock().unwrap().marked("private@post.example").unwrap().unwrap();
+    assert!(trial.call("read_conversation", json!({"mail":draft, "files":true})).is_err());
+    *trial.app.before.lock().unwrap() = Before { open: Some(draft), picked: vec![original, draft], place: "Drafts".into() };
+    let desk = agent::desk::Desk::open(&trial.app.dir, trial.app.clone()).unwrap();
+    for alone in [false, true] {
+        let open = desk.call("what_is_open", &json!({}), alone).unwrap();
+        assert!(!sees(&open) && open["picked"].is_null());
+        let thread = desk.call("read_conversation", &json!({"mail":original, "files":true}), alone).unwrap();
+        assert!(!sees(&thread));
+        let search = desk.call("search_mail", &json!({"query":"in:drafts Human"}), alone).unwrap();
+        assert!(!sees(&search));
+        assert!(!search["conversations"].as_array().unwrap().iter().any(|row| row["mail"] == draft));
+    }
+    assert!(desk.call("write_draft", &json!({"reply_to":original, "body":"Automatic answer"}), true).unwrap_err().contains("draft in this conversation"));
+}
+
+#[test]
+fn scheduled_draft_keeps_its_delivery() {
+    let trial = Trial::new("review-scheduled");
+    let (marker, account, id) = authored(&trial);
+    let raw = trial.app.drafts.lock().unwrap()[0].clone();
+    let after = now() + 3_600_000;
+    let current = {
+        let mut db = trial.app.store.lock().unwrap();
+        let key = db.write(&Written { account, raw: raw.as_bytes(), marker: &marker, thread: None, old: true, remind: 0 }, Some(after)).unwrap().unwrap();
+        db.show(key, Some(id), now()).unwrap();
+        assert!(db.scheduled(now()).unwrap().contains(&(account, marker.clone(), after)));
+        db.marked(&marker).unwrap().unwrap()
+    };
+    let changed = trial.call("change_draft", json!({"mail":current,"body":"Replacement"}));
+    let still_scheduled = trial.app.store.lock().unwrap().scheduled(now()).unwrap().contains(&(account, marker, after));
+    assert_eq!((changed.is_ok(), still_scheduled), (false, true), "change accepted, delivery still scheduled");
+}
+
+#[test]
+fn an_edit_between_authorisation_and_read_stays_private() {
+    let trial = Trial::new("review-mid-read");
+    let (marker, account, id) = authored(&trial);
+    let reader = Store::open(&trial.app.dir.join("mail.db")).unwrap();
+    let snapshot = reader.assistant_snapshot().unwrap();
+    assert!(reader.assistant_can_read(id).unwrap());
+    let raw = Letter { from: "billing@northlane.example".into(), to: "b@post.example".into(),
+        subject: "Private change".into(), html: "<div>Private edit</div>".into(), ..Letter::default() }.raw(&marker, when::now());
+    assert!(trial.app.human_draft(Paper { account, marker: marker.clone(), raw, thread: None, old: true, from: Some(id), remind: 0 }));
+    assert!(reader.head(id).unwrap().to.contains("a@post.example"));
+    assert!(reader.body(id).unwrap().unwrap().contains("Unchanged words"));
+    drop(snapshot);
+    let edited = reader.marked(&marker).unwrap().unwrap();
+    assert!(!reader.assistant_can_read(edited).unwrap());
+    assert!(reader.assistant_conversation(edited).unwrap().is_empty());
+}
+
+#[test]
+fn recipient_only_edit_takes_ownership() {
+    let trial = Trial::new("review-recipient");
+    let (marker, account, id) = authored(&trial);
+    let raw = trial.app.drafts.lock().unwrap()[0].replace("a@post.example", "b@post.example");
+    assert!(raw.contains("b@post.example"));
+    assert!(trial.app.human_draft(Paper { account, marker: marker.clone(), raw: raw.into_bytes(), thread: None, old: true, from: Some(id), remind: 0 }));
+    let current = trial.app.store.lock().unwrap().marked(&marker).unwrap().unwrap();
+    let may_clean = agent::desk::Desk::open(&trial.app.dir, trial.app.clone()).unwrap().untouched(&marker).is_some();
+    let changed = trial.call("change_draft", json!({"mail":current,"body":"Replacement"}));
+    let old_to = changed.as_ref().is_ok_and(|value| value["to"] == "a@post.example");
+    assert_eq!((may_clean, changed.is_ok(), old_to), (false, false, false), "cleanup eligible, change accepted, old recipient restored");
+}
+
+#[test]
+fn undo_preserves_a_later_user_choice() {
+    let trial = Trial::new("review-undo");
+    let id = trial.with(INBOX, FLAGGED | TRASH | SPAM | DRAFT)[0];
+    trial.call("organise", json!({"mails":[id],"action":"flag"})).unwrap();
+    {
+        let mut db = trial.app.store.lock().unwrap();
+        assert_ne!(db.mail(id).unwrap().flags & FLAGGED, 0);
+        db.act(&[id], Action::Unflag, now()).unwrap();
+        db.act(&[id], Action::Flag, now()).unwrap();
+    }
+    let _ = trial.call("undo", json!({}));
+    assert_ne!(trial.flags(&json!(id)) & FLAGGED, 0, "the last user flag must survive");
+}
+
+#[test]
+fn undo_reports_partial_progress_and_keeps_unrelated_changes() {
+    let trial = Trial::new("partial-undo");
+    let ids = trial.with(INBOX, FLAGGED | TRASH | SPAM | DRAFT);
+    let (first, second) = (ids[0], ids[1]);
+    let mut store = trial.app.store.lock().unwrap();
+    let (_, undo) = store.act(&[first, second], Action::Flag, now()).unwrap();
+    store.act(&[first], Action::Unflag, now()).unwrap();
+    store.act(&[first], Action::Flag, now()).unwrap();
+    store.act(&[second], Action::Pin, now()).unwrap();
+    let (changed, late, skipped) = store.undo_checked(&undo, now()).unwrap();
+    assert!(skipped && !late);
+    assert_eq!(changed.len(), 1);
+    assert_ne!(store.mail(first).unwrap().flags & FLAGGED, 0);
+    let flags = store.mail(second).unwrap().flags;
+    assert_eq!(flags & FLAGGED, 0);
+    assert_ne!(flags & engine::index::PINNED, 0);
+}
+
+#[test]
+fn stop_still_works_after_result_before_exit() {
+    let trial = Trial::new("stop-after-result");
+    let question = stand_in(&trial, r#"echo '{"type":"system","subtype":"init","session_id":"s","tools":["mcp__mailwoot__undo"]}'
+cat >/dev/null
+echo '{"type":"result","subtype":"success","result":"all done"}'
+exec sleep 10"#);
+    let stop = Stop::default();
+    let (seen, signal) = std::sync::mpsc::channel();
+    let cancel = stop.clone();
+    let stopper = std::thread::spawn(move || {
+        signal.recv_timeout(std::time::Duration::from_secs(8)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        cancel.now();
+        std::time::Instant::now()
+    });
+    claude::ask(&question, &stop, |said| match said {
+        Said::Text(_) => seen.send(()).unwrap(),
+        Said::Done => panic!("cancelled result was published"),
+        _ => {}
+    });
+    assert!(stopper.join().unwrap().elapsed() < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn a_broken_helper_cannot_block_the_runner() {
+    let trial = Trial::new("bad-helper");
+    for script in [r#"printf '\377\n'; exec sleep 10"#, "head -c 4800000 /dev/zero; exec sleep 10"] {
+        let mut result = vec![];
+        let since = std::time::Instant::now();
+        claude::ask(&stand_in(&trial, script), &Stop::default(), |one| result.push(one));
+        assert!(matches!(&result[..], [Said::Wrong(_)]));
+        assert!(since.elapsed().as_secs() < 5, "helper cleanup took {:?}", since.elapsed());
+    }
+}
+
+#[test]
+fn helper_cancellation_before_start_does_not_launch_anything() {
+    let trial = Trial::new("cancel-before-start");
+    let question = stand_in(&trial, "touch started");
+    let stop = Stop::default();
+    stop.now();
+    claude::ask(&question, &stop, |_| panic!("a stopped helper may not publish output"));
+    assert!(!question.at.join("started").exists());
+}
+
+#[test]
+fn a_result_has_an_exit_deadline_and_both_pipes_are_drained() {
+    let trial = Trial::new("exit-deadline");
+    let question = stand_in(&trial, r#"cat >/dev/null
+head -c 5000000 /dev/zero >&2
+echo '{"type":"system","subtype":"init","session_id":"s","tools":["mcp__mailwoot__undo"]}'
+echo '{"type":"result","subtype":"success","result":"ok"}'
+head -c 5000000 /dev/zero
+exec sleep 12"#);
+    let start = std::time::Instant::now();
+    let mut result = vec![];
+    claude::ask(&question, &Stop::default(), |one| result.push(one));
+    assert!(matches!(result.last(), Some(Said::Done)));
+    assert!(start.elapsed() < std::time::Duration::from_secs(8));
 }

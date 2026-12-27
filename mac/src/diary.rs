@@ -52,14 +52,14 @@ pub fn ask(then: fn(bool)) {
 pub fn read(from: u32, till: u32, guests: &[String]) -> Option<Result<Calendar, String>> {
     let (tell, told) = channel();
     // The settings belong to the thread of the window.
-    DispatchQueue::main().exec_async(move || _ = tell.send((settings::with(|settings| (settings.sees_calendar, settings.day_starts, settings.day_ends)), !crate::planner::book().accounts().is_empty())));
+    DispatchQueue::main().exec_async(move || _ = tell.send((settings::with(|settings| (settings.sees_calendar, settings.day_starts, settings.day_ends)), !crate::planner::book().accounts().is_empty() || !crate::planner::book().incomplete.is_empty())));
     let ((is_on, starts, ends), is_connected) = told.recv_timeout(Duration::from_secs(10)).ok()?;
     if !is_on {
         return Some(Err(OFF.into()));
     }
     if is_connected {
         let found = crate::planner::busy(from, till, guests);
-        return Some(found.map(|(busy, hidden)| Calendar { busy, starts, ends, hidden }).ok_or_else(|| "The calendar could not be read right now. Ask the person for times.".into()));
+        return Some(found.map(|found| Calendar { busy: found.busy, starts, ends, hidden: found.unknown_guests }).ok_or_else(|| "The calendar could not be read right now. Ask the person for times.".into()));
     }
     Some(busy(from, till).map(|busy| Calendar { busy, starts, ends, hidden: guests.to_vec() }).ok_or_else(|| "macOS does not let this app read the calendars. The person can allow it in System Settings, Privacy & Security, Calendars.".into()))
 }
@@ -75,7 +75,7 @@ fn busy(from: u32, till: u32) -> Option<Vec<(u32, u32)>> {
         }
         let which: Retained<AnyObject> = msg_send![&store, predicateForEventsWithStartDate: &*date(from), endDate: &*date(till), calendars: None::<&NSArray<AnyObject>>];
         let found: Option<Retained<NSArray<AnyObject>>> = msg_send![&store, eventsMatchingPredicate: &*which];
-        Some(found.map(|all| all.to_vec()).unwrap_or_default().iter().filter_map(|event| time(event)).collect())
+        Some(found?.to_vec().iter().filter_map(|event| time(event)).collect())
     }
 }
 

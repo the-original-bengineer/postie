@@ -294,6 +294,14 @@ impl Gmail {
         self.mails.get_mut(&id).expect("a mail").date = date;
     }
 
+    fn requested(&self, id: u64, format: Option<&str>) -> Value {
+        let mut result = self.json(id, !matches!(format, Some("metadata" | "minimal")));
+        if format == Some("minimal") && let Some(row) = result.as_object_mut() {
+            row.retain(|key, _| matches!(key.as_str(), "id" | "threadId" | "labelIds"));
+        }
+        result
+    }
+
     /// Without `whole` it is what `format=metadata` gives.
     fn json(&self, id: u64, whole: bool) -> Value {
         let mut mail = self.all_of(id);
@@ -396,7 +404,7 @@ impl Gmail {
                 }
             }
             (Method::Get, ["messages", id]) => match self.view(hex(id)) {
-                Some(_) => ok(self.json(hex(id), ask("format") != Some("metadata"))),
+                Some(_) => ok(self.requested(hex(id), ask("format"))),
                 None => no(404),
             },
             (Method::Post, ["messages", "batchModify"]) => {
@@ -511,7 +519,7 @@ impl Gmail {
                 None => no(404),
             },
             (Method::Get, ["threads", thread]) => {
-                let messages: Vec<Value> = self.mails.iter().filter(|(_, mail)| mail.thread == hex(thread)).map(|(id, _)| self.json(*id, ask("format") != Some("metadata"))).filter(|m| !m.is_null()).collect();
+                let messages: Vec<Value> = self.mails.iter().filter(|(_, mail)| mail.thread == hex(thread)).map(|(id, _)| self.requested(*id, ask("format"))).filter(|m| !m.is_null()).collect();
                 if messages.is_empty() { no(404) } else { ok(json!({ "messages": messages })) }
             }
             other => panic!("unknown call {other:?}"),

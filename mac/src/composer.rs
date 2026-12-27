@@ -661,6 +661,10 @@ pub fn let_go(drafts: &[(u32, String)]) {
 
 /// Opens a mail that did not leave, with everything that was written, and says why it did not.
 pub fn open_unsent(one: &Unsent) {
+    if crate::agents::wait_for_draft(None, &one.marker) { return; }
+    if one.uncertain && !one.stuck {
+        return crate::toast::warn("Checking whether this message was sent. Look in Sent before trying again.");
+    }
     // One that still waits must not leave while the person changes it.
     if !one.stuck {
         with_mails(|mails| mails.tell(Event::Hold(one.account, one.marker.clone())));
@@ -680,10 +684,12 @@ pub fn open_unsent(one: &Unsent) {
 
 /// What the person hears about a mail that did not leave, or a draft that could not be saved.
 pub fn reason(draft: bool, why: &str) -> (&'static str, String) {
+    if !draft && why.is_empty() {
+        return ("Delivery is unconfirmed", "Check Sent before sending again. Mailwoot will not automatically resend this message.".into());
+    }
     let title = if draft { "This draft could not be saved" } else { "This message was not sent" };
     (title, match why {
         "" if draft => "Your mail service did not accept it. It is still on this Mac.".into(),
-        "" => "Nobody knows whether it went out. Look in Sent before you send it again.".into(),
         NO_ACCOUNT => "Its account is no longer in Mailwoot. Choose another sender in From, and try again.".into(),
         why => format!("Your mail service answered: \u{201c}{}\u{201d}", why.trim_end_matches('.')),
     })
@@ -716,6 +722,7 @@ pub fn open(start: Start) {
         // Its number is another one after every time that it was saved, and its marker stays.
         let mut marker = String::new();
         with_mails(|mails| marker = mails.marker_of(mail));
+        if crate::agents::wait_for_draft(Some(mail), &marker) { return; }
         if let Some(sheet) = OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.is_about(mail, &marker)).cloned()) {
             // One that is on its way out is held back before anybody changes it.
             return if sheet.away.get() { take_back(&sheet.marker.borrow().clone()) } else { sheet.window.makeKeyAndOrderFront(None) };

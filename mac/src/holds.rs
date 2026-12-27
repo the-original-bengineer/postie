@@ -15,31 +15,25 @@ thread_local! {
     static LOOKS: Cell<bool> = const { Cell::new(false) };
 }
 
-/// "Hold for Bram: Times for the tasting".
-fn title(hold: &Hold) -> String {
-    let name = name(hold);
-    if hold.title.is_empty() { format!("Hold for {name}") } else { format!("Hold for {name}: {}", hold.title) }
-}
-
 fn name(hold: &Hold) -> String {
     day::first(if hold.to.0.is_empty() { &hold.to.1 } else { &hold.to.0 }).to_string()
 }
 
 /// Whether an event only keeps a time free for somebody.
 pub fn is_hold(event: &Event) -> bool {
-    event.is_mine && event.title.starts_with("Hold for ") && event.others().next().is_none()
+    event.is_mine && event.title == agenda::HOLD_TITLE && event.others().next().is_none()
 }
 
 /// Looks whether something was offered or taken. `planner` does so each half minute, and when mail came.
 pub fn look() {
-    if !settings::with(|settings| settings.holds_times) || !planner::book().calendars.iter().any(|one| one.may_write) || !crate::has_accounts() || LOOKS.replace(true) {
+    if !settings::with(|settings| settings.holds_times) || !crate::has_accounts() || LOOKS.replace(true) {
         return;
     }
     with_mails(|mails| mails.offers(|news| DispatchQueue::main().exec_async(move || {
         LOOKS.set(false);
         for one in news {
             match one {
-                News::Offered(hold) => offered(&hold),
+                News::Offered(hold) => if let Err(why) = offered(&hold) { toast::warn(why) },
                 News::Picked(hold, n) => picked(&hold, n),
             }
         }
@@ -52,26 +46,32 @@ pub fn begin() {
     _ = holds::begin(&dir(), when::now());
 }
 
-fn offered(hold: &Hold) {
+fn offered(hold: &Hold) -> Result<(), &'static str> {
     let book = planner::book();
-    let place = plan::housed(Wish { account: hold.account.clone(), ..Wish::default() });
-    let Some(place) = place else { return };
-    let about = format!("You offered this time to {} in \u{201c}{}\u{201d}. It is freed when another one is taken.", if hold.to.0.is_empty() { &hold.to.1 } else { &hold.to.0 }, hold.title);
-    let wishes: Vec<Option<Wish>> = hold.times.iter().map(|(start, end)| {
-        // Where something stands already, a second event would only hide it.
-        let is_taken = book.busy(*start, *end).unwrap_or_default().iter().any(|(a, b)| a < end && b > start);
-        // What is further away than this Mac looks could not be found again to free it.
-        (!is_taken && *end < book.till).then(|| Wish { title: title(hold), about: about.clone(), start: *start, end: *end, ..place.clone() })
-    }).collect();
-    if wishes.iter().all(Option::is_none) {
-        return;
+    let place = book.hold_calendar(&hold.account).ok_or("No times held. Allow holds on the sending account’s primary calendar in Calendar settings.")?;
+    let mut unknown = false;
+    let mut wishes = Vec::with_capacity(hold.times.len());
+    for &(start, end) in &hold.times {
+        wishes.push(match book.busy(start, end) {
+            Some(taken) if taken.is_empty() => {
+                let id = planner::name().ok_or("No times held. macOS could not generate an event ID.")?;
+                let wish = Wish { account: place.account.clone(), calendar: place.id.clone(), title: agenda::HOLD_TITLE.into(), start, end, ..Wish::default() };
+                Some((wish, id))
+            }
+            Some(_) => None,
+            None => { unknown = true; None }
+        });
     }
-    planner::ask(Ask::Hold { offer: hold.mail, wishes: wishes.into_iter().map(|wish| wish.map(|wish| (wish, planner::name()))).collect() });
+    if wishes.iter().any(Option::is_some) {
+        planner::ask(Ask::Hold { offer: hold.mail, wishes });
+    }
+    if unknown { return Err("Skipped times where your availability could not be confirmed."); }
+    Ok(())
 }
 
 /// The calendar has them now.
 pub fn held(offer: u32, events: &[Option<Event>]) {
-    let names = events.iter().map(|event| event.as_ref().map(|event| (event.calendar.clone(), event.id.clone())).unwrap_or_default()).collect();
+    let names = events.iter().map(|event| event.as_ref().map(|event| (event.account.clone(), event.calendar.clone(), event.id.clone(), event.etag.clone())).unwrap_or_default()).collect();
     if let Err(trouble) = holds::put(&dir(), offer, names) {
         return toast::warn(&format!("The held times could not be noted: {trouble}"));
     }
@@ -86,7 +86,10 @@ pub fn held(offer: u32, events: &[Option<Event>]) {
 /// What stands in the calendar for each time of an offer, as far as the person has left it alone.
 fn standing(hold: &Hold) -> Vec<Option<Event>> {
     let book = planner::book();
-    hold.events.iter().map(|(calendar, id)| book.events.iter().find(|one| !id.is_empty() && one.id == *id && one.calendar == *calendar && is_hold(one)).cloned()).collect()
+    hold.events.iter().map(|(account, calendar, id, version)| book.events.iter().find(|one| {
+        !id.is_empty() && !version.is_empty() && account.eq_ignore_ascii_case(&hold.account) &&
+        (&one.account, &one.calendar, &one.id, &one.etag) == (account, calendar, id, version) && is_hold(one)
+    }).cloned()).collect()
 }
 
 /// The answer takes this time, so the others are free again.
@@ -125,7 +128,7 @@ fn send(wish: &Wish) {
 
 /// The person invites them to this held time.
 pub fn invite(event: &Event) {
-    if let Some((hold, _)) = holds::of_event(&dir(), &event.calendar, &event.id) {
+    if let Some((hold, _)) = holds::of_event(&dir(), &event.account, &event.calendar, &event.id) {
         send(&wish(&hold, (event.start, event.end), Some(event)));
     }
 }
@@ -134,7 +137,7 @@ pub fn invite(event: &Event) {
 fn met() {
     let book = planner::book();
     for hold in holds::open(&dir()) {
-        let is_there = |event: &Event| !is_hold(event) && event.said != agenda::Answer::No && event.others().any(|guest| guest.address.eq_ignore_ascii_case(&hold.to.1)) && hold.times.iter().any(|(start, end)| event.start < *end && event.end > *start);
+        let is_there = |event: &Event| event.account.eq_ignore_ascii_case(&hold.account) && !is_hold(event) && event.said != agenda::Answer::No && event.others().any(|guest| guest.address.eq_ignore_ascii_case(&hold.to.1)) && hold.times.iter().any(|(start, end)| event.start < *end && event.end > *start);
         if book.events.iter().any(is_there) {
             free_all(hold.mail, &format!("You meet {}, so the times that you held are free again", name(&hold)));
         }
@@ -153,8 +156,46 @@ pub fn free_all(offer: u32, words: &str) {
 
 /// The other times of the offer that this event is held for, and the offer.
 pub fn beside(event: &Event) -> Option<(u32, usize, String)> {
-    let (hold, _) = holds::of_event(&dir(), &event.calendar, &event.id).filter(|_| is_hold(event))?;
+    let (hold, _) = holds::of_event(&dir(), &event.account, &event.calendar, &event.id).filter(|_| is_hold(event))?;
     let others = standing(&hold).into_iter().flatten().count().saturating_sub(1);
     Some((hold.mail, others, name(&hold)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORK: &str = "work@example.org";
+
+    fn route(destination: &str, primary: bool, authorized: bool, covered: bool) -> Option<Wish> {
+        let mut book = agenda::book::Book { from: 1_799_000_000, till: 1_810_000_000, ..Default::default() };
+        let calendar = agenda::Calendar { account: destination.into(), id: if primary { destination.into() } else { "team".into() },
+            is_main: primary, may_write: true, shown: true, ..Default::default() };
+        if authorized { book.hold_calendars.insert(destination.into(), calendar.id.clone()); }
+        if covered { book.fill(&calendar, vec![]); }
+        book.calendars.push(calendar);
+        let rx = planner::review_queue(book);
+        let hold = Hold { account: WORK.into(), mail: 12, to: ("Customer".into(), "customer@example.org".into()), title: "Confidential subject".into(),
+            times: vec![(1_800_000_000, 1_800_003_600)], ..Default::default() };
+        let sent = offered(&hold);
+        match rx.try_recv() {
+            Ok(Ask::Hold { wishes, .. }) => { assert!(sent.is_ok()); wishes.into_iter().flatten().next().map(|one| one.0) }
+            _ => { assert!(sent.is_err()); None }
+        }
+    }
+
+    #[test]
+    fn review_hold_same_mailbox() {
+        let wish = route(WORK, true, true, true).unwrap();
+        assert_eq!(wish.account, WORK);
+        assert_eq!(wish.calendar, WORK);
+        assert_eq!(wish.title, "Time held");
+        assert!(wish.about.is_empty() && wish.guests.is_empty() && wish.place.is_empty());
+    }
+
+    #[test] fn review_hold_does_not_fall_back_to_another_account() { assert!(route("personal@example.org", true, true, true).is_none()); }
+    #[test] fn review_hold_does_not_fall_back_to_shared_calendar() { assert!(route(WORK, false, true, true).is_none()); }
+    #[test] fn review_hold_requires_permission() { assert!(route(WORK, true, false, true).is_none()); }
+    #[test] fn review_hold_unknown_time() { assert!(route(WORK, true, true, false).is_none()); }
 }
 

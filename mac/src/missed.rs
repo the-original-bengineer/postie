@@ -18,15 +18,18 @@ const NEAR: (u32, u32) = (10, 21);
 thread_local! {
     static NOW: RefCell<Vec<(Firm, Silence)>> = const { RefCell::new(vec![]) };
     static ASKED: Cell<bool> = const { Cell::new(false) };
+    // The tour supplies its own client history. An outstanding mail query can return after it.
+    static PRETENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Asks the engine, and tells whoever shows it when it is something else than before.
 pub fn want() {
-    if ASKED.replace(true) {
+    if PRETENDING.get() || ASKED.replace(true) {
         return;
     }
     with_mails(|mails| mails.quiet(|all| DispatchQueue::main().exec_async(move || {
         ASKED.set(false);
+        if PRETENDING.get() { return; }
         if NOW.with_borrow(|now| *now != all) {
             NOW.set(all);
             changed();
@@ -83,6 +86,7 @@ pub fn put_off(place: &str) {
 
 /// Trial only: these have gone quiet, so many days ago, and usually write once in so many.
 pub fn pretend(all: &[(&str, u32, f64)]) {
+    PRETENDING.set(true);
     let mut found = vec![];
     client::with_all(|firms| found.extend(all.iter().filter_map(|(place, days, usual)| Some((firms.iter().find(|firm| firm.place == *place)?.clone(), Silence { days: *days, usual: *usual })))));
     NOW.set(found);

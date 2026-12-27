@@ -48,7 +48,9 @@ fn calendar() {
         Calendar { may_write: false, ..one("holidays", "Holidays", 0x0b_80_43) },
         Calendar { is_guest: true, may_write: false, ..one(JOAO.1, JOAO.0, 0x8e_24_aa) },
     ];
-    let soon = when::now().div_ceil(900) * 900 + 900;
+    // The tour clicks this event in the visible working day, even on an overnight run.
+    let now = when::now();
+    let soon = when::by_clock(now, (when::minute(now).div_ceil(15) * 15 + 15).clamp(9 * 60 + 30, 17 * 60));
     let mut events = vec![Event {
         about: "Hi all,\n\n\n\nPlease bring the proof of page four, and say if the uncoated paper is fine.\n\nThanks,\nLaura".into(), series: "cover".into(), place: "Studio, second floor".into(),
         ..event("Cover for the winter menu", soon, 45, ANA, Answer::Yes, &[LAURA, TOMAS, HANNAH, BRAM, PAUL, MEI, JOAO])
@@ -73,10 +75,13 @@ fn calendar() {
         }
     }
     // Three times that were offered to Bram, and wait for his answer.
-    let hold = |day: i32, hour: u32, minute: u32| Event { is_mine: true, ..event("Hold for Bram: Times for the tasting", at(day, hour, minute), 60, ANA, Answer::Yes, &[]) };
+    let hold = |day: i32, hour: u32, minute: u32| Event { is_mine: true, ..event(agenda::HOLD_TITLE, at(day, hour, minute), 60, ANA, Answer::Yes, &[]) };
     events.extend([hold(monday + 1, 16, 0), hold(monday + 2, 10, 0), hold(monday + 4, 9, 30)]);
     events.sort_by_key(|one| one.start);
     let mut book = Book { calendars, events, from: at(-30, 0, 0), till: at(60, 0, 0), ..Book::default() };
+    for one in &book.calendars {
+        book.coverage.entry(one.account.clone()).or_default().insert(one.id.clone(), (book.from, book.till));
+    }
     book.colleagues.push((ANA.into(), JOAO.1.into()));
     book.names.insert(JOAO.1.into(), JOAO.0.into());
     planner::pretend(book, Staff::default());
@@ -181,9 +186,9 @@ pub fn steps() -> Vec<Step> {
         ("an invitation without an answer", || { card::close(); week::choose("Paper"); }, Here(card::is_open), Cards),
         ("right clicks", || { card::close(); println!("on an event: {}\non an hour: {}\nfor mail on an hour: {}", offers("Cover"), offers("nothing"), dropped()); }, Here(|| offers("Cover").contains("Not Going") && offers("nothing").contains("New Event at 20:00")), Nothing),
         ("colleagues", mates::open, Here(|| mates::told(None) > 1), Cards),
-        ("everybody at the company", || { company(); mates::arrived(); }, Here(|| mates::told(None) > 11), Cards),
-        ("one of them", || _ = mates::told(Some("des")), Here(|| mates::told(None) == 3), Cards),
-        ("a new event", || { mates::close(); week::draw(2, 18 * 60, 19 * 60); }, Here(other), Front),
+        ("everybody at the company", || { company(); if mates::told(None) == 0 { mates::open(); } else { mates::arrived(); } }, Here(|| mates::told(None) > 11), Cards),
+        ("one of them", || { if mates::told(None) == 0 { mates::open(); } _ = mates::told(Some("des")); }, Here(|| mates::told(None) == 3), Cards),
+        ("a new event", || { mates::close(); week::draw(2, 18 * 60, 19 * 60); }, Late(|| visible_window(plan::is_it).is_some()), Of::Window(plan::is_it)),
         ("where it would stand", || plan::type_in("Dinner with Laura 6pm for 90 min"), Here(|| week::haunted().contains("Dinner")), Main),
         ("the week in the dark", || { plan::shut(); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("the brief", || { theme("light"); mail(); brief::open(); }, Here(|| is_day("Good ")), Main),
@@ -195,7 +200,7 @@ pub fn steps() -> Vec<Step> {
         ("a promise that is done", || brief::press("Done: "), Late(|| brief::told(None).contains("promises kept")), Main),
         ("the end of the day in the dark", || theme("dark"), Here(|| is_day("That was your day")), Main),
         ("the end of the week", || { theme("light"); brief::pretend_friday(true); }, Late(|| is_day("That was your week") && brief::told(None).contains("still open")), Main),
-        ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Here(other), Front),
+        ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Late(|| visible_window(prefs::is_it).is_some()), Of::Window(prefs::is_it)),
         ("the look before", || { shut(); prefs::choose(|settings| settings.look = "classic".into()); first_of("winter menu"); }, Here(|| !settings::is_sky()), Main),
     ]
 }

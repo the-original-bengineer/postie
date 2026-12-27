@@ -2,15 +2,15 @@
 type: object
 universe: live
 status: verified
-verified: 2026-12-27
-revision: 27d4f68
+verified: 2026-12-28
+revision: main
 cluster: mail
 entity: engine/src/store.rs
 ---
 
 # A message and its list row
 
-Reviewed: fc79d9b102bf1d11
+Reviewed: b3f5d1e30b733356
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.
@@ -25,7 +25,7 @@ A conversation can contain several messages. Changing a flag on one message can 
 
 ## Connected to
 
-[Sync](../processes/mail-sync.md) populates mail. Search, the [window](window.md) and [assistant](assistant.md) consume it. A draft marker is separate from the current row position.
+[Sync](../processes/mail-sync.md) populates mail. Search, the [window](window.md) and [assistant](assistant.md) consume it. The outbox revision determines whether the assistant may change a draft. A missing Gmail draft triggers a search for its exact sent Message-ID in the same account. An uncertain result remains visible.
 
 ## If you change this
 
@@ -38,7 +38,7 @@ Engine transactions write messages. Mac and assistant readers query the stored d
 
 ## See
 
-[Store insertion](../../../engine/src/store.rs#L855) and [folder selection](../../../engine/src/index.rs#L315).
+[Store insertion](../../../engine/src/store.rs#L919) and [folder selection](../../../engine/src/index.rs#L315).
 
 ## Verification
 

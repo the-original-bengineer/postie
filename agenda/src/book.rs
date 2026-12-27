@@ -14,7 +14,14 @@ const COLORS: [u32; 6] = [0x8e_24_aa, 0x0b_80_43, 0xe6_7c_73, 0x03_9b_e5, 0xf6_b
 pub struct Book {
     pub calendars: Vec<Calendar>,
     pub events: Vec<Event>,
-    /// From when till when everything of these calendars is here.
+    /// Requested display range. Only completed reads establish coverage, separately for each source.
+    pub coverage: BTreeMap<String, BTreeMap<String, (u32, u32)>>,
+    /// Accounts whose list of calendars could not be refreshed.
+    pub incomplete: BTreeSet<String>,
+    /// Only a primary calendar the person explicitly chose may receive automatic holds.
+    pub hold_calendars: BTreeMap<String, String>,
+    /// Saved before posting an event so a lost reply or restart cannot turn a retry into a new invite.
+    pub pending_creates: BTreeMap<String, crate::Wish>,
     pub from: u32,
     pub till: u32,
     /// Those that the person has switched on or off here: the account and the name, and whether it shows.
@@ -82,12 +89,17 @@ impl Book {
         self.locked.remove(account);
         let known: BTreeSet<(String, String)> = self.calendars.iter().map(|one| (one.account.clone(), one.id.clone())).collect();
         self.events.retain(|one| known.contains(&(one.account.clone(), one.calendar.clone())));
+        self.coverage.retain(|account, ranges| {
+            ranges.retain(|id, _| known.contains(&(account.clone(), id.clone())));
+            !ranges.is_empty()
+        });
     }
 
     /// Everything of one calendar anew.
     pub fn fill(&mut self, calendar: &Calendar, events: Vec<Event>) {
         self.events.retain(|one| !calendar.is(one));
         self.events.extend(events);
+        self.coverage.entry(calendar.account.clone()).or_default().insert(calendar.id.clone(), (self.from, self.till));
     }
 
     /// One event is another one now, or a new one.
@@ -97,6 +109,10 @@ impl Book {
     }
 
     pub fn forget(&mut self, account: &str) {
+        self.pending_creates.retain(|_, wish| wish.account != account);
+        self.hold_calendars.remove(account);
+        self.coverage.remove(account);
+        self.incomplete.remove(account);
         self.calendars.retain(|one| one.account != account);
         self.events.retain(|one| one.account != account);
         self.colleagues.retain(|one| one.0 != account);
@@ -117,9 +133,33 @@ impl Book {
         all
     }
 
+    pub fn own_calendars(&self) -> impl Iterator<Item = &Calendar> {
+        self.calendars.iter().filter(|one| !one.is_guest && one.may_write && (one.is_main || one.shown))
+    }
+
+    /// Automatic holds never inherit the editor's cross-account fallback.
+    pub fn primary(&self, address: &str) -> Option<&Calendar> {
+        if address.is_empty() { return None; }
+        let mut matching = self.own_calendars().filter(|one| one.is_main && one.account.eq_ignore_ascii_case(address)
+            && !one.id.is_empty() && !self.locked.contains(&one.account) && !self.incomplete.contains(&one.account));
+        let one = matching.next()?;
+        matching.next().is_none().then_some(one)
+    }
+
+    pub fn hold_calendar(&self, address: &str) -> Option<&Calendar> {
+        let one = self.primary(address)?;
+        (self.hold_calendars.get(&one.account) == Some(&one.id)).then_some(one)
+    }
+
     /// When the person is taken, by the calendars that are their own. `None` where not all of that time is known.
     pub fn busy(&self, from: u32, till: u32) -> Option<Vec<(u32, u32)>> {
-        if self.accounts().is_empty() || from < self.from || till > self.till {
+        let accounts = self.accounts();
+        if from >= till || accounts.is_empty() || !self.incomplete.is_empty() || !self.locked.is_empty()
+            || accounts.iter().any(|account| !self.own_calendars().any(|one| &one.account == account))
+            || self.own_calendars().any(|one| {
+                self.coverage.get(&one.account).and_then(|ranges| ranges.get(&one.id))
+                    .is_none_or(|&(start, end)| from < start || till > end)
+            }) {
             return None;
         }
         Some(self.taken(from, till).map(|one| (one.start, one.end)).collect())
@@ -127,13 +167,13 @@ impl Book {
 
     /// What the person is busy with in this time, as far as it is known here.
     pub fn taken(&self, from: u32, till: u32) -> impl Iterator<Item = &Event> {
-        let own = self.calendars.iter().filter(|one| one.may_write && (one.is_main || one.shown));
+        let own = self.own_calendars();
         own.flat_map(move |calendar| self.events.iter().filter(move |one| calendar.is(one) && one.is_busy() && one.start < till && one.end > from))
     }
 
     /// Meetings that begin in this time, for a word before each.
     pub fn next(&self, from: u32, till: u32) -> Vec<&Event> {
-        let own = self.calendars.iter().filter(|one| one.may_write && (one.is_main || one.shown));
+        let own = self.own_calendars();
         own.flat_map(|calendar| self.events.iter().filter(|one| calendar.is(one))).filter(|one| !one.whole_day && one.said != Answer::No && !one.is_veiled && (from..till).contains(&one.start)).collect()
     }
 }

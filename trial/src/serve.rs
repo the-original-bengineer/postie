@@ -401,6 +401,15 @@ mod tests {
     }
 
     impl World {
+        /// Forget starts a background rewrite of the word index. Advancing the simulated clock does not wait for it.
+        fn wait_for_index_cleanup(&self) {
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while self.words.is_unclean() {
+                assert!(std::time::Instant::now() < until, "index cleanup did not finish");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+
         /// Lets time pass. Every request is answered at once. Says how many there were.
         fn pass(&mut self, time: i64) -> u32 {
             let (end, before) = (self.now + time, self.server.requests);
@@ -632,6 +641,66 @@ mod tests {
 
     /// The disk is full when the person presses Send, and closes another window with a draft. Both are written once there is room, and what the person did in the
     /// meantime comes after them.
+    #[test]
+    fn assistant_receipts_follow_the_committed_operation() {
+        use engine::changes::Action;
+        use engine::index::{DRAFT, FLAGGED, GONE, SPAM, TRASH};
+        use engine::worker::{Assistant, Receipt};
+
+        let (mut world, store, back, dir) = world("assistant-receipts", Server::shown(1, 30, START), 1);
+        world.pass(60_000);
+        let mail = (1..200).find(|id| store.mail(*id).is_ok_and(|mail| mail.flags & (GONE | TRASH | SPAM | DRAFT | FLAGGED) == 0)).unwrap();
+        let account = store.mail(mail).unwrap().account;
+        let submit = |command| {
+            let (send, receive) = channel();
+            back.send(Event::Assistant(command, Box::new(move |result| _ = send.send(result)))).unwrap();
+            receive
+        };
+        let act = |name| Assistant::Act { mails: vec![mail], action: Action::Flag, name };
+        let expired = submit(Assistant::Undo(999));
+        let applied = submit(act(1));
+        let unchanged = submit(act(2));
+        world.pass(50);
+        assert_eq!(expired.try_recv().unwrap(), Receipt::Expired);
+        assert_eq!(applied.try_recv().unwrap(), Receipt::Applied);
+        assert_eq!(unchanged.try_recv().unwrap(), Receipt::Unchanged);
+        assert!(store.mail(mail).unwrap().flags & FLAGGED != 0);
+        back.send(Event::Act(vec![mail], Action::Unflag)).unwrap();
+        back.send(Event::Act(vec![mail], Action::Flag)).unwrap();
+        let superseded = submit(Assistant::Undo(1));
+        world.pass(50);
+        assert_eq!(superseded.try_recv().unwrap(), Receipt::Expired);
+        assert!(store.mail(mail).unwrap().flags & FLAGGED != 0);
+        let draft = |marker: &str| Assistant::Draft {
+            paper: Paper { account, marker: marker.into(), raw: format!("Message-ID: <{marker}>\r\nSubject: Example\r\n\r\nBody").into_bytes(),
+                thread: None, old: false, from: None, remind: 0 },
+            expected: None, automatic: false,
+        };
+        back.send(Event::Forget(account)).unwrap();
+        let missing = submit(draft("removed@example.org"));
+        world.pass(50);
+        assert_eq!(missing.try_recv().unwrap(), Receipt::Rejected);
+        assert!(store.accounts().unwrap().is_empty());
+        assert!(store.outgoing(account, "removed@example.org").unwrap().is_none());
+        drop(store);
+        world.wait_for_index_cleanup();
+        drop(world);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let (mut delayed, store, _, dir) = self::world("assistant-delay", Server::shown(1, 30, START), 1);
+        delayed.pass(60_000);
+        let (send, receive) = channel();
+        let event = Event::Assistant(draft("delay@example.org"), Box::new(move |result| _ = send.send(result)));
+        assert_eq!(receive.recv_timeout(Duration::ZERO).unwrap_or(Receipt::Unknown), Receipt::Unknown);
+        assert!(store.outgoing(account, "delay@example.org").unwrap().is_none());
+        delayed.worker.take(event, delayed.now).unwrap();
+        let Receipt::Saved(saved) = receive.try_recv().unwrap() else { panic!("missing save receipt") };
+        assert_eq!(store.assistant_draft(saved.mail).unwrap(), Some(saved));
+        drop(store);
+        drop(delayed);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn what_a_full_disk_refuses_is_written_later() {
         let (mut world, store, back, dir) = world("full", Server::shown(1, 20, START), 1);
@@ -1015,6 +1084,7 @@ mod tests {
         world.leaves = Some((back.clone(), 1, account(1)));
         world.pass(300_000);
         assert!(world.leaves.is_none() && store.accounts().unwrap().len() == 1);
+        world.wait_for_index_cleanup();
         assert_eq!((found(&world, "pertama"), found(&world, "kedua")), (0, 1));
         std::fs::remove_dir_all(&dir).unwrap();
     }

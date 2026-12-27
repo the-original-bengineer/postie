@@ -29,8 +29,8 @@ pub struct Hold {
     pub account: String,
     pub title: String,
     pub times: Vec<(u32, u32)>,
-    /// What stands in the calendar for each of these times: its calendar and its name there, or nothing where it was not put there.
-    pub events: Vec<(String, String)>,
+    /// Account, calendar, event and version for each time. An empty entry cannot be released automatically.
+    pub events: Vec<(String, String, String, String)>,
     /// Nothing is held for this any more.
     pub is_over: bool,
 }
@@ -67,7 +67,9 @@ fn read(dir: &Path) -> All {
     let words = |one: &Value| one.as_str().unwrap_or_default().to_string();
     let hold = |one: &Value| Some(Hold {
         mail: number(&one["mail"])?, date: number(&one["date"])?, to: (words(&one["to"][0]), words(&one["to"][1])), account: words(&one["account"]), title: words(&one["title"]),
-        times: one["times"].as_array()?.iter().filter_map(two).collect(), events: one["events"].as_array()?.iter().map(|one| (words(&one[0]), words(&one[1]))).collect(), is_over: one["over"] == true,
+        times: one["times"].as_array()?.iter().filter_map(two).collect(),
+        // Older records lack the actual destination account. Never guess it from the sending address.
+        events: one["events"].as_array()?.iter().map(|one| serde_json::from_value(one.clone()).unwrap_or_default()).collect(), is_over: one["over"] == true,
     });
     let all: Value = std::fs::read(file(dir)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     All { since: number(&all["since"]).unwrap_or(0), seen: all["seen"].as_array().into_iter().flatten().filter_map(two).collect(), holds: all["holds"].as_array().into_iter().flatten().filter_map(hold).collect() }
@@ -105,7 +107,7 @@ pub fn open(dir: &Path) -> Vec<Hold> {
 }
 
 /// These stand in the calendar now for an offer.
-pub fn put(dir: &Path, mail: u32, events: Vec<(String, String)>) -> std::io::Result<()> {
+pub fn put(dir: &Path, mail: u32, events: Vec<(String, String, String, String)>) -> std::io::Result<()> {
     change(dir, |all| if let Some(one) = all.holds.iter_mut().find(|one| one.mail == mail) { one.events = events })
 }
 
@@ -115,9 +117,9 @@ pub fn end(dir: &Path, mail: u32) -> std::io::Result<()> {
 }
 
 /// The offer that this event is held for, and which of its times it is.
-pub fn of_event(dir: &Path, calendar: &str, id: &str) -> Option<(Hold, usize)> {
+pub fn of_event(dir: &Path, account: &str, calendar: &str, id: &str) -> Option<(Hold, usize)> {
     open(dir).into_iter().find_map(|one| {
-        let n = one.events.iter().position(|event| !id.is_empty() && event == &(calendar.to_string(), id.to_string()))?;
+        let n = one.events.iter().position(|(own, place, event, _)| !id.is_empty() && own == account && place == calendar && event == id)?;
         Some((one, n))
     })
 }
@@ -195,11 +197,13 @@ mod tests {
         let one = Hold { mail: 7, date: 100, to: ("Bram".into(), "bram@cafedewit.example".into()), account: "ana@studionorte.example".into(), title: "Tasting".into(), times: vec![(200, 300), (400, 500)], events: vec![Default::default(); 2], is_over: false };
         change(&dir, |all| *all = All { since: 50, seen: vec![(7, 100)], holds: vec![one.clone()] }).unwrap();
         assert_eq!((read(&dir).since, open(&dir)), (50, vec![one.clone()]));
-        put(&dir, 7, vec![("main".into(), "a".into()), Default::default()]).unwrap();
-        assert_eq!(of_event(&dir, "main", "a").map(|(hold, n)| (hold.mail, n)), Some((7, 0)));
-        assert!(of_event(&dir, "main", "").is_none() && of_event(&dir, "other", "a").is_none());
+        put(&dir, 7, vec![(one.account.clone(), "main".into(), "a".into(), "v1".into()), Default::default()]).unwrap();
+        let find = |calendar, id| of_event(&dir, &one.account, calendar, id);
+        assert_eq!(find("main", "a").map(|(hold, n)| (hold.mail, n)), Some((7, 0)));
+        assert!(find("main", "").is_none() && find("other", "a").is_none());
+        assert!(of_event(&dir, "other@example.org", "main", "a").is_none());
         end(&dir, 7).unwrap();
-        assert!(open(&dir).is_empty() && of_event(&dir, "main", "a").is_none());
+        assert!(open(&dir).is_empty() && find("main", "a").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

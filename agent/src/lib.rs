@@ -193,16 +193,16 @@ pub trait App: Send + Sync {
     /// The single mails that fit a search, in one account or in all, without Trash and Spam.
     fn find(&self, text: &str, account: Option<u16>) -> Option<Vec<u32>>;
     /// Does something with the conversations of these mails. Only `desk::ALLOWED` ever comes here.
-    fn act(&self, mails: &[u32], action: Action) -> bool;
+    fn act(&self, mails: &[u32], action: Action) -> engine::worker::Receipt;
     /// Takes back the last thing that the agent did and that was not taken back yet, and nothing that the person did.
-    fn undo(&self) -> bool;
+    fn undo(&self) -> engine::worker::Receipt;
     /// The headers that an answer to this mail needs, which may have to come from its mail service first.
     fn origin(&self, mail: u32) -> Option<Origin>;
     fn writer(&self, address: &str) -> Option<Writer>;
     /// A new Message-ID without its brackets, for a mail from this address.
     fn marker(&self, address: &str) -> String;
     /// Keeps this as a draft. It never leaves by itself.
-    fn draft(&self, paper: Paper) -> bool;
+    fn draft(&self, paper: Paper, expected: Option<engine::outbox::DraftRevision>, automatic: bool) -> engine::worker::Receipt;
     /// Whether the person has the draft with this marker open and may be typing in it.
     fn is_writing(&self, marker: &str) -> Option<bool>;
     fn before(&self) -> Option<Before>;

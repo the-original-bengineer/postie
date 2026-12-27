@@ -1,5 +1,5 @@
 //! The calendar from the sign-in to the last change, with a Google that is made up here: the real requests, and answers as Google writes them.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::mpsc::channel;
@@ -24,6 +24,9 @@ struct Cloud {
     /// What was asked: the way, the path and the body.
     asked: Vec<(String, String, Value)>,
     is_away: bool,
+    lose_create_reply: bool,
+    omit_busy: bool,
+    busy_calls: Vec<(String, String)>,
     is_off: bool,
     refuses: bool,
     expired: bool,
@@ -61,7 +64,8 @@ impl Cloud {
             if self.refuses {
                 return Reply::Answer(400, br#"{"error":"invalid_grant"}"#.to_vec());
             }
-            return ok(json!({ "access_token": "hour", "expires_in": 3600, "refresh_token": if form.contains("authorization_code") { "stays" } else { "" }, "scope": format!("{} {}", SCOPES.join(" "), if self.shows_staff { staff::SCOPE } else { "" }) }));
+            let token = if form.contains("refresh_token=second") { "second-token" } else { "hour" };
+            return ok(json!({ "access_token": token, "expires_in": 3600, "refresh_token": if form.contains("authorization_code") { "stays" } else { "" }, "scope": format!("{} {}", SCOPES.join(" "), if self.shows_staff { staff::SCOPE } else { "" }) }));
         }
         if let Some(query) = request.url.strip_prefix("https://cloud.example/people/v1/people:listDirectoryPeople?") {
             assert!(request.token == "hour" && request.method == Method::Get && body.is_empty() && query.contains("DOMAIN_PROFILE"));
@@ -77,7 +81,7 @@ impl Cloud {
         let path = request.url.strip_prefix("https://cloud.example/calendar/v3").expect("nothing goes anywhere else");
         let body: Value = serde_json::from_slice(&body).unwrap_or_default();
         self.asked.push((format!("{:?}", request.method), path.into(), body.clone()));
-        if std::mem::take(&mut self.expired) || request.token != "hour" {
+        if std::mem::take(&mut self.expired) || !matches!(request.token.as_str(), "hour" | "second-token") {
             return Self::error(401, "authError");
         }
         if self.is_off {
@@ -91,8 +95,12 @@ impl Cloud {
             ] }));
         }
         if path == "/freeBusy" {
+            let id = body["items"][0]["id"].as_str().unwrap().to_string();
+            self.busy_calls.push((id.clone(), request.token.clone()));
+            if self.omit_busy && id == LAURA { return ok(json!({ "calendars": {} })); }
             let calendars: serde_json::Map<String, Value> = body["items"].as_array().unwrap().iter().map(|one| {
                 let id = one["id"].as_str().unwrap();
+                if id == ME { return (id.into(), json!({"busy": []})); }
                 (id.to_string(), if id == LAURA { json!({ "busy": [{ "start": body["timeMin"], "end": body["timeMax"] }] }) } else { json!({ "errors": [{ "reason": "notFound" }], "busy": [] }) })
             }).collect();
             return ok(json!({ "calendars": calendars }));
@@ -113,7 +121,9 @@ impl Cloud {
             (Method::Post, None) => {
                 assert!(query.contains("sendUpdates=all") && query.contains("conferenceDataVersion=1"));
                 let mut new = body;
-                (new["id"], new["iCalUID"], new["etag"]) = (format!("e{etag}").replace('"', "").into(), format!("u{etag}").replace('"', "").into(), etag.into());
+                assert!(new["id"].is_string());
+                if events.iter().any(|one| one["id"] == new["id"]) { return Self::error(409, "duplicate"); }
+                (new["iCalUID"], new["etag"]) = (format!("u{etag}").replace('"', "").into(), etag.into());
                 new["organizer"] = json!({ "email": calendar, "self": true });
                 zoned(&mut new);
                 for one in new["attendees"].as_array_mut().into_iter().flatten() {
@@ -123,6 +133,7 @@ impl Cloud {
                     new["conferenceData"] = json!({ "entryPoints": [{ "entryPointType": "video", "uri": "https://meet.google.com/new" }] });
                 }
                 events.push(new.clone());
+                if std::mem::take(&mut self.lose_create_reply) { return Reply::Lost; }
                 ok(new)
             }
             (method, Some(id)) => {
@@ -175,13 +186,13 @@ impl Trial {
         let tell: Box<dyn Fn(Tell)> = Box::new(move |tell| words.lock().unwrap().push(match tell {
             Tell::Book(_) | Tell::Busy(_) | Tell::Staff(_, None) => return,
             Tell::Staff(staff, Some(account)) => format!("staff {account} {}", staff.of(&account).map_or(0, |list| list.mates.len())),
-            Tell::Done(words) => words,
+            Tell::Done(words) | Tell::Saved { words, .. } => words,
             Tell::Held(offer, events) => format!("held {offer}: {}", events.iter().map(|event| event.as_ref().map_or("-", |event| &event.title)).collect::<Vec<_>>().join(", ")),
             Tell::Key(account, key) => format!("key {account} {key}"),
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
-            Tell::Unsaved(wish, why) => format!("unsaved {} at {} {why}", wish.title, wish.start),
+            Tell::Unsaved { wish, why, .. } => format!("unsaved {} at {} {why}", wish.title, wish.start),
         }));
-        Self { cloud, told, work: Work { line, book: Book::open(&dir), staff: Staff::open(&dir), dir, tell, own: HashSet::new() } }
+        Self { cloud, told, work: Work { line, book: Book::open(&dir), staff: Staff::open(&dir), dir, tell, own: Default::default() } }
     }
 
     fn connect(&mut self) {
@@ -266,12 +277,16 @@ fn connects_and_shows_the_week() {
     trial.work.do_it(Ask::Busy { account: ME.into(), ids: vec![LAURA.into(), "nobody@else.example".into()], from: today, till: today + 60, tell });
     assert_eq!(told.recv().unwrap(), [(LAURA.to_string(), Some(vec![(today, today + 60)])), ("nobody@else.example".into(), None)]);
 
-    // Without a network everything stays, and after a restart it is there at once.
+    // Stale events stay visible across restarts but can no longer establish free time.
     trial.cloud.lock().unwrap().is_away = true;
     let before = trial.work.book.clone();
     trial.work.do_it(Ask::Look);
-    assert_eq!(trial.work.book, before);
-    assert_eq!(Book::open(&trial.work.dir), before);
+    for after in [&trial.work.book, &Book::open(&trial.work.dir)] {
+        assert_eq!(after.events, before.events);
+        assert_eq!(after.calendars, before.calendars);
+        assert_eq!(after.busy(today, today + 60), None);
+        assert!(after.incomplete.contains(ME));
+    }
     // And away with it all.
     trial.work.do_it(Ask::Forget(ME.into()));
     assert!(trial.told().contains(&format!("key {ME} ")) && Book::open(&trial.work.dir).calendars.is_empty());
@@ -314,6 +329,11 @@ fn invites_changes_and_cancels() {
     // What the person changed stays, and what somebody else did stays as well.
     assert!(trial.told()[0].starts_with(&format!("unsaved Late at {} Somebody has changed this event", at(&format!("{day}T14:30")))));
 
+    // A refresh has shown somebody else's version. An older local receipt no longer authorises a rebase.
+    trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Earlier".into(), ..Wish::of(&made) }), random: "r5".into() });
+    assert!(trial.told()[0].starts_with("unsaved Earlier"));
+    assert_eq!(trial.event("Final sizes").etag, "\"somebody\"");
+
     trial.work.do_it(Ask::Remove { event: Box::new(trial.event("Final sizes")), all: false });
     assert_eq!(trial.told(), ["Event canceled, and its guests were told"]);
     assert!(trial.work.book.events.is_empty() && trial.asked().iter().any(|one| one.0 == "Delete" && one.1.ends_with("?sendUpdates=all")));
@@ -330,12 +350,13 @@ fn holds_several_times_and_frees_them() {
     trial.connect();
     trial.told();
     let start = when::midnight(when::now(), -2) + 36_000;
-    let wish = |n: u32| Wish { account: ME.into(), calendar: ME.into(), title: format!("Hold {n}"), start: start + n * 7_200, end: start + n * 7_200 + 3_600, ..Wish::default() };
+    trial.work.do_it(Ask::AllowHolds { account: ME.into(), calendar: ME.into(), on: true });
+    let wish = |n: u32| Wish { account: ME.into(), calendar: ME.into(), title: agenda::HOLD_TITLE.into(), start: start + n * 7_200, end: start + n * 7_200 + 3_600, ..Wish::default() };
     trial.work.do_it(Ask::Hold { offer: 7, wishes: vec![Some((wish(0), "a".into())), None, Some((wish(2), "c".into()))] });
-    assert_eq!(trial.told(), ["held 7: Hold 0, -, Hold 2"], "one word for all of them");
+    assert_eq!(trial.told(), ["held 7: Time held, -, Time held"], "one word for all of them");
     // Nobody but the person hears of these.
     assert!(trial.asked().iter().filter(|one| one.0 == "Post").all(|one| one.2["attendees"].is_null() && one.2["conferenceData"].is_null()));
-    let (one, two) = (trial.event("Hold 0"), trial.event("Hold 2"));
+    let (one, two) = (trial.work.book.events[0].clone(), trial.work.book.events[1].clone());
     trial.work.do_it(Ask::Free { events: vec![one], words: None });
     assert!(trial.told().is_empty() && trial.work.book.events.len() == 1);
     trial.work.do_it(Ask::Free { events: vec![two], words: Some("The times are free again".into()) });
@@ -426,4 +447,102 @@ fn says_what_is_missing() {
     trial.cloud.lock().unwrap().refuses = false;
     trial.connect();
     assert!(trial.work.book.locked.is_empty());
+}
+
+fn own_calendar(address: &str) -> agenda::Calendar {
+    agenda::Calendar { account: address.into(), id: address.into(), is_main: true, may_write: true, shown: true, ..Default::default() }
+}
+
+#[test]
+fn review_failed_range_load_does_not_prove_free_time() {
+    let mut trial = Trial::new("unavailable");
+    trial.work.line.keys.insert(ME.into(), "test-only".into());
+    trial.work.book.calendars.push(own_calendar(ME));
+    let (start, end) = (1_800_000_000, 1_800_003_600);
+    trial.cloud.lock().unwrap().is_away = true;
+    trial.work.do_it(Ask::See(start, end));
+    assert_eq!(trial.work.book.busy(start, end), None);
+    trial.work.book = Book::open(&trial.work.dir);
+    assert_eq!(trial.work.book.busy(start, end), None);
+    trial.cloud.lock().unwrap().is_away = false;
+    trial.cloud.lock().unwrap().events.insert(ME.into(), vec![]);
+    trial.work.do_it(Ask::See(start, end));
+    assert_eq!(Book::open(&trial.work.dir).busy(start, end), Some(vec![]));
+}
+
+#[test]
+fn every_account_needs_its_own_complete_answer() {
+    let mut trial = Trial::new("two-calendars");
+    let (from, till) = (1_800_000_000, 1_800_003_600);
+    for (address, key) in [(ME, "first"), (LAURA, "second")] {
+        trial.work.line.keys.insert(address.into(), key.into());
+        trial.work.book.calendars.push(own_calendar(address));
+    }
+    trial.cloud.lock().unwrap().events.insert(ME.into(), vec![]);
+    trial.work.do_it(Ask::See(from, till));
+    assert_eq!(trial.work.book.busy(from, till), None);
+    assert_eq!(Book::open(&trial.work.dir).busy(from, till), None);
+    let mut query = |guests| {
+        let (tell, told) = channel();
+        trial.work.do_it(Ask::Availability { guests, from, till, tell });
+        told.recv().unwrap()
+    };
+    trial.cloud.lock().unwrap().omit_busy = true;
+    assert!(query(vec![]).is_none());
+    assert_eq!(trial.cloud.lock().unwrap().busy_calls, [(ME.into(), "hour".into()), (LAURA.into(), "second-token".into())]);
+    trial.cloud.lock().unwrap().omit_busy = false;
+    let answer = query(vec!["missing@example.org".into()]).unwrap();
+    assert_eq!(answer.busy, [(from, till)]);
+    assert_eq!(answer.unknown_guests, ["missing@example.org"]);
+    trial.cloud.lock().unwrap().events.insert(LAURA.into(), vec![]);
+    trial.work.do_it(Ask::See(from, till));
+    assert_eq!(trial.work.book.busy(from, till), Some(vec![]));
+}
+
+#[test]
+fn review_reopened_create_can_reconcile_by_event_id() {
+    let mut trial = Trial::new("lost-create");
+    trial.work.line.keys.insert(ME.into(), "test-only".into());
+    trial.cloud.lock().unwrap().events.insert(ME.into(), vec![]);
+    trial.cloud.lock().unwrap().lose_create_reply = true;
+    let wish = Wish { account: ME.into(), calendar: ME.into(), title: "Focus".into(), start: 1_800_000_000, end: 1_800_003_600,
+        meets: true, guests: vec![LAURA.into()], ..Wish::default() };
+    let save = |wish, operation: &str| Ask::Save { wish: Box::new(wish), random: operation.into() };
+    trial.work.do_it(save(wish.clone(), "0bcd123456789"));
+    assert!(trial.told()[0].starts_with("unsaved"));
+    let post = trial.asked().remove(0).2;
+    assert!(post["id"].is_string());
+    assert_ne!(post["id"], post["conferenceData"]["createRequest"]["requestId"]);
+    trial.work.book = Book::open(&trial.work.dir);
+    let pending = trial.work.book.pending_creates.values().next().unwrap().clone();
+    assert_eq!(pending.create_id, post["id"]);
+    trial.work.do_it(save(pending, "0abc987654321"));
+    let calls = trial.asked();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "Get");
+    assert!(calls[0].1.ends_with(&trial.event("Focus").id));
+    assert!(Book::open(&trial.work.dir).pending_creates.is_empty());
+    trial.work.do_it(save(wish, "0def987654321"));
+    assert_eq!(trial.work.book.events.len(), 2, "a genuinely new event has a new ID");
+}
+
+#[test]
+fn undo_is_conditional_even_when_an_edit_has_not_synced() {
+    let mut trial = Trial::new("undo-etag");
+    trial.work.line.keys.insert(ME.into(), "test-only".into());
+    trial.cloud.lock().unwrap().events.insert(ME.into(), vec![]);
+    let wish = Wish { account: ME.into(), calendar: ME.into(), title: "Focus".into(), start: 1_800_000_000, end: 1_800_003_600, ..Wish::default() };
+    trial.work.do_it(Ask::Save { wish: Box::new(wish), random: "0bcd123456789".into() });
+    let saved = trial.event("Focus");
+    trial.told();
+    {
+        let mut cloud = trial.cloud.lock().unwrap();
+        let event = &mut cloud.events.get_mut(ME).unwrap()[0];
+        event["etag"] = "edited".into();
+        event["attendees"] = json!([{ "email": LAURA }]);
+    }
+    trial.work.do_it(Ask::UndoCreate(Box::new(saved)));
+    assert!(trial.told()[0].starts_with("trouble true"));
+    assert_eq!(trial.cloud.lock().unwrap().events[ME].len(), 1);
+    assert_eq!(trial.work.book.events.len(), 1);
 }

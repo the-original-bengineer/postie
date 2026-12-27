@@ -8,6 +8,7 @@ description = "Lets an agent such as Claude work with the mail of this app, over
 [dependencies]
 agenda = { path = "../agenda" }
 engine = { path = "../engine" }
+libc = "0.2"
 serde_json = "1"
 
 [dev-dependencies]

@@ -2,11 +2,14 @@
 //!
 //! A mail can say anything, so what Claude can reach here is as small as it can be. It gets no tool of its own: no files, no commands, no web. It gets no settings,
 //! no hooks, no memory and no other servers of the person either. All it has are the tools of `desk`, and those cannot send, delete or reach the internet.
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::AsRawFd;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use std::thread;
 
 use serde_json::{Value, json};
@@ -96,32 +99,15 @@ pub struct Question {
 
 /// Ends a question before its answer is over.
 #[derive(Clone, Default)]
-pub struct Stop(Arc<Mutex<(bool, Option<u32>)>>);
+pub struct Stop(Arc<AtomicBool>);
 
 impl Stop {
     pub fn now(&self) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        state.0 = true;
-        if let Some(id) = state.1.take() {
-            end(id);
-        }
+        self.0.store(true, Ordering::Release);
     }
 
     pub fn is_stopped(&self) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).0
-    }
-
-    /// From now on this is what ends. Says no when it is too late to begin.
-    fn holds(&self, child: &Child) -> bool {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if !state.0 {
-            state.1 = Some(child.id());
-        }
-        !state.0
-    }
-
-    fn lets_go(&self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).1 = None;
+        self.0.load(Ordering::Acquire)
     }
 }
 
@@ -166,11 +152,6 @@ pub fn seen(before: &Before, words: &str) -> String {
     let open = before.open.map_or("No conversation is open".to_string(), |mail| format!("Conversation #{mail} is open"));
     let picked = if before.picked.len() > 1 { format!(", and these are picked in the list: {}", list(&before.picked)) } else { String::new() };
     format!("[In the app: {open}{picked}.]\n\n{words}")
-}
-
-/// Asks a program to end. Its number is still its own, because nobody has waited for it yet.
-fn end(id: u32) {
-    let _ = Command::new("/bin/kill").arg(id.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 pub fn find() -> Option<PathBuf> {
@@ -286,6 +267,7 @@ pub fn ask(question: &Question, stop: &Stop, mut say: impl FnMut(Said)) {
 
 /// Runs a question to its end, and says what went wrong with it.
 pub(crate) fn settle(name: &str, stop: &Stop, say: &mut dyn FnMut(Said), run: impl FnOnce(&mut dyn FnMut(Said)) -> std::io::Result<Option<String>>) {
+    if stop.is_stopped() { return; }
     let trouble = match run(say) {
         Ok(None) => return,
         Ok(Some(trouble)) => trouble,
@@ -309,43 +291,116 @@ pub(crate) fn command(program: &Path) -> Command {
     cmd
 }
 
-/// Starts the program of a helper, gives it the question, and reads each line of its answer with `read`. Gives in words what went wrong, if anything did.
-pub(crate) fn hear(mut start: Command, name: &str, question: &Question, stop: &Stop, read: &mut dyn FnMut(&str) -> Vec<Said>, say: &mut dyn FnMut(Said)) -> std::io::Result<Option<String>> {
-    std::fs::create_dir_all(&question.at)?;
-    let mut child = start.current_dir(&question.at)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let (Some(mut asked), Some(said), Some(mut grumbled)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else { return Ok(Some(format!("{name} gave no answer."))) };
-    let may = stop.holds(&child);
-    // Whoever does not read what it grumbles stops it once that is much.
-    let grumbled = thread::spawn(move || {
-        let mut text = vec![];
-        let _ = grumbled.read_to_end(&mut text);
-        String::from_utf8_lossy(&text).into_owned()
-    });
-    let mut ended = None;
-    if may {
-        // If it is gone already, what it said tells why.
-        let _ = asked.write_all(question.text.as_bytes());
-        drop(asked);
-        for line in BufReader::new(said).lines() {
-            for one in read(&line?) {
-                match one {
-                    Said::Done | Said::Wrong(_) => ended = Some(one),
-                    one => say(one),
-                }
-            }
-            if ended.is_some() {
-                break;
-            }
+/// This is the only owner of the child. An error, an early Stop or an unwind must still reap it.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
     }
-    if ended.is_none() || matches!(ended, Some(Said::Wrong(_))) {
-        // It ended by itself, or it is to end now.
-        end(child.id());
+}
+
+fn nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
+    let fd = pipe.as_raw_fd();
+    // SAFETY: the borrowed pipe keeps fd open, and these commands only read or set integer status flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
     }
-    stop.lets_go();
-    let status = child.wait()?;
-    let grumbled = grumbled.join().unwrap_or_default();
+    Ok(())
+}
+
+fn available<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+/// Starts the program of a helper, gives it the question, and reads each line of its answer with `read`. Gives in words what went wrong, if anything did.
+pub(crate) fn hear(mut start: Command, name: &str, question: &Question, stop: &Stop, read: &mut dyn FnMut(&str) -> Vec<Said>, say: &mut dyn FnMut(Said)) -> std::io::Result<Option<String>> {
+    if stop.is_stopped() { return Ok(None); }
+    std::fs::create_dir_all(&question.at)?;
+    let mut child = Running(start.current_dir(&question.at)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?);
+    let (Some(input), Some(mut output), Some(mut errors)) = (child.0.stdin.take(), child.0.stdout.take(), child.0.stderr.take()) else {
+        return Ok(Some(format!("{name} gave no answer.")));
+    };
+    nonblocking(&input)?;
+    nonblocking(&output)?;
+    nonblocking(&errors)?;
+    let (mut input, mut question) = (Some(input), question.text.as_bytes());
+    let (mut pending, mut tail) = (Vec::new(), Vec::new());
+    let (mut ended, mut grace) = (None, None);
+    let (mut stdout_closed, mut stderr_closed) = (false, false);
+    let mut buffer = [0u8; 32 * 1024];
+    const MAX_LINE: usize = 4 * 1024 * 1024;
+    const STDERR: usize = 32 * 1024;
+    // Pump all three pipes fairly. An inherited pipe may stay open even after the helper exits.
+    let status = loop {
+        if stop.is_stopped() { return Ok(None); }
+        let mut progress = false;
+        if let Some(pipe) = &mut input {
+            match available(pipe.write(question)) {
+                Ok(Some(n)) => {
+                    question = &question[n..];
+                    progress = n != 0;
+                    if question.is_empty() || n == 0 { input = None; }
+                }
+                Ok(None) => {}
+                Err(e) if e.kind() == ErrorKind::BrokenPipe => input = None,
+                Err(e) => return Err(e),
+            }
+        }
+        if !stderr_closed && let Some(n) = available(errors.read(&mut buffer))? {
+            stderr_closed = n == 0;
+            progress |= n > 0;
+            tail.extend_from_slice(&buffer[..n]);
+            if tail.len() > STDERR { tail.drain(..tail.len() - STDERR); }
+        }
+        if !stdout_closed && let Some(n) = available(output.read(&mut buffer))? {
+            stdout_closed = n == 0;
+            progress |= n > 0;
+            if ended.is_none() {
+                let from = pending.len();
+                pending.extend_from_slice(&buffer[..n]);
+                if stdout_closed && !pending.is_empty() { pending.push(b'\n'); }
+                let mut used = 0;
+                // The old tail is known to have no newline. Scan each byte only once.
+                for (offset, _) in pending[from..].iter().enumerate().filter(|(_, byte)| **byte == b'\n') {
+                    let end = from + offset + 1;
+                    let line = &pending[used..end];
+                    if line.len() > MAX_LINE { return Ok(Some(format!("{name} returned an oversized response."))); }
+                    used = end;
+                    let line = std::str::from_utf8(line).map_err(|e| io::Error::new(ErrorKind::InvalidData, e))?;
+                    for one in read(line.trim_end_matches(['\n', '\r'])) {
+                        match one {
+                            Said::Done | Said::Wrong(_) => ended = Some(one),
+                            one => say(one),
+                        }
+                    }
+                    if ended.is_some() || stop.is_stopped() { break; }
+                }
+                pending.drain(..used);
+                if pending.len() > MAX_LINE { return Ok(Some(format!("{name} returned an oversized response."))); }
+            }
+        }
+        if stop.is_stopped() { return Ok(None); }
+        if let Some(Said::Wrong(why)) = ended { return Ok(Some(why)); }
+        let status = child.0.try_wait()?;
+        if let Some(status) = status && stdout_closed && stderr_closed { break status; }
+        if (ended.is_some() || stdout_closed || status.is_some())
+            && grace.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2)
+        {
+            if status.is_none() { let _ = child.0.kill(); }
+            break child.0.wait()?;
+        }
+        if !progress { thread::sleep(Duration::from_millis(15)); }
+    };
+    let grumbled = String::from_utf8_lossy(&tail);
     Ok(match ended {
         Some(Said::Done) => {
             say(Said::Done);

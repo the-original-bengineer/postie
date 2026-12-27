@@ -78,6 +78,10 @@ trait Side {
     }
 }
 
+fn gmail_body(raw: &str) -> String {
+    raw.split_once("\r\n\r\n").map_or("", |(_, body)| body).trim_end().into()
+}
+
 impl Side for Gmail {
     const FAR: bool = true;
     const LABEL: &str = "gmail";
@@ -127,13 +131,14 @@ impl Side for Gmail {
         self.has_file(id)
     }
     fn sent(&self, marker: &str) -> (u32, String) {
-        (self.sent.get(marker).copied().unwrap_or(0), self.said.get(marker).cloned().unwrap_or_default())
+        (self.sent.get(marker).copied().unwrap_or(0), self.said.get(marker).map(|raw| gmail_body(raw)).unwrap_or_default())
     }
     fn drafts_of(&self, marker: &str) -> Vec<String> {
-        self.drafts_of(marker).into_iter().map(String::from).collect()
+        self.drafts_of(marker).into_iter().map(gmail_body).collect()
     }
-    fn letter(&mut self, _: &str, words: &str, _: Option<u64>) -> Vec<u8> {
-        words.into()
+    fn letter(&mut self, marker: &str, words: &str, _: Option<u64>) -> Vec<u8> {
+        // Reconciliation must find the actual outbound header in the sent message.
+        format!("Message-ID: <{marker}>\r\nFrom: a@mail.example\r\nTo: b@mail.example\r\nSubject: from me\r\nContent-Type: text/plain\r\n\r\n{words}\r\n").into_bytes()
     }
 }
 
@@ -698,6 +703,28 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_label_changes_settle_when_minimal_replies_omit_history() {
+        let dir = std::env::temp_dir().join(format!("minimal-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for seed in [91, 95] {
+            let report = run(seed, &dir, false, |r, now, _| Gmail::new(r, now));
+            assert!(report.bad.is_empty(), "seed {seed}: {:?}", report.bad);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_lost_gmail_send_is_recovered_from_the_outbound_header() {
+        let dir = std::env::temp_dir().join(format!("sent-proof-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for seed in [25, 90] {
+            let report = run(seed, &dir, false, |r, now, _| Gmail::new(r, now));
+            assert!(report.bad.is_empty(), "seed {seed}: {:?}", report.bad);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// How long an account takes until every mail is here, in milliseconds, and the calls that it took.
     fn fetch(mails: u32, long: u32) -> (i64, Vec<String>) {

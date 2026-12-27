@@ -10,7 +10,6 @@ use agent::claude::{self, Question, Said, Stop, Taste};
 use agent::desk;
 use dispatch2::DispatchQueue;
 use engine::when;
-use engine::worker::Event;
 
 use crate::brief::dir;
 use crate::composer::{self, Start};
@@ -107,11 +106,14 @@ fn answered(one: &Chase) {
     }
     let (dir, marker, name) = (dir(), one.draft.clone(), one.name().to_string());
     _ = std::thread::Builder::new().name("nudge".into()).spawn(move || {
-        let Some((account, draft)) = agents::desk(&dir).ok().and_then(|desk| desk.untouched(&marker)) else { return };
+        let Some(draft) = agents::desk(&dir).ok().and_then(|desk| desk.untouched(&marker)) else { return };
         DispatchQueue::main().exec_async(move || {
-            with_mails(|mails| mails.tell(Event::Away(account, marker, Some(draft))));
-            renew();
-            toast::show(&format!("{name} has answered, so the nudge is gone"), None, 8.0);
+            agents::remove_nudge(draft, move |receipt| {
+                if receipt == engine::worker::Receipt::Applied {
+                    renew();
+                    toast::show(&format!("{name} has answered, so the nudge is gone"), None, 8.0);
+                }
+            });
         });
     });
 }

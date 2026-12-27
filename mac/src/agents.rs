@@ -15,10 +15,11 @@ use dispatch2::DispatchQueue;
 use engine::changes::Action;
 use engine::compose::Origin;
 use engine::when;
-use engine::worker::{Event, Paper};
+use engine::outbox::DraftRevision;
+use engine::worker::{Assistant, Event, Paper, Receipt};
 use serde_json::json;
 
-use crate::deed::{many, name};
+use crate::deed::{many, next_name};
 use crate::{composer, settings, toast, with_mails, with_window};
 
 /// The window answers within this, unless something is wrong.
@@ -33,6 +34,8 @@ static IS_OPEN: AtomicBool = AtomicBool::new(false);
 thread_local! {
     /// What agents did, by the numbers with which it can be taken back, the newest last.
     static DONE: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
+    // Main queue only. A composer opened during a save waits for its exact replacement.
+    static WRITING: RefCell<Vec<(DraftRevision, bool)>> = const { RefCell::new(vec![]) };
     static HAS_DOOR: Cell<bool> = const { Cell::new(false) };
     /// The one meeting that Claude prepares now. There is none at any other time, so nobody can ask for one.
     static MEETING: RefCell<Option<Meeting>> = const { RefCell::new(None) };
@@ -103,14 +106,61 @@ fn there<T: Send + 'static>(wait: Duration, act: impl FnOnce(Sender<T>) + Send +
     told.recv_timeout(wait).ok()
 }
 
-/// Says so once the engine has done everything that it was told until now.
-fn when_done(tell: Sender<()>) {
-    with_mails(|mails| mails.tell(Event::Reached(Box::new(move || _ = tell.send(())))));
+fn submit(command: Assistant, done: impl FnOnce(Receipt) + Send + 'static) {
+    with_mails(|mails| mails.tell(Event::Assistant(command, Box::new(move |receipt| {
+        DispatchQueue::main().exec_async(move || done(receipt));
+    }))));
 }
 
-fn take_back(name: u32) {
-    DONE.with_borrow_mut(|done| done.retain(|one| *one != name));
-    with_mails(|mails| mails.tell(Event::TakeBack(name)));
+fn take_back(name: u32, tell: Option<Sender<Receipt>>) {
+    submit(Assistant::Undo(name), move |receipt| {
+        if !matches!(receipt, Receipt::Unknown | Receipt::Rejected) {
+            DONE.with_borrow_mut(|done| done.retain(|one| *one != name));
+        }
+        match receipt {
+            Receipt::Applied => toast::show("Agent took back its last change", None, 5.0),
+            Receipt::Partial => toast::show("Partly undone. Your later changes were kept.", None, 6.0),
+            Receipt::Expired => toast::warn("That change can no longer be undone."),
+            _ => {}
+        }
+        if let Some(tell) = tell { _ = tell.send(receipt); }
+    });
+}
+
+/// Opening a draft and submitting a change both enter here on the main queue.
+pub fn wait_for_draft(mail: Option<u32>, marker: &str) -> bool {
+    WRITING.with_borrow_mut(|pending| {
+        let Some((_, open)) = pending.iter_mut().find(|(old, _)| Some(old.mail) == mail || old.marker == marker) else { return false };
+        *open = true;
+        true
+    })
+}
+
+fn change_draft(command: Assistant, expected: Option<DraftRevision>, done: impl FnOnce(Receipt) + Send + 'static) {
+    if let Some(old) = &expected {
+        if composer::is_writing(&old.marker) || WRITING.with_borrow(|all| all.iter().any(|(one, _)| one.marker == old.marker)) {
+            return done(Receipt::Rejected);
+        }
+        WRITING.with_borrow_mut(|all| all.push((old.clone(), false)));
+    }
+    submit(command, move |receipt| {
+        let reopen = expected.filter(|old| WRITING.with_borrow_mut(|all| {
+            all.iter().position(|(one, _)| one == old).is_some_and(|n| all.remove(n).1)
+        }));
+        done(receipt);
+        if let Some(old) = reopen {
+            let mut current = None;
+            with_mails(|mails| current = mails.marked(&old.marker));
+            match current {
+                Some(mail) => composer::open(composer::Start::Draft(mail)),
+                None => toast::show("This draft is no longer available.", None, 5.0),
+            }
+        }
+    });
+}
+
+pub fn remove_nudge(old: DraftRevision, done: impl FnOnce(Receipt) + Send + 'static) {
+    change_draft(Assistant::Remove(old.clone()), Some(old), done);
 }
 
 fn said(count: usize, action: Action) -> String {
@@ -158,47 +208,40 @@ impl App for Mac {
         there(LATER, move |tell| with_mails(|mails| mails.look(&text, account, move |found| _ = tell.send(found))))
     }
 
-    fn act(&self, mails: &[u32], action: Action) -> bool {
-        // Asked for by nobody, and here is one more place that says so.
-        if matches!(action, Action::Trash | Action::Spam) {
-            return false;
-        }
+    fn act(&self, mails: &[u32], action: Action) -> Receipt {
+        if matches!(action, Action::Trash | Action::Spam) { return Receipt::Rejected; }
         let mails = mails.to_vec();
-        let done = there(SOON, move |tell| {
-            // Reading cannot be taken back, and its number would go to the next thing that the person does.
-            let name = (action != Action::Read).then(name);
-            let mut is_shown = false;
-            with_window(|window| {
-                window.act(&mails, action);
-                is_shown = true;
-            });
-            if !is_shown {
-                with_mails(|all| all.act(&mails, action));
-            }
-            if let Some(name) = name {
-                DONE.with_borrow_mut(|done| {
-                    done.push(name);
-                    if done.len() > KEPT {
-                        done.remove(0);
+        there(SOON, move |tell| {
+            let mut targets = vec![];
+            with_mails(|all| targets = all.targets(&mails, action).into_iter()
+                .filter(|one| one.flags & engine::index::DRAFT == 0).map(|one| one.id).collect());
+            if targets.is_empty() { return drop(tell.send(Receipt::Rejected)); }
+            let name = (action != Action::Read).then(next_name);
+            submit(Assistant::Act { mails: targets, action, name: name.unwrap_or(0) }, move |receipt| {
+                if receipt == Receipt::Applied {
+                    if let Some(name) = name {
+                        DONE.with_borrow_mut(|done| {
+                            done.push(name);
+                            if done.len() > KEPT { done.remove(0); }
+                        });
                     }
-                });
-            }
-            when_done(tell);
-            toast::show(&said(mails.len(), action), name.map(|name| ("Undo", Box::new(move || take_back(name)) as Box<dyn Fn()>)), 8.0);
-        });
-        done.is_some()
+                    if matches!(action, Action::Archive | Action::Move(..) | Action::Snooze(_)) {
+                        crate::reader::gone(&mails);
+                    }
+                    toast::show(&said(mails.len(), action), name.map(|name| ("Undo", Box::new(move || take_back(name, None)) as Box<dyn Fn()>)), 8.0);
+                }
+                _ = tell.send(receipt);
+            });
+        }).unwrap_or(Receipt::Unknown)
     }
 
-    fn undo(&self) -> bool {
-        there(SOON, |tell: Sender<bool>| {
-            let Some(name) = DONE.with_borrow(|done| done.last().copied()) else {
-                _ = tell.send(false);
-                return;
-            };
-            take_back(name);
-            toast::show("Agent took back its last change", None, 5.0);
-            with_mails(|mails| mails.tell(Event::Reached(Box::new(move || _ = tell.send(true)))));
-        }).unwrap_or(false)
+    fn undo(&self) -> Receipt {
+        there(SOON, |tell: Sender<Receipt>| {
+            match DONE.with_borrow(|done| done.last().copied()) {
+                Some(name) => take_back(name, Some(tell)),
+                None => _ = tell.send(Receipt::Expired),
+            }
+        }).unwrap_or(Receipt::Unknown)
     }
 
     fn origin(&self, mail: u32) -> Option<Origin> {
@@ -217,13 +260,16 @@ impl App for Mac {
         composer::marker(address)
     }
 
-    fn draft(&self, paper: Paper) -> bool {
+    fn draft(&self, paper: Paper, expected: Option<DraftRevision>, automatic: bool) -> Receipt {
         there(SOON, move |tell| {
-            // Without a time it stays a draft. This is the only place where an agent writes, and it never gives one.
-            with_mails(|mails| mails.tell(Event::Write(paper, None)));
-            when_done(tell);
-            toast::show("Agent wrote a draft. It is in Drafts, not sent.", None, 8.0);
-        }).is_some()
+            let command = Assistant::Draft { paper, expected: expected.clone(), automatic };
+            change_draft(command, expected, move |receipt| {
+                if matches!(receipt, Receipt::Saved(_)) {
+                    toast::show("Agent saved a draft in Drafts.", None, 8.0);
+                }
+                _ = tell.send(receipt);
+            });
+        }).unwrap_or(Receipt::Unknown)
     }
 
     fn is_writing(&self, marker: &str) -> Option<bool> {

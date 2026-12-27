@@ -546,7 +546,7 @@ impl Mails {
     }
 
     /// Does something with the conversations of these mails, in one step that can be taken back.
-    pub fn act(&self, mails: &[u32], action: Action) {
+    pub fn targets(&self, mails: &[u32], action: Action) -> Vec<Mail> {
         let each = mails.iter().flat_map(|mail| {
             let mut mails = self.meant(*mail, action == Action::Trash);
             // No service takes a label for a draft. The pin is our own.
@@ -557,7 +557,11 @@ impl Mails {
             }
             mails
         });
-        let each: Vec<Mail> = each.collect();
+        each.collect()
+    }
+
+    pub fn act(&self, mails: &[u32], action: Action) {
+        let each = self.targets(mails, action);
         if action == Action::Trash {
             self.let_go(each.iter().filter(|mail| mail.flags & DRAFT != 0).map(|mail| mail.id).collect());
         }
@@ -1360,9 +1364,13 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     give(query::mails(&text, &index, open_words(&mut words, dir)?, &context, &|mail, body| store.read(mail, body).unwrap_or_default()));
                 }
                 Ask::Look(text, account, give) => {
+                    let _snapshot = store.assistant_snapshot()?;
                     let (now, today) = (when::now(), when::midnight(when::now(), 0));
                     let context = Context { now, offset: &when::offset, account, place: &|name| Folder::named(name).map(|folder| folder.filter(account, today)) };
-                    give(query::mails_without(GONE | TRASH | SPAM, &text, &index, open_words(&mut words, dir)?, &context, &|mail, body| store.read(mail, body).unwrap_or_default()));
+                    let visible = store.assistant_index()?;
+                    give(query::mails_without(GONE | TRASH | SPAM, &text, &visible, open_words(&mut words, dir)?, &context, &|mail, body| {
+                        if visible.flags(mail) & GONE == 0 { store.read(mail, body).unwrap_or_default() } else { vec![] }
+                    }));
                 }
                 Ask::Owed(give) => {
                     let (notes, now) = (needs::notes(dir), when::now());

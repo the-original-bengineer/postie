@@ -2,15 +2,15 @@
 type: process
 universe: live
 status: verified
-verified: 2026-12-27
-revision: 8b991fc
+verified: 2026-12-28
+revision: main
 consumes: [../objects/assistant.md, ../objects/mail.md]
 produces: [../objects/mail.md, ../objects/window.md]
 ---
 
 # From MCP request to app action
 
-Reviewed: 6414a114aac959c6
+Reviewed: 807e703ebbc707ec
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -23,9 +23,9 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Steps
 
-1. The [headless entry](../../../mac/src/agents.rs#L44-L52) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
-2. [Line::may](../../../agent/src/talk.rs#L83-L99) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L102) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
-3. [Desk::call](../../../agent/src/desk.rs#L119-L150) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L215-L222) saves an assistant draft with no send time.
+1. The [headless entry](../../../mac/src/agents.rs#L47-L55) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
+2. [Line::may](../../../agent/src/talk.rs#L84-L104) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L108) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
+3. [Desk::call](../../../agent/src/desk.rs#L121-L157) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L263-L273) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
 
 ## If you change this
 
@@ -38,8 +38,8 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## See
 
-[Socket startup](../../../mac/src/agents.rs#L54-L62), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
+[Socket startup](../../../mac/src/agents.rs#L57-L65), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L674) and [bridge reconnection](../../../agent/tests/whole.rs#L883).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L748) and [bridge reconnection](../../../agent/tests/whole.rs#L959).

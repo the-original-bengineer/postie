@@ -47,6 +47,7 @@ use Good::{Gmail, Here, Late, Since};
 enum Of {
     Main,
     Front,
+    Window(fn(&NSWindow) -> bool),
     /// The sheet together with the window that it hangs on.
     Both,
     /// The window with the cards that hang on it.
@@ -66,6 +67,14 @@ fn app() -> Retained<NSApplication> {
 
 pub fn front() -> Option<Retained<NSWindow>> {
     app().keyWindow()
+}
+
+/// AppKit has no key window for a background app. Still check and photograph the requested window.
+fn visible_window(is_it: fn(&NSWindow) -> bool) -> Option<Retained<NSWindow>> {
+    if app().isActive() {
+        return front().filter(|window| window.isVisible() && is_it(window));
+    }
+    app().windows().to_vec().into_iter().find(|window| window.isVisible() && is_it(window))
 }
 
 /// Whether the window in front is another one than the one with the list.
@@ -887,6 +896,7 @@ fn picture(of: Of, path: String) {
         let window = match of {
             Main | Cards => main,
             Front => sheet().or_else(front).or(main),
+            Of::Window(is_it) => visible_window(is_it),
             Both => sheet().and_then(|sheet| sheet.sheetParent()).or(main),
             Nothing => None,
         };
