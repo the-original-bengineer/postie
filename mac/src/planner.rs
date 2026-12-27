@@ -405,6 +405,7 @@ fn tick() {
     crate::brief::tick();
     crate::meeting::tick();
     crate::holds::look();
+    crate::chase::look();
     crate::later(30_000, tick);
 }
 

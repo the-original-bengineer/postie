@@ -23,7 +23,7 @@ use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::promises;
 use crate::rest::Rest;
-use crate::{App, clock, style};
+use crate::{App, chase, clock, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
 pub const ALLOWED: [&str; 11] =
@@ -373,7 +373,7 @@ impl Desk {
         let (notes, now) = (needs::notes(&self.dir), when::now());
         let mut index = self.store.load(false).map_err(broken)?;
         let (mut all, account) = (Needs::default(), account.map(|own| own.id));
-        let rows = if waits { all.waits(&self.store, &mut index, &notes, account, now) } else { all.rows(&self.store, &mut index, &notes, account, now) }.map_err(broken)?;
+        let rows = if waits { all.waits(&self.store, &mut index, &notes, &chase::open(&self.dir), account, now) } else { all.rows(&self.store, &mut index, &notes, account, now) }.map_err(broken)?;
         let mut answer = self.lines(&rows, limit)?;
         for (line, row) in answer["conversations"].as_array_mut().into_iter().flatten().zip(&rows) {
             if let Some(note) = notes.of(row.mail, index.date(row.mail)) {
@@ -685,6 +685,23 @@ impl Desk {
             return Err("This one takes no answer, or its sender could not be confirmed. The person has to look at it themselves.".into());
         }
         Ok(())
+    }
+
+    /// Writes a nudge into the conversation of this mail, for the person who has asked for one and not for an agent. It is a draft like any other. Gives its marker.
+    pub fn nudge(&self, mail: u32, body: &str) -> Done<String> {
+        let given: Map<String, Value> = [("reply_to".to_string(), Value::from(mail)), ("body".into(), body.into())].into_iter().collect();
+        self.may_answer(&given)?;
+        self.write(&given, None)?;
+        Ok(self.drafts().last().and_then(|one| one["marker"].as_str()).unwrap_or_default().into())
+    }
+
+    /// Where the draft with this marker stands, by its account and its number, as long as nobody but whoever wrote it here has touched it.
+    pub fn untouched(&self, marker: &str) -> Option<(u16, u32)> {
+        let mail = self.store.marked(marker).ok()??;
+        let known = self.drafts().into_iter().find(|one| one["marker"] == *marker)?;
+        let now = self.store.body(mail).ok()??;
+        let is_same = known["mark"].as_u64() == Some(mark(&compose::plain(&now))) && !self.app.is_writing(marker)?;
+        is_same.then_some((self.store.mail(mail).ok()?.account, mail))
     }
 
     /// Writes a new draft, or the one with this marker and number once more.

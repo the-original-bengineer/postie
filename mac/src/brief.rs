@@ -1697,6 +1697,15 @@ impl Board {
             let words = if ready == 1 { "Claude wrote an answer for you to read, fix and send.".into() } else { format!("Claude wrote {ready} answers for you to read, fix and send.") };
             y += lines.paragraph(|f| &f.plain, look.grey, &words, x, y + 2.0, 19.0, wide, 2).0 + 6.0;
         }
+        // What the person has asked for in advance: nobody has answered, and a word about it lies ready.
+        for one in agent::chase::open(&dir()).iter().filter(|one| !one.draft.is_empty()).take(3) {
+            page.part(&format!("nudge {}", one.draft));
+            let (words, marker) = (format!("Nobody has answered \u{201c}{}\u{201d}. A nudge for {} is ready.", one.title.trim(), one.name()), one.draft.clone());
+            let room = with_fonts(|f| f.strong.width("Read")).ceil();
+            let high = lines.paragraph(|f| &f.plain, look.ink, &words, x, y + 4.0, 19.0, wide - room - 20.0, 2).0;
+            lines.link("Read", x + wide - room, y + 3.0, move || crate::chase::read(&marker));
+            y += high + 10.0;
+        }
         for one in waits.iter().take(ROWS) {
             let mail = one.mail;
             page.part(&format!("waits {mail}"));

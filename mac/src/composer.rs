@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agenda::offer;
+use agent::chase::PLANS;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use engine::compose::{self, File, Letter, Origin, person, prefixed};
@@ -40,7 +41,7 @@ use crate::editor::{Editor, Format, Given, hex};
 use crate::pages::Page;
 use crate::paper::BASE;
 use crate::touch::{drift, is_still};
-use crate::{pictures, planner, scenes, settings, with_mails, with_window};
+use crate::{chase, pictures, planner, scenes, settings, with_mails, with_window};
 
 /// What to begin with.
 #[derive(Clone, Copy, PartialEq)]
@@ -248,6 +249,7 @@ pub fn unsent(marker: &str, why: &str) -> bool {
 pub fn take_back(marker: &str) {
     if let Some(sheet) = find(marker) {
         let (account, marker) = (sheet.account().0, sheet.marker.borrow().clone());
+        chase::leaves(&marker, 0, "", None, "");
         with_mails(|mails| mails.tell(Event::Hold(account, marker)));
         sheet.come_back();
     }
@@ -526,6 +528,7 @@ const SIZE: isize = 200;
 const TEMPLATE: isize = 300;
 const SIGNATURE: isize = 400;
 const REMIND: isize = 500;
+const CHASE: isize = 600;
 /// The last one, because there can be more than a hundred.
 const ACCOUNT: isize = 1000;
 
@@ -1789,6 +1792,8 @@ impl Sheet {
         let wait = if ENDS.get() { 0 } else { settings::with(|settings| settings.undo_send_delay).clamp(0, 60) };
         self.leaves.set(after.unwrap_or_else(|| milliseconds() + wait * 1000));
         self.write(Some(self.leaves.get()));
+        let to = addresses(&line(&self.fields[TO])).into_iter().next();
+        chase::leaves(&self.marker.borrow(), u32::try_from(self.leaves.get() / 1000).unwrap_or(u32::MAX), &self.account().2, to, &self.subject.stringValue().to_string());
         self.away.set(true);
         self.window.orderOut(None);
         // By then it has left, or the person has to see that it has not.
@@ -1990,12 +1995,23 @@ impl Sheet {
         if let Some(item) = now.and_then(|n| menu.itemWithTag(REMIND + n as isize)) {
             item.setState(objc2_app_kit::NSControlStateValueOn);
         }
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+        let head = NSMenuItem::new(self.mtm);
+        head.setTitle(&NSString::from_str("Have a Nudge Ready if Nobody Answers"));
+        head.setEnabled(false);
+        menu.addItem(&head);
+        let names: Vec<String> = PLANS.iter().map(|plan| plan.0.to_string()).chain(["No Nudges".into()]).collect();
+        self.fill(menu, CHASE, &names);
+        if let Some(item) = menu.itemWithTag(CHASE + chase::wanted(&self.marker.borrow()).unwrap_or(PLANS.len()) as isize) {
+            item.setState(objc2_app_kit::NSControlStateValueOn);
+        }
     }
 
     fn tell_remind(&self) {
         let until = moved(self.remind.get(), self.later.get(), 1);
-        let text = if until == 0 { String::new() } else { format!("Reminder {} if nobody answers", when::in_mail(until, when::now())) };
-        self.window.setSubtitle(&NSString::from_str(&text));
+        let reminder = (until != 0).then(|| format!("Reminder {} if nobody answers", when::in_mail(until, when::now())));
+        let nudges = chase::wanted(&self.marker.borrow()).map(|n| format!("A nudge is ready {}{} if nobody answers", PLANS[n].0[..1].to_lowercase(), &PLANS[n].0[1..]));
+        self.window.setSubtitle(&NSString::from_str(&[reminder, nudges].into_iter().flatten().collect::<Vec<_>>().join(". ")));
     }
 
     fn picked(&self, tag: isize) {
@@ -2009,6 +2025,10 @@ impl Sheet {
             REMIND => {
                 self.remind.set(crate::deed::answer_times().get(n).map_or(0, |one| one.2));
                 self.version.set(self.version.get() + 1);
+                self.tell_remind();
+            }
+            CHASE => {
+                chase::want(&self.marker.borrow(), (n < PLANS.len()).then_some(n));
                 self.tell_remind();
             }
             TEMPLATE => {

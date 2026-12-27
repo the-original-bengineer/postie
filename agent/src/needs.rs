@@ -14,6 +14,7 @@ use engine::place::Folder;
 use engine::store::{Head, Store};
 use serde_json::{Value, json};
 
+use crate::chase::Chase;
 use crate::rest::{self, Rest};
 use crate::style;
 
@@ -167,7 +168,7 @@ impl Notes {
 }
 
 /// Somebody who says themselves that they read no answers.
-fn is_robot(from: &str) -> bool {
+pub fn is_robot(from: &str) -> bool {
     addresses(from).first().is_some_and(|(_, address)| {
         let name: String = address.split('@').next().unwrap_or_default().to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
         ["noreply", "donotreply", "nepasrepondre", "mailerdaemon", "postmaster", "bounce"].iter().any(|one| name.contains(one))
@@ -276,8 +277,8 @@ impl Needs {
     }
 
     /// The conversations where the person waits for others, the newest first: those that an agent says so about, and those where the person asked something and
-    /// has had no answer for some days.
-    pub fn waits(&mut self, store: &Store, index: &mut Index, notes: &Notes, account: Option<u16>, now: u32) -> Result<Vec<Row>> {
+    /// has had no answer for some days. Where they want to be ready with a nudge (`chased`) it does not take days.
+    pub fn waits(&mut self, store: &Store, index: &mut Index, notes: &Notes, chased: &[Chase], account: Option<u16>, now: u32) -> Result<Vec<Row>> {
         let mut filter = Folder::Sent.filter(account, 0);
         filter.since = now.saturating_sub(WAITED);
         let sent: Vec<u32> = index.place(&filter).into_iter().map(|row| row.mail).collect();
@@ -285,8 +286,9 @@ impl Needs {
             let is_here = (**mail as usize) < index.len() && index.date(**mail) == note.date && index.flags(**mail) & OUT == 0;
             note.group == Group::Waiting && is_here && account.is_none_or(|own| index.account(**mail) == own)
         }).map(|(mail, _)| *mail);
+        let chased: Vec<u32> = chased.iter().filter_map(|one| one.mail).filter(|(mail, date)| (*mail as usize) < index.len() && index.date(*mail) == *date && account.is_none_or(|own| index.account(*mail) == own)).map(|one| one.0).collect();
         let (mut found, mut seen) = (vec![], HashSet::new());
-        for mail in named.chain(sent) {
+        for mail in named.chain(chased.iter().copied()).chain(sent) {
             let all: Vec<u32> = index.conversation(mail).into_iter().filter(|one| index.flags(*one) & OUT == 0).collect();
             let flags = all.iter().fold(0, |all, one| all | index.flags(*one));
             let Some(last) = all.iter().copied().filter(|one| index.flags(*one) & DRAFT == 0).max_by_key(|one| index.date(*one)) else { continue };
@@ -296,6 +298,7 @@ impl Needs {
             }
             let (date, is_own) = (index.date(last), index.flags(last) & SENT != 0);
             let waits = match notes.of(last, date).map(|note| note.group) {
+                _ if is_own && chased.contains(&last) => true,
                 Some(group) => group == Group::Waiting && (is_own || flags & INBOX != 0),
                 None => is_own && date.saturating_add(PATIENT) <= now && self.has_asked(store, last)?,
             };
@@ -327,8 +330,8 @@ impl Needs {
     }
 
     /// How many need the person, and how many wait for others.
-    pub fn many(&mut self, store: &Store, index: &mut Index, notes: &Notes, now: u32) -> Result<[u32; 2]> {
-        let (needs, waits) = (self.rows(store, index, notes, None, now)?.len(), self.waits(store, index, notes, None, now)?.len());
+    pub fn many(&mut self, store: &Store, index: &mut Index, notes: &Notes, chased: &[Chase], now: u32) -> Result<[u32; 2]> {
+        let (needs, waits) = (self.rows(store, index, notes, None, now)?.len(), self.waits(store, index, notes, chased, None, now)?.len());
         Ok([needs, waits].map(|count| u32::try_from(count).unwrap_or(u32::MAX)))
     }
 }

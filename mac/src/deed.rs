@@ -53,18 +53,21 @@ pub enum Deed {
     Maybe,
     Decline,
     Rule,
+    /// Has a nudge ready when nobody has answered, or none any more.
+    Chase,
+    Unchase,
 }
 
 use Deed::*;
 
 /// A menu item keeps its place in here as its tag.
-pub const ALL: [Deed; 25] =
-    [Reply, ReplyAll, Forward, Archive, Trash, Spam, Read, Flag, Pin, Snooze, Move, Labels, Block, Leave, Print, Pdf, Original, Find, Popout, CopyLink, Remind, Accept, Maybe, Decline, Rule];
+pub const ALL: [Deed; 27] =
+    [Reply, ReplyAll, Forward, Archive, Trash, Spam, Read, Flag, Pin, Snooze, Move, Labels, Block, Leave, Print, Pdf, Original, Find, Popout, CopyLink, Remind, Accept, Maybe, Decline, Rule, Chase, Unchase];
 
 /// The menu of a conversation. `None` is a line between two groups. Spam stands far from Archive, because the mail service hears of it and one press counts for every mail of a conversation.
-const MENU: [Option<Deed>; 25] = [
+const MENU: [Option<Deed>; 27] = [
     Some(Accept), Some(Maybe), Some(Decline), None,
-    Some(Reply), Some(ReplyAll), Some(Forward), None, Some(Archive), Some(Trash), None, Some(Read), Some(Flag), Some(Pin), Some(Snooze), Some(Remind), None, Some(Move),
+    Some(Reply), Some(ReplyAll), Some(Forward), None, Some(Archive), Some(Trash), None, Some(Read), Some(Flag), Some(Pin), Some(Snooze), Some(Remind), Some(Chase), Some(Unchase), None, Some(Move),
     Some(Labels), None, Some(Rule), Some(Block), Some(Spam), Some(Leave), Some(Popout),
 ];
 /// What the reader adds to it.
@@ -102,6 +105,8 @@ impl Deed {
             Snooze => "Snooze\u{2026}",
             Remind if any & WAITS != 0 => "Cancel Reminder",
             Remind => "Remind Me if Nobody Answers\u{2026}",
+            Unchase => "No More Nudges",
+            Chase => "Have a Nudge Ready\u{2026}",
             Move => "Move to Folder\u{2026}",
             Labels => "Apply Labels\u{2026}",
             Block => "Block Sender\u{2026}",
@@ -147,6 +152,8 @@ impl Deed {
             Maybe => |i| &i.today,
             Decline => |i| &i.close,
             Rule => |i| &i.rules,
+            Chase => |i| &i.waits,
+            Unchase => |i| &i.close,
         }
     }
 
@@ -183,6 +190,11 @@ impl Deed {
                 let mut mine = any & WAITS != 0;
                 with_mails(|all| mine |= all.is_mine(mails[0]));
                 mine && all & (TRASH | SPAM) == 0
+            }
+            Chase | Unchase => {
+                let mut mine = false;
+                with_mails(|all| mine = all.is_mine(mails[0]));
+                mine && all & (TRASH | SPAM) == 0 && crate::chase::of(mails[0]).is_some() == (self == Unchase)
             }
             Accept | Maybe | Decline => {
                 let mut asks = false;
@@ -382,6 +394,9 @@ pub fn act(mails: &[u32], action: Action) {
 fn put_aside(mails: &[u32]) {
     let (mut inbox, mut before) = (vec![], None);
     with_mails(|all| {
+        for mail in mails.iter().filter_map(|mail| Some((all.opened(*mail)?.mail, all.opened(*mail)?.date))) {
+            _ = agent::chase::stop(all.dir(), mail);
+        }
         inbox.extend(mails.iter().copied().filter(|mail| all.is_in_inbox(*mail)));
         before = Some((all.dir().to_path_buf(), needs::notes(all.dir())));
         all.settled(mails);
@@ -490,6 +505,8 @@ pub fn run(deed: Deed, mails: &[u32]) {
         }
         Remind if any & WAITS != 0 => act(mails, Action::Unremind),
         Remind => with_window(|w| moment::ask(&w.window, "Remind Me if Nobody Answers", "Remind Me", answer_times(), move |until| act(&[first], Action::Remind(until)))),
+        Unchase => crate::chase::stop(&[first]),
+        Chase => crate::chase::ask(first),
         Move => picker::open(picker::Kind::Move, mails, account),
         Labels => picker::open(picker::Kind::Labels, mails, account),
         Accept | Maybe | Decline => {

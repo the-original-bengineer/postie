@@ -43,6 +43,7 @@ use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
 use agent::holds::{self, News};
+use agent::chase;
 use agent::needs::{self, Needs};
 use agent::promises::{Promise, Promises};
 use agent::rest::Rest;
@@ -85,6 +86,8 @@ pub enum Ask {
     Work(u32, Box<dyn FnOnce(Vec<Promise>, usize, Vec<String>) + Send>),
     /// Times that were offered in a mail or taken by an answer since the last look.
     Offers(Box<dyn FnOnce(Vec<News>) + Send>),
+    /// Whether somebody has answered whom the person wants to nudge, or a nudge is wanted now. The number is when in the morning that is.
+    Chases(u32, Box<dyn FnOnce(Vec<chase::News>) + Send>),
     /// The companies that the person works with.
     Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
     /// Those of them who write far less than they usually do.
@@ -781,6 +784,16 @@ impl Mails {
         self.send(Ask::Offers(Box::new(give)));
     }
 
+    pub fn chases(&self, minutes: u32, give: impl FnOnce(Vec<chase::News>) + Send + 'static) {
+        self.send(Ask::Chases(minutes, Box::new(give)));
+    }
+
+    /// The address of the account that this mail belongs to.
+    pub fn address_of(&self, mail: u32) -> String {
+        let account = self.store.mail(mail).map(|mail| mail.account).ok();
+        self.accounts.borrow().iter().find(|own| Some(own.id) == account).map(|own| own.address.clone()).unwrap_or_default()
+    }
+
     /// The companies that the person works with, the closest first.
     pub fn clients(&self, give: impl FnOnce(Arc<Vec<Firm>>) + Send + 'static) {
         self.send(Ask::Clients(Box::new(give)));
@@ -902,6 +915,7 @@ impl Mails {
             let written = agent::desk::written(&self.dir);
             let draft = mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == DRAFT);
             line.ready = !written.is_empty() && line.leaves.is_none() && !line.stuck && draft.is_some_and(|(mail, _)| written.contains(&self.marker_of(mail.id)));
+            line.nudges = mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == 0).is_some_and(|(mail, _)| mail.flags & SENT != 0);
             line.flags = self.meant_by(&row);
         }
         if self.among_needs.get()
@@ -912,7 +926,8 @@ impl Mails {
         }
         if self.among_waits.get() && let Some((mail, _)) = mails.iter().find(|(mail, _)| mail.id == row.mail) {
             let why = needs::notes(&self.dir).of(mail.id, mail.date).map(|note| note.why.clone()).filter(|why| !why.is_empty());
-            line.preview = format!("Waiting {}: {}", needs::waited(mail.date, when::now()), why.unwrap_or(std::mem::take(&mut line.preview)));
+            let nudge = chase::with(&self.dir, &[(mail.id, mail.date)]).and_then(|one| crate::chase::told(&one)).map_or(String::new(), |told| format!("{told}. "));
+            line.preview = format!("{nudge}Waiting {}: {}", needs::waited(mail.date, when::now()), why.unwrap_or(std::mem::take(&mut line.preview)));
         }
         if settings::with(|settings| settings.show_important) && let Some(label) = self.important_label(line.account) {
             line.important = mails.iter().any(|(mail, _)| self.store.labels_of(mail.id).is_ok_and(|labels| labels.contains(&label)));
@@ -1340,7 +1355,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Owed(give) => {
                     let (notes, now) = (needs::notes(dir), when::now());
                     let rows = needed.rows(&store, &mut index, &notes, None, now)?;
-                    give(rows, needed.waits(&store, &mut index, &notes, None, now)?);
+                    give(rows, needed.waits(&store, &mut index, &notes, &chase::open(dir), None, now)?);
                 }
                 Ask::Rests(give) => {
                     let (notes, now) = (needs::notes(dir), when::now());
@@ -1364,6 +1379,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 }
                 // Where that cannot be looked up or written down, nothing is held, and nothing else suffers from it.
                 Ask::Offers(give) => give(holds::look(&store, &index, dir, when::now()).unwrap_or_default()),
+                Ask::Chases(minutes, give) => give(chase::look(&store, &index, dir, when::now(), minutes).unwrap_or_default()),
                 Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
                 Ask::Quiet(give) => give(clients.quiet(&store, &index, when::now())?),
                 Ask::Papers(give) => {
@@ -1436,7 +1452,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Read(place) => {
                     let threads = match place.folder {
                         Folder::Needs => needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
-                        Folder::Waits => needed.waits(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
+                        Folder::Waits => needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?,
                         Folder::Clients => clients.rows(&store, &mut index, place.account, when::now())?,
                         folder => index.place(&folder.filter(place.account, when::midnight(when::now(), 0))),
                     };
@@ -1494,7 +1510,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
             let Hits { mut rows, mut alike, marks, is_left: left } = match hits {
                 Some(hits) => hits,
                 None if place.folder == Folder::Needs => Hits { rows: needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
-                None if place.folder == Folder::Waits => Hits { rows: needed.waits(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
+                None if place.folder == Folder::Waits => Hits { rows: needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Clients => Hits { rows: clients.rows(&store, &mut index, place.account, when::now())?, ..Hits::default() },
                 None => Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() },
             };
@@ -1549,7 +1565,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 tell_window();
             }
             // The first time this reads the last month of the Inbox, so nothing waits for it.
-            if needs::counted(needed.many(&store, &mut index, &needs::notes(dir), when::now())?) {
+            if needs::counted(needed.many(&store, &mut index, &needs::notes(dir), &chase::open(dir), when::now())?) {
                 answer.send(Answer::Counts(counted.clone()))?;
                 tell_window();
             }

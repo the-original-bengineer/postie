@@ -85,6 +85,12 @@ impl Line {
         if !self.reach.has(tool) {
             return Err(format!("There is no tool called {tool} here."));
         }
+        if let Reach::Chase(mail) = self.reach
+            && let Some(name) = match tool { "read_conversation" => Some("mail"), "write_draft" => Some("reply_to"), _ => None }
+            && given[name].as_u64() != Some(u64::from(mail))
+        {
+            return Err(format!("This is about the mail {mail} and no other: give it as {name}."));
+        }
         if self.reach != Reach::All && tool == "write_draft" {
             // An answer goes to whom it answers, so nobody else can be brought in.
             if given.as_object().is_none_or(|given| !given.contains_key("reply_to") || given.keys().any(|name| !["reply_to", "body"].contains(&&**name))) {

@@ -133,6 +133,11 @@ pub fn prepares(one: Option<Meeting>) {
     MEETING.set(one);
 }
 
+/// For what the app itself writes in the same way, on a thread that is not the one of the window.
+pub fn desk(dir: &std::path::Path) -> Result<agent::desk::Desk, String> {
+    agent::desk::Desk::open(dir, Arc::new(Mac))
+}
+
 struct Mac;
 
 impl App for Mac {

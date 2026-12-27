@@ -138,7 +138,7 @@ fn hold(program: &Path) -> Result<Held, String> {
 /// The words behind `codex`. The question itself goes in through its standard input, where no other program sees it.
 fn words(question: &Question, off: &[String], model: &Model, who: &Path, models: &Path) -> Vec<String> {
     let mut app = question.app.1.clone();
-    app.extend(question.reach.name().into_iter().flat_map(|name| [ONLY.into(), name.into()]));
+    app.extend(question.reach.name().into_iter().flat_map(|name| [ONLY.into(), name]));
     // A string of JSON is one of TOML as well.
     let text = |words: &dyn std::fmt::Display| json!(words.to_string()).to_string();
     let mut all: Vec<String> = vec!["exec".into()];

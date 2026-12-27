@@ -207,7 +207,7 @@ impl Row {
 
 /// What a row says about a mail in it that is not sent yet.
 fn drafted(mail: &Line) -> Option<String> {
-    mail.draft.then(|| if mail.ready { "Answer Ready".into() } else { unsent((mail.leaves, mail.stuck)) })
+    mail.draft.then(|| if mail.ready { if mail.nudges { "Nudge Ready" } else { "Answer Ready" }.into() } else { unsent((mail.leaves, mail.stuck)) })
 }
 
 /// What is said of a mail that is not sent: when it leaves, or that it should have, or that it is a draft.

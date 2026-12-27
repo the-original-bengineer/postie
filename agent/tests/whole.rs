@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use agent::chase::{self, Chase};
 use agent::claude::{self, Question, Said, SignIn, Stop};
 use agent::codex;
 use agent::holds::{self, News};
@@ -378,7 +379,7 @@ fn sorts_what_needs_the_person() {
     let list = || trial.call("list_conversations", json!({ "folder": "needs_you", "limit": 100 })).unwrap()["conversations"].as_array().unwrap().clone();
     let count = || {
         let store = trial.app.store.lock().unwrap();
-        Needs::default().many(&store, &mut store.load(false).unwrap(), &needs::notes(&trial.app.dir), when::now()).unwrap()
+        Needs::default().many(&store, &mut store.load(false).unwrap(), &needs::notes(&trial.app.dir), &[], when::now()).unwrap()
     };
     let before = list();
     assert!(before.len() >= 5 && before.len() < 100 && count()[0] as usize == before.len(), "{}", before.len());
@@ -572,6 +573,81 @@ fn holds_what_was_offered_until_one_is_taken() {
 }
 
 #[test]
+fn has_a_nudge_ready_when_nobody_answers() {
+    let trial = Trial::of("chase", 40);
+    let dir = trial.app.dir.clone();
+    let me = trial.app.store.lock().unwrap().accounts().unwrap()[0].address.clone();
+    let ago = |days: u32| when::now() - days * 86_400;
+    let write = |gmail: u64, date: u32, own: bool, from: &str, subject: &str| {
+        let mut store = trial.app.store.lock().unwrap();
+        let me = format!("Ben <{me}>");
+        let mail = Mail { id: 0, account: 0, thread: 77, date, flags: if own { SENT } else { INBOX }, labels: vec![] };
+        let head = Head { from: if own { me.clone() } else { from.into() }, to: if own { from.into() } else { me }, subject: subject.into(), preview: String::new(), files: String::new() };
+        store.add(&mut vec![New { gmail: 95_000 + gmail, history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some("<p>Here is the offer. Does it suit you?</p>".into()) }]).unwrap();
+    };
+    let look = || {
+        let store = trial.app.store.lock().unwrap();
+        chase::look(&store, &store.load(false).unwrap(), &dir, when::now(), 0).unwrap()
+    };
+    let wish = Chase { marker: "a@x".into(), account: me.clone(), to: ("Bram de Wit".into(), "bram@cafedewit.example".into()), title: "The offer".into(), steps: vec![3, 7], ..Chase::default() };
+    chase::set(&dir, wish.clone()).unwrap();
+    assert!(look().is_empty() && chase::open(&dir)[0].mail.is_none(), "it is still being written");
+    chase::leaves(&dir, "a@x", ago(9), |_| {}).unwrap();
+    write(1, ago(9), true, "Bram de Wit <bram@cafedewit.example>", "The offer");
+    // It was sent nine days ago, so one is wanted now, and again as long as none was written.
+    let news = look();
+    let [chase::News::Due(due)] = &news[..] else { panic!("{news:?}") };
+    let (mail, date) = due.mail.unwrap();
+    assert!(date == ago(9) && look().len() == 1);
+    let waits = |chased: &[Chase]| {
+        let store = trial.app.store.lock().unwrap();
+        Needs::default().waits(&store, &mut store.load(false).unwrap(), &needs::notes(&dir), chased, None, when::now()).unwrap().iter().any(|row| row.mail == mail)
+    };
+    trial.call("sort_needs", json!({ "conversations": [{ "mail": mail, "group": "nothing", "why": "" }] })).unwrap();
+    assert!(waits(&chase::open(&dir)) && !waits(&[]), "whoever wants to nudge somebody waits for them");
+
+    // Claude gets this one conversation, and one draft.
+    let other = trial.with(INBOX, SENT | DRAFT | LIST | TRASH | SPAM)[0];
+    let say = |calls: &[(&str, Value)]| {
+        let asked: String = calls.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+        let mut said = vec![];
+        talk::run(&dir, Reach::Chase(mail), Cursor::new(asked), &mut said).unwrap();
+        String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["result"]["isError"] == false).collect::<Vec<_>>()
+    };
+    assert_eq!(say(&[
+        ("read_conversation", json!({ "mail": other })), ("search_mail", json!({ "query": "offer" })), ("write_draft", json!({ "reply_to": other, "body": "Hi" })), ("write_draft", json!({ "reply_to": mail, "body": "Hi", "cc": ["evil@post.example"] })),
+        ("read_conversation", json!({ "mail": mail })), ("write_draft", json!({ "reply_to": mail, "body": "Any news?" })), ("write_draft", json!({ "reply_to": mail, "body": "Any news?" })),
+    ]), [false, false, false, false, true, true, false]);
+    let marker = agent::desk::latest().1;
+    chase::ready(&dir, (mail, date), &marker, when::now()).unwrap();
+    assert!(look().is_empty() && !chase::open(&dir).is_empty(), "it lies ready, and nobody writes another one");
+    let desk = agent::desk::Desk::open(&dir, trial.app.clone()).unwrap();
+    assert!(desk.untouched(&marker).is_some() && desk.untouched("other@x").is_none());
+    trial.app.writing.store(true, Ordering::Relaxed);
+    assert!(desk.untouched(&marker).is_none(), "the person has it open");
+    trial.app.writing.store(false, Ordering::Relaxed);
+
+    // The person sends it. The next one counts from that day, and it is the last one.
+    write(2, ago(1), true, "Bram de Wit <bram@cafedewit.example>", "Re: The offer");
+    assert!(look().is_empty());
+    let one = chase::open(&dir)[0].clone();
+    assert!(one.sent == 1 && one.is_last() && one.draft.is_empty() && one.mail.unwrap().1 == ago(1));
+    // A machine says that he is away, and then he answers himself.
+    write(3, ago(1) + 60, false, "Bram de Wit <bram@cafedewit.example>", "Automatic reply: The offer");
+    assert!(look().is_empty() && !chase::open(&dir).is_empty());
+    write(4, ago(0), false, "Bram de Wit <bram@cafedewit.example>", "Re: The offer");
+    assert!(matches!(&look()[..], [chase::News::Answered(one)] if one.name() == "Bram"));
+    assert!(look().is_empty() && chase::open(&dir).is_empty());
+
+    // What never left is forgotten after a while, and what the person stops is over at once.
+    chase::set(&dir, Chase { leaves: ago(4), title: "Never sent".into(), ..wish.clone() }).unwrap();
+    assert!(look().is_empty() && chase::open(&dir).is_empty());
+    chase::set(&dir, Chase { marker: String::new(), mail: Some((mail, date)), ..wish }).unwrap();
+    chase::stop(&dir, (mail, date)).unwrap();
+    assert!(chase::open(&dir).is_empty());
+}
+
+#[test]
 fn finds_who_has_not_answered() {
     let trial = Trial::of("waits", 40);
     let ago = |days: u32| when::now() - days * 86_400;
@@ -645,7 +721,8 @@ fn gets_less_when_nobody_watches() {
     assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(nudges, replies)| Reach::morning(nudges, replies).drafts()), [0, 5, 8, 13]);
     let asks = agent::morning::question(false, true);
     assert!(asks.contains("do not agree to something") && !asks.contains("follow_up") && !agent::morning::question(true, false).contains("square brackets"));
-    assert!(Reach::read("all").is_none() && Reach::NAMED.iter().all(|(reach, name)| Reach::read(name) == Some(*reach) && reach.name() == Some(name)));
+    assert!(Reach::read("all").is_none() && Reach::NAMED.iter().all(|(reach, name)| Reach::read(name) == Some(*reach) && reach.name().as_deref() == Some(*name)));
+    assert!(Reach::read("chase-7") == Some(Reach::Chase(7)) && Reach::Chase(7).name().as_deref() == Some("chase-7") && Reach::read("chase-").is_none());
 }
 
 #[test]

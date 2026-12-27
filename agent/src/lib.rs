@@ -14,6 +14,7 @@ use engine::worker::Paper;
 
 pub mod answer;
 pub mod brief;
+pub mod chase;
 pub mod claude;
 pub mod codex;
 pub mod desk;
@@ -47,19 +48,30 @@ pub enum Reach {
     Reply,
     /// Both.
     Write,
+    /// Reads this one conversation, by one of its mails, and writes one nudge for it.
+    Chase(u32),
     /// Looks at one meeting and at mail, and notes what it found out about that meeting. The names in it are for nobody else here.
     Brief,
 }
+
+/// Before the number of the mail, as `Reach::Chase` is called.
+const CHASE: &str = "chase-";
 
 impl Reach {
     pub const NAMED: [(Self, &str); 5] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief")];
 
     pub fn read(name: &str) -> Option<Self> {
+        if let Some(mail) = name.strip_prefix(CHASE) {
+            return mail.parse().ok().map(Self::Chase);
+        }
         Self::NAMED.iter().find(|one| one.1 == name).map(|one| one.0)
     }
 
-    pub fn name(self) -> Option<&'static str> {
-        Self::NAMED.iter().find(|one| one.0 == self).map(|one| one.1)
+    pub fn name(self) -> Option<String> {
+        if let Self::Chase(mail) = self {
+            return Some(format!("{CHASE}{mail}"));
+        }
+        Self::NAMED.iter().find(|one| one.0 == self).map(|one| one.1.into())
     }
 
     /// For the morning sort, by what the person has turned on.
@@ -77,6 +89,7 @@ impl Reach {
         match self {
             Self::All => u32::MAX,
             Self::Sort | Self::Brief => 0,
+            Self::Chase(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
             Self::Write => morning::NUDGES + morning::REPLIES,
@@ -86,6 +99,9 @@ impl Reach {
     pub fn has(self, tool: &str) -> bool {
         if self == Self::Brief {
             return matches!(tool, "read_meeting" | "search_mail" | "read_conversation" | "save_meeting_brief");
+        }
+        if matches!(self, Self::Chase(_)) {
+            return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
             "read_meeting" | "save_meeting_brief" => false,

@@ -464,7 +464,7 @@ fn swiping() -> (bool, bool) {
     now
 }
 
-const STEPS: [Step; 201] = [
+const STEPS: [Step; 203] = [
     ("start", || (), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),
     ("logos beside those who have one", logos, Here(|| crate::faces::face("harbor.goods@post.example", true).is_some() && crate::faces::face("harbor.goods@post.example", false).is_none()), Main),
     ("each row says how its mail begins", || (), Here(|| { let mut all = false; with_window(|w| { let rows = w.list.beginnings(); all = rows.len() > 3 && rows.iter().all(|row| !row.is_empty()); }); all }), Main),
@@ -492,6 +492,8 @@ const STEPS: [Step; 201] = [
     ("the reply is here", || once(mine, 0), Late(|| mine() && { let mut open = false; with_window(|w| open = w.list.mail(0).is_some_and(|mail| mails() == [mail])); open }), Nothing),
     ("when nobody answers", || crate::deed::run(Deed::Remind, &mails()), Here(|| sheet().is_some()), Front),
     ("not yet", shut, Here(|| sheet().is_none()), Nothing),
+    ("a nudge when nobody answers", || crate::deed::run(Deed::Chase, &mails()), Here(|| sheet().is_some()), Front),
+    ("no nudge either", shut, Here(|| sheet().is_none()), Nothing),
     ("a reminder", || crate::deed::act(&mails(), engine::changes::Action::Remind(crate::deed::answer_times()[1].2)), Here(|| reminder().is_some()), Main),
     ("no reminder", || tap_all(reminder()), Here(|| reminder().is_none()), Nothing),
     ("a swipe while the list changes", || with_window(|w| { w.list.pulled(2, 125.0); star(w.list.mail(0), engine::changes::Action::Flag); }), Late(|| swiping() == (true, true)), Main),

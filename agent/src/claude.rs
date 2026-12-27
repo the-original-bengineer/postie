@@ -251,7 +251,7 @@ pub fn sign_in(program: &Path) -> SignIn {
 /// The words behind `claude`. The question itself goes in through its standard input, where no other program sees it.
 fn words(question: &Question) -> Vec<String> {
     let mut app = question.app.1.clone();
-    app.extend(question.reach.name().into_iter().flat_map(|name| [ONLY.into(), name.into()]));
+    app.extend(question.reach.name().into_iter().flat_map(|name| [ONLY.into(), name]));
     let server = json!({ "mcpServers": { "mailwoot": { "command": question.app.0, "args": app } } }).to_string();
     let mut all: Vec<String> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",

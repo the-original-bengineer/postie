@@ -94,7 +94,7 @@ pub fn work(dir: &Path) -> Result<Work, String> {
     let unsorted = rows.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
     let open = rows.iter().filter(|row| row.flags & DRAFT == 0).count();
     let sent = promises::unread(&store, &index, dir, now, 40)?.len();
-    Ok(Work { unsorted, sent, open, waits: all.waits(&store, &mut index, &notes, None, now)?.len() })
+    Ok(Work { unsorted, sent, open, waits: all.waits(&store, &mut index, &notes, &crate::chase::open(dir), None, now)?.len() })
 }
 
 #[cfg(test)]
