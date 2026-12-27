@@ -44,6 +44,8 @@ pub enum What {
     Claude,
     /// Lets the day of the person come beside their mail, or go.
     Day,
+    /// Opens the brief, or closes it.
+    Brief,
     /// Something new in the calendar, with nobody or with the people of the open conversation.
     Event,
     Invite,
@@ -76,13 +78,14 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 68] = [
+pub const KEYS: [Key; 69] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
     key("Application", "Check for Mail", "shift+cmd+n", What::Refresh),
     key("Application", "Ask Claude", "shift+cmd+k", What::Claude),
     key("Application", "Show or Hide My Day", "shift+cmd+d", What::Day),
+    key("Application", "Open or Close Your Brief", "b,shift+cmd+y", What::Brief),
     key("Application", "New Event", "shift+cmd+e", What::Event),
     key("Application", "Invite to a Meeting", "e", What::Invite),
     key("Application", "Keyboard Shortcuts", "?", What::Keys),
@@ -312,7 +315,7 @@ pub fn turn(view: &NSView, by: isize) {
 }
 
 pub fn run(what: What) {
-    if crate::week::takes(what) {
+    if crate::brief::takes(what) || crate::week::takes(what) {
         return;
     }
     match what {
@@ -349,6 +352,7 @@ pub fn run(what: What) {
         What::Hit(by) => crate::reader::with_front(|reader| reader.seek_next(by)),
         What::Claude => crate::claude::toggle(),
         What::Day => crate::side::toggle(crate::side::Side::Day),
+        What::Brief => crate::brief::toggle(),
         What::Event => crate::plan::blank(),
         What::Invite => crate::plan::invite(),
         What::Keys => {

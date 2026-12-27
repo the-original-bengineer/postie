@@ -35,6 +35,8 @@ const TITLE: f64 = 230.0;
 pub const SEARCH: &str = "Search all mail";
 pub const CLAUDE: &str = "Ask Claude";
 const DAY: &str = "My Day";
+const BRIEF: &str = "Your Brief";
+pub const WEATHER: &str = "Weather";
 
 #[derive(Default)]
 pub struct WordsState(RefCell<(String, String)>);
@@ -267,6 +269,11 @@ pub struct StripState {
     words: Retained<Words>,
     /// The one for the sidebar, those of the list, and those of the mail.
     side: Retained<Pill>,
+    /// The way to the brief beside it, and the weather while the brief is there.
+    brief: Retained<Pill>,
+    weather: Retained<Pill>,
+    /// There is a word about the weather.
+    has_weather: Cell<bool>,
     /// Leads from a mail that lies over the list to the list.
     back: Retained<Pill>,
     list: Retained<Pill>,
@@ -330,12 +337,13 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
     pill.setWantsLayer(true);
     for (n, (name, does, icon)) in buttons.iter().enumerate() {
         let (header, does) = (header.clone(), *does);
-        let button = Button::new(mtm, rect(EDGE + n as f64 * each, EDGE, each, HIGH), Some((*icon, 18.0)), "", name, Style::Bar, does == Do::More, move || {
+        let style = if does == Do::Brief { Style::Dawn } else { Style::Bar };
+        let button = Button::new(mtm, rect(EDGE + n as f64 * each, EDGE, each, HIGH), Some((*icon, 18.0)), "", name, style, does == Do::More, move || {
             if let Some(header) = header.load() {
                 header.run(does);
             }
         });
-        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Day);
+        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Day | Do::Brief | Do::Weather);
         button.is_off(needs);
         pill.addSubview(&button);
         all.push((needs, button));
@@ -354,6 +362,9 @@ impl Strip {
         let mut buttons = vec![];
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let side = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
+        let brief = pill(&[(BRIEF, Do::Brief, |i| &i.sun)]);
+        let weather = pill(&[(WEATHER, Do::Weather, |i| &i.sun)]);
+        weather.setHidden(true);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
         let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
@@ -370,7 +381,7 @@ impl Strip {
         };
         search.ivars().header.set(owner.clone()).ok();
         let line = CALayer::new();
-        let state = StripState { split: split.clone(), words, side, back, list, mail, search, buttons, line };
+        let state = StripState { split: split.clone(), words, side, brief, weather, has_weather: Cell::new(false), back, list, mail, search, buttons, line };
         // SAFETY: as above.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: bar.bounds()] };
         this.setWantsLayer(true);
@@ -379,7 +390,7 @@ impl Strip {
         this.layer().inspect(|layer| layer.addSublayer(&state.line));
         state.words.setWantsLayer(true);
         state.search.setWantsLayer(true);
-        let views = [&*state.words as &NSView, &state.side, &state.back, &state.list].into_iter().chain(state.mail.iter().map(|pill| &***pill as &NSView)).chain([&*state.search as &NSView]);
+        let views = [&*state.words as &NSView, &state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(state.mail.iter().map(|pill| &***pill as &NSView)).chain([&*state.search as &NSView]);
         views.for_each(|view| this.addSubview(view));
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         bar.addSubview(&this);
@@ -401,6 +412,8 @@ impl Strip {
         let (state, size) = (self.ivars(), self.bounds().size);
         let there = state.split.arrangedSubviews().to_vec();
         let Some(list) = there.get(1).map(|list| list.frame().origin.x) else { return };
+        // The way to the brief stands behind the button for the sidebar, also when that is gone.
+        let begins = FIRST + 2.0 * HIGH + 8.0;
         let (mut over, wide_list) = (false, state.list.frame().size.width - 2.0 * EDGE);
         crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some() && !crate::week::is_shown());
         // Where the mail stands under the list or over it, its buttons follow those of the list.
@@ -410,16 +423,40 @@ impl Strip {
             button.is_off(calendar);
             button.is_on(!calendar && crate::side::open() == Some(crate::side::Side::Day));
         });
-        let beside = panes::kind() == panes::Kind::Right && !calendar;
-        let mail = there.get(2).filter(|_| beside).map_or(list.max(FIRST + HIGH) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
+        let brief = crate::brief::is_shown();
+        self.button(BRIEF).inspect(|button| button.is_on(brief));
+        let beside = panes::kind() == panes::Kind::Right && !calendar && !brief;
+        let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
         let put = |view: &NSView, x: f64| view.setFrameOrigin(NSPoint::new((x - EDGE).round(), (y - EDGE).round()));
         let wide = |view: &NSView| view.frame().size.width - 2.0 * EDGE;
         put(&state.side, FIRST);
+        put(&state.brief, FIRST + HIGH + 8.0);
+        state.words.setHidden(brief);
+        state.weather.setHidden(!brief || !state.has_weather.get());
+        let mut aside = None;
+        crate::with_window(|w| aside = w.panes.aside_edge());
+        let right = aside.unwrap_or(size.width) - 8.0;
+        if brief {
+            // The sky has the whole page, so everything moves to the right and lets it be seen.
+            let field = if state.search.ivars().active.get() { FIELD * 0.8 } else { HIGH };
+            self.search(rect((right - field - EDGE).round(), (y - EDGE).round(), field + 2.0 * EDGE, HIGH + 2.0 * EDGE));
+            let of_list = right - field - 8.0 - wide(&state.list);
+            put(&state.list, of_list);
+            let of_weather = of_list - 8.0 - wide(&state.weather);
+            put(&state.weather, of_weather);
+            if of_weather < list.max(begins) + 8.0 {
+                state.weather.setHidden(true);
+            }
+            state.back.setHidden(true);
+            state.mail.iter().for_each(|pill| pill.setHidden(true));
+            state.line.setHidden(true);
+            return;
+        }
         let of_list = mail - 9.0 - wide(&state.list);
         put(&state.list, of_list);
-        let first = list.max(FIRST + HIGH) + 12.0;
+        let first = list.max(begins) + 12.0;
         state.back.setHidden(!over);
         put(&state.back, first);
         let words = if over { first + HIGH + 12.0 } else { first };
@@ -431,9 +468,6 @@ impl Strip {
             x += wide(pill) + 7.0;
             ends.push(x);
         }
-        let mut aside = None;
-        crate::with_window(|w| aside = w.panes.aside_edge());
-        let right = aside.unwrap_or(size.width) - 8.0;
         let room = right - x;
         let field = if state.search.ivars().active.get() {
             room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0)
@@ -442,12 +476,7 @@ impl Strip {
         } else {
             HIGH
         };
-        let new = rect((right - field - EDGE).round(), (y - EDGE).round(), field + 2.0 * EDGE, HIGH + 2.0 * EDGE);
-        if state.search.frame() != new {
-            state.search.setFrame(new);
-            state.search.setNeedsDisplay(true);
-        }
-        state.search.arrange();
+        self.search(rect((right - field - EDGE).round(), (y - EDGE).round(), field + 2.0 * EDGE, HIGH + 2.0 * EDGE));
         // Whoever types in a narrow window sees the words, not the buttons.
         state.mail.iter().zip(ends).for_each(|(pill, end)| pill.setHidden(calendar || end > right - field + 1.0));
         CATransaction::begin();
@@ -457,11 +486,35 @@ impl Strip {
         CATransaction::commit();
     }
 
+    fn search(&self, area: NSRect) {
+        let search = &self.ivars().search;
+        if search.frame() != area {
+            search.setFrame(area);
+            search.setNeedsDisplay(true);
+        }
+        search.arrange();
+    }
+
+    /// The weather is this now, or nothing is known about it.
+    pub fn weather(&self, shown: Option<(Pick, String)>) {
+        let state = self.ivars();
+        state.has_weather.set(shown.is_some());
+        if let (Some((icon, words)), Some(button)) = (shown, self.button(WEATHER)) {
+            button.shows(icon);
+            button.says(&words);
+            let wide = button.room() + 2.0;
+            button.setFrame(rect(EDGE, EDGE, wide, HIGH));
+            state.weather.setFrameSize(NSSize::new(wide + 2.0 * EDGE, HIGH + 2.0 * EDGE));
+            state.weather.setNeedsDisplay(true);
+        }
+        self.place();
+    }
+
     /// Everything looks different now.
     pub fn redress(&self) {
         let state = self.ivars();
         themed(|t| state.line.setBackgroundColor(Some(&t.line)));
-        let pills = [&state.side, &state.back, &state.list].into_iter().chain(&state.mail).map(|pill| &***pill as &NSView);
+        let pills = [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).map(|pill| &***pill as &NSView);
         let buttons = state.buttons.iter().map(|(_, button)| &***button as &NSView);
         pills.chain(buttons).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setNeedsDisplay(true));
     }

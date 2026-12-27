@@ -190,6 +190,15 @@ pub struct Settings {
     pub calendar_days: u8,
     /// So many minutes before a meeting the person hears of it, or 0.
     pub event_reminder: u16,
+    /// The brief shows the weather. The city is the one that the person typed, or else the one that the clock of this Mac is named after.
+    pub weather: bool,
+    pub city: String,
+    /// Where that city is, and for which name it was looked up.
+    pub city_found: (String, agenda::weather::City),
+    /// Claude reads the mail with the people of a meeting before it begins.
+    pub prepares_meetings: bool,
+    /// A small card with what is to be settled floats over a meeting.
+    pub meeting_card: bool,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -287,6 +296,11 @@ impl Default for Settings {
             my_day: false,
             calendar_days: 7,
             event_reminder: 10,
+            weather: true,
+            city: String::new(),
+            city_found: Default::default(),
+            prepares_meetings: false,
+            meeting_card: true,
             theme: "light".into(),
             icon: "auto".into(),
             adaptive_color: true,

@@ -263,6 +263,13 @@ impl Panes {
         self.dress();
     }
 
+    /// What covers the list and the mail goes on under the toolbar without a line.
+    pub fn unline(&self) {
+        if self.is_covered() && let Some(item) = self.outer.splitViewItems().to_vec().get(1) {
+            item.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+        }
+    }
+
     /// Puts something at the right of everything, or takes it away again, and lets it slide. Without it all is as if there had never been anything.
     pub fn beside(&self, view: Option<Retained<NSViewController>>) {
         let turn = self.turn.get() + 1;

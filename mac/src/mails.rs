@@ -72,6 +72,8 @@ pub enum Ask {
     Fits(String, Option<u16>, Box<dyn FnOnce(Vec<u32>) + Send>),
     /// The same for an agent, which also looks among what the person sent and wrote, and in places. Nothing in Trash and Spam is for it.
     Look(String, Option<u16>, Box<dyn FnOnce(Vec<u32>) + Send>),
+    /// What needs the person and what they wait for in all accounts, for the brief.
+    Owed(Box<dyn FnOnce(Vec<Row>, Vec<Row>) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// Everything unread in a place was read.
@@ -93,6 +95,33 @@ pub struct Found {
     pub alike: Option<(usize, String)>,
     /// How long the engine took, in milliseconds.
     pub took: f64,
+}
+
+/// Somebody who waits for the person, or whom they wait for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub mail: u32,
+    pub date: u32,
+    pub name: String,
+    pub address: String,
+    pub letter: String,
+    pub colors: (u32, u32),
+    /// Nothing is odd about them, so their picture may stand there.
+    pub trusted: bool,
+    /// The name and the colour of the account that it came to.
+    pub account: (String, u32),
+    pub words: String,
+    pub draft: Option<u32>,
+}
+
+/// The newest mail with somebody.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Last {
+    pub mail: u32,
+    pub date: u32,
+    pub name: String,
+    pub subject: String,
+    pub preview: String,
 }
 
 pub enum Answer {
@@ -665,6 +694,49 @@ impl Mails {
         self.send(Ask::Look(text.into(), account, Box::new(give)));
     }
 
+    /// The lines of Needs You and of Follow Up for all accounts, whatever the list shows now.
+    pub fn owed(&self, give: impl FnOnce(Vec<Row>, Vec<Row>) + Send + 'static) {
+        self.send(Ask::Owed(Box::new(give)));
+    }
+
+    /// One of those lines, as the brief says it.
+    pub fn told(&self, row: Row) -> Option<Told> {
+        let mails = self.around(row.mail);
+        let (about, head) = mails.iter().find(|(mail, _)| mail.id == row.mail)?;
+        let line = self.line(row);
+        let mine = about.flags & SENT != 0;
+        // Whoever wrote last waits. In a mail of the person's own it is whom they wrote to.
+        let (name, address) = addresses(if mine { &head.to } else { &head.from }).into_iter().next().unwrap_or_default();
+        let accounts = self.accounts.borrow();
+        let own = accounts.iter().find(|own| own.id == about.account);
+        let note = needs::notes(&self.dir).of(about.id, about.date).cloned();
+        Some(Told {
+            mail: row.mail, date: about.date, name: shown(&name, &address, false, about.account, &accounts), letter: picture(&name, &address).0, colors: picture(&name, &address).1,
+            trusted: if mine { true } else { line.trusted }, address, account: own.map(|own| (own.name.clone(), own.color)).unwrap_or_default(),
+            words: note.map(|note| note.why).filter(|why| !why.is_empty()).unwrap_or(line.subject),
+            draft: mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == DRAFT).map(|(mail, _)| mail.id),
+        })
+    }
+
+    /// The newest of these mails, for the brief: which one, when it came, who wrote it, its subject and how it begins.
+    pub fn newest(&self, found: &[u32]) -> Option<Last> {
+        let mail = found.iter().filter_map(|mail| self.store.mail(*mail).ok()).filter(|mail| mail.flags & DRAFT == 0).max_by_key(|mail| mail.date)?;
+        let (name, subject, preview) = self.brief(mail.id)?;
+        Some(Last { mail: mail.id, date: mail.date, name: if mail.flags & SENT != 0 { "You".into() } else { name }, subject, preview })
+    }
+
+    /// Who wrote a mail, if this is still the mail with this date. After the mail was fetched anew its number belongs to another one.
+    pub fn author(&self, mail: u32, date: u32) -> Option<String> {
+        let one = self.store.mail(mail).ok().filter(|one| one.date == date)?;
+        if one.flags & SENT != 0 { Some("You".into()) } else { self.brief(mail).map(|(name, ..)| name) }
+    }
+
+    /// What the person or an agent has written into a draft, without the older mail under it.
+    pub fn written(&self, draft: u32) -> String {
+        let html = self.body(draft);
+        compose::plain(engine::rich::apart(&html).0).trim().to_string()
+    }
+
     /// Asks which files have the words of a search, in the conversations of these mails.
     pub fn cited(&self, marks: Vec<String>, mails: Vec<u32>) {
         self.send(Ask::Cited(marks, mails));
@@ -1137,6 +1209,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let (now, today) = (when::now(), when::midnight(when::now(), 0));
                     let context = Context { now, offset: &when::offset, account, place: &|name| Folder::named(name).map(|folder| folder.filter(account, today)) };
                     give(query::mails_without(GONE | TRASH | SPAM, &text, &index, open_words(&mut words, dir)?, &context, &|mail, body| store.read(mail, body).unwrap_or_default()));
+                }
+                Ask::Owed(give) => {
+                    let (notes, now) = (needs::notes(dir), when::now());
+                    let rows = needed.rows(&store, &mut index, &notes, None, now)?;
+                    give(rows, needed.waits(&store, &mut index, &notes, None, now)?);
                 }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {

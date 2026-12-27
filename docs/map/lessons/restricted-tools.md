@@ -5,14 +5,14 @@ status: verified
 verified: 2026-12-27
 revision: 8b991fc
 kinds: [assistant, permission, job, api]
-applies: [agent/src/lib.rs, agent/src/claude.rs, agent/src/tools.rs, agent/src/talk.rs, agent/src/morning.rs, mac/src/claude.rs]
+applies: [agent/src/lib.rs, agent/src/brief.rs, agent/src/claude.rs, agent/src/tools.rs, agent/src/talk.rs, agent/src/morning.rs, mac/src/claude.rs]
 regression: agent/tests/whole.rs
 test: gets_less_when_nobody_watches
 ---
 
 # Check unattended permissions on every call
 
-Reviewed: e063e09fea9a8872
+Reviewed: 5dce7e95c8950608
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L55-L61) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Sort can classify. Nudge can also write a bounded number of replies with only the original target and body.
+Keep [Reach::has](../../../agent/src/lib.rs#L58-L68) aligned with [Line::may](../../../agent/src/talk.rs#L83-L99). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting.
 
 ## Verification
 
-Run `cargo test --locked -p agent gets_less_when_nobody_watches`. The [regression](../../../agent/tests/whole.rs#L450-L476) compares listed tools with permitted and rejected calls, including extra recipients.
+Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L460-L486) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L487) checks that no other caller sees a title or a guest.

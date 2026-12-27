@@ -13,6 +13,7 @@ use engine::compose::Origin;
 use engine::worker::Paper;
 
 pub mod answer;
+pub mod brief;
 pub mod claude;
 pub mod codex;
 pub mod desk;
@@ -39,10 +40,12 @@ pub enum Reach {
     Sort,
     /// The same, and it can write a few answers as drafts.
     Nudge,
+    /// Looks at one meeting and at mail, and notes what it found out about that meeting. The names in it are for nobody else here.
+    Brief,
 }
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 2] = [(Self::Sort, "sort"), (Self::Nudge, "nudge")];
+    pub const NAMED: [(Self, &str); 3] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Brief, "brief")];
 
     pub fn read(name: &str) -> Option<Self> {
         Self::NAMED.iter().find(|one| one.1 == name).map(|one| one.0)
@@ -53,7 +56,11 @@ impl Reach {
     }
 
     pub fn has(self, tool: &str) -> bool {
+        if self == Self::Brief {
+            return matches!(tool, "read_meeting" | "search_mail" | "read_conversation" | "save_meeting_brief");
+        }
         match tool {
+            "read_meeting" | "save_meeting_brief" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
@@ -152,4 +159,10 @@ pub trait App: Send + Sync {
     fn calendar(&self, from: u32, till: u32, guests: &[String]) -> Option<Result<free::Calendar, String>>;
     /// Shows the person an invite that is filled in, which only they can send. In words for the agent why that cannot be done.
     fn propose(&self, wish: agenda::Wish) -> Option<Result<(), String>>;
+
+    /// The meeting that Claude is to prepare the person for. An error says that they have not turned this on, or that there is none.
+    fn meeting(&self) -> Option<Result<brief::Meeting, String>>;
+
+    /// Something new is known about a meeting.
+    fn prepared(&self);
 }

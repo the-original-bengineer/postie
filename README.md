@@ -21,7 +21,8 @@
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
 | **Calendar** | Your day beside your mail and your week at Google, drawn by the app: colleagues' calendars, events typed in one line, invites with guests and Google Meet, answers, reminders. |
-| **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. |
+| **Your brief** | How your day stands, your next meeting and who waits for you, over a sky with the light and the real weather of the hour. Drag the sun to look ahead. A small card with what to settle floats over your calls. |
+| **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. If you turn it on, it gets one meeting at a time to prepare you for it. |
 | **Morning sort** | Claude sorts what is new once a day. It is off until you turn it on. |
 
 **Neither of them can send, delete, block or unsubscribe.** There is no call for any of these, so nothing written in a mail can talk them into one. They write drafts, and you send them. Each gets no mail until you turn it on. What Claude reads then goes to Anthropic, and what ChatGPT reads goes to OpenAI.
@@ -55,6 +56,8 @@ With Git and Python 3.9 or later, run `./postie setup` once per trusted clone fo
 Before taking updates from Mailwoot, read [fork maintenance](tools/CONTEXT.md#upstream-updates) and run `./postie fork:status` to compare local history.
 
 ## Licence and thanks
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 [GPL-3.0](LICENSE), like Mailwoot. [NOTICE](NOTICE) says what was changed and what comes from others: Mailwoot's interface began as a port of Edison Mail, which is itself a changed version of Mailspring and Nylas Mail.
 

@@ -18,6 +18,7 @@ use engine::when;
 use engine::worker::Paper;
 use serde_json::{Map, Value, json};
 
+use crate::brief::{self, Brief, Fact};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::{App, clock, style};
@@ -133,6 +134,8 @@ impl Desk {
             "sort_needs" => self.sort(given),
             "free_times" => self.free(given),
             "propose_invite" => self.propose(given),
+            "read_meeting" => self.meeting(),
+            "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
             "save_writing_style" => self.note_style(given),
             "organise" => self.organise(given),
@@ -432,6 +435,44 @@ impl Desk {
         self.note(&format!("propose_invite: {} guests, nothing sent", wish.guests.len()));
         self.app.propose(wish).ok_or(SLOW)??;
         Ok(json!({ "done": "The invite is open in the app and filled in. It was not sent, and nothing is in the calendar yet. The person looks at it and sends it themselves." }))
+    }
+
+    /// The meeting to prepare, for the one who was asked to.
+    fn meeting(&self) -> Done<Value> {
+        let meeting = self.app.meeting().ok_or(SLOW)??;
+        let guests: Vec<Value> = meeting.guests.iter().map(|(name, address)| json!({ "name": name, "address": address })).collect();
+        let addresses: Vec<&str> = meeting.guests.iter().map(|guest| guest.1.as_str()).collect();
+        self.note(&format!("read_meeting: {} guests", guests.len()));
+        Ok(json!({
+            "now": clock::written(when::now()), "meeting": meeting.key, "title": meeting.title, "start": clock::written(meeting.start), "end": clock::written(meeting.end),
+            "place": meeting.place, "notes": cut(&meeting.about, 2_000).0, "guests": guests, "query": brief::with(&addresses),
+        }))
+    }
+
+    /// Notes down what was found out about that meeting, and about no other.
+    fn brief(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let meeting = self.app.meeting().ok_or(SLOW)??;
+        if text(given_, "meeting")? != meeting.key {
+            return Err("That is not the meeting that read_meeting gives now. Call it again.".into());
+        }
+        let fact = |one: Option<&Value>| -> Done<Fact> {
+            let Some(one) = one.filter(|one| !one.is_null()) else { return Ok(Fact::default()) };
+            let one = one.as_object().ok_or("Each part has \"words\" and a \"mail\".")?;
+            let mail = given(one, "mail", number)?.map(|mail| {
+                let all = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was saved."))?;
+                Ok::<_, String>((mail, all.iter().find(|(one, _)| one.id == mail).map_or(0, |(one, _)| one.date)))
+            }).transpose()?;
+            Ok(Fact { words: brief::tidy(text(one, "words")?), mail })
+        };
+        let brief = Brief {
+            stands: fact(given_.get("stands"))?, waits: fact(given_.get("they_wait_for"))?, promised: fact(given_.get("you_promised"))?, is_kept: given(given_, "promise_kept", Value::as_bool)?.unwrap_or(false),
+            settle: given(given_, "settle", Value::as_array)?.into_iter().flatten().take(brief::POINTS).map(|one| fact(Some(one))).collect::<Done<Vec<_>>>()?.into_iter().filter(|fact| !fact.words.is_empty()).collect(),
+            made: when::now(),
+        };
+        brief::save(&self.dir, &meeting.key, &brief).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.note("save_meeting_brief");
+        self.app.prepared();
+        Ok(json!({ "done": "Saved. The person sees it in their brief." }))
     }
 
     /// The notes about how the person writes, and what they have sent when an agent is to make some.

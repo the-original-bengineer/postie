@@ -210,7 +210,7 @@ fn quoted(text: &str) -> Vec<u8> {
 }
 
 /// Plain text as a web page shows it.
-pub(crate) fn to_html(text: &str) -> String {
+pub fn to_html(text: &str) -> String {
     let safe = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!("<div style=\"white-space:pre-wrap\">{safe}</div>")
 }

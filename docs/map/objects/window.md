@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 6eb0fa58d6bf3d06
+Reviewed: a1fd027dc0d078c6
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,13 +21,13 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2145-L2154) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1681) builds the UI. [Mail requests](../../../mac/src/mails.rs#L624-L635) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
+[Startup](../../../mac/src/main.rs#L2158-L2167) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1693) builds the UI. [Mail requests](../../../mac/src/mails.rs#L653-L664) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1277) receives results.
 
 ## Connected to
 
-[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L130) and the [calendar planner](../../../mac/src/planner.rs#L159) connect the fork's features to the window. Their policies live in the respective crates.
+[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L138) and the [calendar planner](../../../mac/src/planner.rs#L160) connect the fork's features to the window. Their policies live in the respective crates.
 
-The right side of the window holds one thing at a time, the assistant panel or My Day. [side](../../../mac/src/side.rs) decides which and [Panes::beside](../../../mac/src/panes.rs#L267) slides it. The [slider](../../../mac/src/switch.rs) follows the place that is open and does not decide it.
+The right side of the window holds one thing at a time, the assistant panel or My Day. [side](../../../mac/src/side.rs) decides which and [Panes::beside](../../../mac/src/panes.rs#L274) slides it. The week and the [brief](../../../mac/src/brief.rs#L390) each cover the list and the mail with [Panes::cover](../../../mac/src/panes.rs#L254), one at a time. While [either does](../../../mac/src/main.rs#L1026), no key and no agent may act on the mail that is chosen under it. The [slider](../../../mac/src/switch.rs) follows the place that is open and does not decide it.
 
 ## If you change this
 
@@ -36,7 +36,7 @@ The right side of the window holds one thing at a time, the assistant panel or M
 
 ## Surfaces
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2226-L2228). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2239-L2241). Workers return data to Mac controls.
 
 ## See
 

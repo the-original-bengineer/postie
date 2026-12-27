@@ -1549,10 +1549,62 @@ fn calendar(form: &mut Form, now: &Settings) {
     form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
 }
 
+thread_local! {
+    /// Beside the field for the city: the one that was found.
+    static CITY: RefCell<Option<Retained<NSTextField>>> = const { RefCell::new(None) };
+}
+
+/// Says which city was found for what the person has typed.
+pub fn found(words: &str) {
+    CITY.with_borrow(|label| if let Some(label) = label { label.setStringValue(&NSString::from_str(words)) });
+}
+
+/// The brief: the weather in it, the card over a meeting, and what Claude finds out for both.
+fn brief(form: &mut Form, now: &Settings) {
+    form.head("Brief");
+    form.check("Show the weather of your city", now.weather, |on| {
+        set(|settings| settings.weather = on);
+        crate::weather::renew();
+        again();
+    });
+    if now.weather {
+        let clock = agenda::weather::city_of(&crate::planner::zone()).unwrap_or_default();
+        form.row();
+        let field = form.field("City", &now.city, &clock, LEFT + 230.0, |typed| {
+            settings::change(|settings| settings.city = typed.trim().into());
+            crate::weather::typed();
+        });
+        let label = NSTextField::labelWithString(&NSString::from_str(&if now.city_found.0 == crate::weather::city() { now.city_found.1.whole() } else { String::new() }), form.page.mtm());
+        label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+        label.setTextColor(Some(&objc2_app_kit::NSColor::secondaryLabelColor()));
+        label.setFrame(rect(right(&field) + 14.0, field.frame().origin.y + 4.0, 260.0, 18.0));
+        form.add(&label);
+        CITY.set(Some(label));
+        form.row();
+        form.say("Without one it is the city that the clock of this Mac is set to. The weather comes from Open-Meteo.com, which gets the city and a place rounded to about a kilometre, and nothing about you or your mail.", WIDE - 2.0 * LEFT);
+    }
+    form.check("Show a small card when a meeting begins", now.meeting_card, |on| set(|settings| settings.meeting_card = on));
+    if now.agents {
+        form.check("Claude prepares your meetings", now.prepares_meetings, |on| {
+            set(|settings| settings.prepares_meetings = on);
+            if !on {
+                agent::brief::forget(&crate::brief::dir());
+            }
+            crate::brief::renew();
+            again();
+        });
+        if now.prepares_meetings {
+            form.row();
+            form.say("Before a meeting Claude gets its title, time and guests, and reads your mail with them. That goes to Anthropic without you asking each time, and counts towards your Claude account. Turning it off forgets what was found out.", WIDE - 2.0 * LEFT);
+        }
+    }
+}
+
 fn general(form: &mut Form, now: &Settings) {
     updates(form, now);
     agents(form, now);
     calendar(form, now);
+    brief(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");
         form.row();

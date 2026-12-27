@@ -153,6 +153,8 @@ thread_local! {
     static PANEL: OnceCell<(Retained<NSViewController>, Retained<Panel>)> = const { OnceCell::new() };
     /// The morning sort that is going on, and its number.
     static MORNING: RefCell<Option<Stop>> = const { RefCell::new(None) };
+    /// The same for a meeting that Claude prepares.
+    static PREPARING: RefCell<Option<Stop>> = const { RefCell::new(None) };
     static TURN: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -209,7 +211,7 @@ pub fn end() {
     with_panel(|panel| if let Some(stop) = panel.ivars().stop.take() {
         stop.now();
     });
-    if let Some(stop) = MORNING.take() {
+    for stop in [MORNING.take(), PREPARING.take()].into_iter().flatten() {
         stop.now();
     }
 }
@@ -330,15 +332,66 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
     }
 }
 
+/// Claude is reading for a meeting right now.
+pub fn is_preparing() -> bool {
+    PREPARING.with_borrow(Option::is_some)
+}
+
+/// Has Claude find out what matters for this meeting, with nobody watching. It sees the title, the time and the guests of this one and of no other, it can
+/// read mail, and all that it can do is to note down what it found (`agent::brief`).
+pub fn prepare(one: agent::brief::Meeting) {
+    if is_preparing() || !crate::has_accounts() {
+        return;
+    }
+    let (dir, stop, app) = (crate::brief::dir(), Stop::default(), agents::way());
+    if !agent::brief::begins(&dir, &one.key, engine::when::now()) {
+        return;
+    }
+    agents::prepares(Some(one));
+    PREPARING.set(Some(stop.clone()));
+    let late = stop.clone();
+    crate::later(PATIENCE, move || _ = std::thread::spawn(move || late.now()));
+    let begun = std::thread::Builder::new().name("brief".into()).spawn(move || {
+        let run = || -> Result<(), String> {
+            let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
+            let (mut wrong, mut over) = (None, false);
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Brief, text: agent::brief::question().into() };
+            claude::ask(&question, &stop, |said| match said {
+                Said::Wrong(why) => wrong = Some(why),
+                Said::Done => over = true,
+                _ => {}
+            });
+            match wrong {
+                Some(why) => Err(why),
+                None if over => Ok(()),
+                None => Err("It took too long.".into()),
+            }
+        };
+        let how = run();
+        DispatchQueue::main().exec_async(move || {
+            PREPARING.set(None);
+            agents::prepares(None);
+            if let Err(why) = how && crate::brief::is_shown() {
+                toast::warn(&format!("Claude could not prepare your meeting. {why}"));
+            }
+            crate::brief::prepared();
+        });
+    });
+    if begun.is_err() {
+        PREPARING.set(None);
+        agents::prepares(None);
+    }
+}
+
 /// Shows the conversation of a mail that Claude named: in the list where it stands, in the Inbox, or else in a window of its own.
-fn go_to(mail: u32) {
+pub fn go_to(mail: u32) {
     let (mut there, mut inbox) = (None, false);
     with_mails(|mails| {
         there = mails.conversation(mail);
         inbox = mails.is_in_inbox(mail);
     });
     let Some((_, all)) = there else { return toast::show("This conversation is not here any more", None, 5.0) };
-    with_window(|w| match w.list.find(&all).filter(|_| !crate::week::is_shown()) {
+    with_window(|w| match w.list.find(&all).filter(|_| !crate::is_covered()) {
         Some(n) => w.open(n),
         None if inbox => w.come_up(Some(mail)),
         None => DispatchQueue::main().exec_async(move || crate::reader::popout(mail)),

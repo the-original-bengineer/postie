@@ -3,6 +3,7 @@ mod agents;
 mod answer;
 mod bar;
 mod blank;
+mod brief;
 mod bulk;
 mod button;
 mod capsule;
@@ -33,6 +34,7 @@ mod leaving;
 mod list;
 mod login;
 mod measure;
+mod meeting;
 mod mails;
 mod marks;
 mod moment;
@@ -63,6 +65,7 @@ mod settings;
 mod shelf;
 mod side;
 mod sidebar;
+mod sky;
 mod source;
 mod stack;
 mod start;
@@ -79,6 +82,7 @@ mod tray;
 mod tour;
 mod update;
 mod visit;
+mod weather;
 mod week;
 mod welcome;
 
@@ -333,6 +337,7 @@ impl Window {
 
     /// The person wants to see another list, so no mail may lie over it.
     fn uncover(&self) {
+        brief::hide(self);
         week::hide(self);
         if panes::kind() == panes::Kind::Off && self.reader.opened().is_some() {
             self.reader.close(None);
@@ -398,7 +403,7 @@ impl Window {
         let mut conversation = None;
         with_mails(|mails| conversation = mail.and_then(|mail| mails.conversation(mail)));
         let Some((account, mails)) = conversation else { return };
-        if let Some(n) = self.list.find(&mails).filter(|_| !week::is_shown()) {
+        if let Some(n) = self.list.find(&mails).filter(|_| !is_covered()) {
             self.open(n);
         } else {
             *self.wanted.borrow_mut() = mails;
@@ -824,6 +829,7 @@ fn take_answer(wait: Duration) -> bool {
                 w.places.count(counts);
                 w.settle();
             });
+            brief::renew();
         }
         Some(Answer::Senders(senders)) => subs::told(senders),
         Some(Answer::Doing(doing)) => is_doing(doing),
@@ -1014,6 +1020,11 @@ pub fn relist() {
         }
     });
     with_mails(Mails::counts);
+}
+
+/// The calendar or the brief lies over the list and the mail, so nobody sees what is chosen there.
+pub fn is_covered() -> bool {
+    week::is_shown() || brief::is_shown()
 }
 
 /// The list shows whom the person waits for.
@@ -1675,6 +1686,7 @@ pub fn redraw() {
     reader::all().iter().for_each(|reader| reader.redress());
     claude::dress();
     week::dress();
+    brief::dress();
 }
 
 /// Puts the window on the screen. macOS takes a tenth of a second to get an app going, so this happens before that and not after it.
@@ -1991,7 +2003,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -2033,6 +2045,7 @@ pub fn menu() {
                             What::Search => "text.magnifyingglass",
                             What::Step(by) | What::Hit(by) => if by < 0 { "chevron.up" } else { "chevron.down" },
                             What::Claude => "sparkles",
+                            What::Brief => "sun.horizon",
                             What::Day => "calendar.day.timeline.left",
                             What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Waits) => "hourglass",

@@ -9,6 +9,7 @@ use agent::claude::{self, Question, Said, SignIn, Stop};
 use agent::codex;
 use agent::needs::{self, Group, Needs};
 use agent::free::Calendar;
+use agent::brief::{self, Meeting};
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
@@ -35,6 +36,7 @@ struct Fake {
     styled: AtomicU32,
     calendar: Mutex<Result<Calendar, String>>,
     wishes: Mutex<Vec<agenda::Wish>>,
+    meeting: Mutex<Option<Meeting>>,
 }
 
 fn now() -> i64 {
@@ -116,6 +118,14 @@ impl App for Fake {
         self.wishes.lock().unwrap().push(wish);
         Some(Ok(()))
     }
+
+    fn meeting(&self) -> Option<Result<Meeting, String>> {
+        Some(self.meeting.lock().unwrap().clone().ok_or("The person has not turned this on.".into()))
+    }
+
+    fn prepared(&self) {
+        self.sorted.fetch_add(100, Ordering::Relaxed);
+    }
 }
 
 struct Trial {
@@ -132,7 +142,7 @@ impl Trial {
         let _ = std::fs::remove_dir_all(&dir);
         sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default() });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -471,6 +481,42 @@ fn gets_less_when_nobody_watches() {
     let many = vec![("write_draft", json!({ "reply_to": mail, "body": body })); 7];
     assert_eq!(say(Reach::Nudge, &many).1, [true, true, true, true, true, false, false]);
     assert!(Reach::read("all").is_none() && Reach::NAMED.iter().all(|(reach, name)| Reach::read(name) == Some(*reach) && reach.name() == Some(name)));
+}
+
+#[test]
+fn prepares_one_meeting_and_nothing_else() {
+    let trial = Trial::new("meeting");
+    let say = |calls: &[(&str, Value)]| {
+        let asked: String = calls.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Brief, Cursor::new(format!("{{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"tools/list\"}}\n{asked}")), &mut said).unwrap();
+        let mut all: Vec<Value> = String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let tools: Vec<String> = all.remove(0)["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect();
+        (tools, all.iter().map(|one| (one["result"]["isError"] == false, one["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string())).collect::<Vec<_>>())
+    };
+    // Whoever is asked in the panel gets neither the title nor the guests of any meeting.
+    assert!(trial.call("read_meeting", json!({})).is_err() && trial.call("save_meeting_brief", json!({ "meeting": "a@1" })).is_err());
+    let (tools, said) = say(&[("read_meeting", json!({}))]);
+    assert_eq!(tools, ["search_mail", "read_conversation", "read_meeting", "save_meeting_brief"]);
+    assert!(!said[0].0 && said[0].1.contains("not turned this on"));
+
+    let (mail, thrown) = (trial.with(INBOX, DRAFT | SENT | TRASH)[0], trial.with(TRASH, 0)[0]);
+    let guest = ("Priya Nair".to_string(), "priya@post.example".to_string());
+    *trial.app.meeting.lock().unwrap() = Some(Meeting { key: "a@1".into(), title: "Sizes".into(), start: when::now() + 600, end: when::now() + 2_400, guests: vec![guest], ..Meeting::default() });
+    let given = json!({ "meeting": "a@1", "stands": { "words": " The sheets\nare here. ", "mail": mail }, "you_promised": { "words": "The plan." }, "promise_kept": true, "settle": [{ "words": "Say yes", "mail": mail }, { "words": "" }, { "words": "b" }, { "words": "c" }] });
+    let (_, said) = say(&[
+        ("read_meeting", json!({})), ("save_meeting_brief", json!({ "meeting": "b@1", "stands": { "words": "x" } })), ("save_meeting_brief", json!({ "meeting": "a@1", "stands": { "words": "x", "mail": thrown } })),
+        ("list_conversations", json!({})), ("write_draft", json!({ "reply_to": mail, "body": "x" })), ("sort_needs", json!({ "conversations": [{ "mail": mail, "group": "nothing", "why": "" }] })), ("save_meeting_brief", given),
+    ]);
+    assert_eq!(said.iter().map(|one| one.0).collect::<Vec<_>>(), [true, false, false, false, false, false, true], "{said:?}");
+    assert!(said[0].1.contains("from:priya@post.example or to:priya@post.example"));
+    let brief = brief::of(&trial.app.dir, "a@1").unwrap();
+    assert_eq!((&*brief.stands.words, brief.stands.mail.map(|mail| mail.0), &*brief.waits.words, brief.is_kept), ("The sheets are here.", Some(mail), "", true));
+    assert_eq!(brief.settle.iter().map(|one| &*one.words).collect::<Vec<_>>(), ["Say yes", "b"]);
+    assert_eq!(trial.app.sorted.load(Ordering::Relaxed), 100);
+    assert!(trial.app.drafts.lock().unwrap().is_empty() && brief::of(&trial.app.dir, "b@1").is_none());
+    let log = std::fs::read_to_string(trial.app.dir.join("agent.log")).unwrap();
+    assert!(!log.contains("Sizes") && !log.contains("Priya"), "{log}");
 }
 
 #[test]

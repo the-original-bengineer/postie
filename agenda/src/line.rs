@@ -64,7 +64,7 @@ pub struct Line {
 }
 
 /// A part of an address.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.bytes().fold(String::new(), |mut out, byte| {
         let _ = if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) { write!(out, "{}", byte as char) } else { write!(out, "%{byte:02X}") };
         out

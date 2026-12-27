@@ -355,6 +355,7 @@ pub fn renew() {
     with_board(Board::fill);
     crate::shelf::renew();
     crate::today::renew();
+    crate::brief::renew();
     if is_shown() {
         with_window(Window::tell);
     }

@@ -6,6 +6,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - **Ask Claude**, a panel beside the mail (`Shift+Cmd+K`, or the sparkles in the toolbar), with ChatGPT on its other side if you want that.
 - **Notes about how you write**, so that drafts sound like you.
 - **Your calendar**, in the same window: your day beside your mail, your week at Google, the calendars of colleagues, and invites with guests and a video call.
+- **Your brief** (`B`, or the sun over the sidebar): how your day stands, what comes next and who waits, over a sky with the light and the weather of the hour.
 - **Your free times**, so that Claude can suggest when to meet and prepare an invite.
 - **A morning sort**, if you want one.
 - A way in for Claude in its own app, or any other agent that speaks MCP, while Postie is open.
@@ -22,7 +23,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 | Sort the lists Needs You and Follow Up | Change a draft of its own that you have edited or have open |
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
-| See when you are free, once you allow it, and when guests are | See what is in your calendar |
+| See when you are free, once you allow it, and when guests are | See what is in your calendar, but for one meeting at a time while it [prepares that](#your-brief), once you allow it |
 | Fill in an invite and open it for you | Send an invite, or put something into your calendar |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
@@ -67,6 +68,22 @@ Google sends the invites, changes and cancellations to your guests. Whatever goe
 The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 2 weeks ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
 
 Only Google works so far. Invites from Microsoft and others still come and are answered by mail.
+
+## Your brief
+
+Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. Press `B` or Escape to go back to your mail.
+
+- **The sun** stands where your day is now, on a way from your first hour to your last. Drag it, press a meeting, or use the arrow keys, and the page shows that hour: its light, its weather and the meeting that is next from there. `T` or **Back to now** brings it back.
+- **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, General, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.
+- **The meeting** shows the newest mail with its people, which of them waits for you, and its notes. The names in blue open the mail. **Join call** is there from an hour before.
+- **Waiting for you** are the first four of Needs You, those who are in your next meeting before the others. **Reply** opens an answer, and **See draft** unfolds one that is written already.
+- **Continue in Claude** opens the Claude app, or your browser, with a question about the meeting that you can change and send. It holds the names of the people and what the brief says about the meeting.
+
+**The card over a meeting.** When a meeting with others begins, a small card comes to the top right of your screen and stays over other apps. It has what is to be settled, which you tick off, and a line for what you agreed. **Write the follow-up** makes a mail to the others from both and opens it. You read it, change it and send it. The card asks macOS to stay out of shared screens, but not every app that shares one keeps to that. Turn it off under **Settings, General, Brief**.
+
+**Claude can prepare it.** Turn on **Claude prepares your meetings** there, or press **Let Claude prepare this**. It is off at first. From 45 minutes before a meeting, and when you open the brief, Claude then gets the title, time, place, notes and guests of that one meeting, and reads your mail with them. It says where things stand, what they wait for, what you promised and what to settle, each with the mail that says so. That goes to Anthropic without you asking each time, and counts towards your Claude account. Claude can search and read mail for this, and all that it can write is that note, in `brief.json` in the folder with the mail. Turning it off deletes the file.
+
+The forecast comes from [Open-Meteo.com](https://open-meteo.com/), free for personal use and under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It gets the name of your city, and its place rounded to about a kilometre, every half hour while the brief is open. It gets nothing about you or your mail. Whoever makes a product of this app needs a plan from them.
 
 ## Your free times
 
@@ -165,9 +182,11 @@ A picture that stands in the text of a mail is no attachment, whatever its sende
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `brief.rs` keeps what Claude found out about a meeting. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 `agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, `grid.rs` says where each event stands, and `said.rs` reads the line of a new one. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `today.rs` is My Day and `side.rs` its place beside the mail, `switch.rs` is the slider, `shelf.rs` and `month.rs` stand under it, `card.rs` is the card of one event, and `plan.rs` the one that makes and invites.
+
+The brief is three files in `agenda/` that know nothing of a window: `day.rs` has its words, `sky.rs` its colours and the way of the sun, and `weather.rs` reads the forecast. In `mac/src`, `brief.rs` is the page, `sky.rs` puts the sky together from layers that macOS moves, `weather.rs` asks for the forecast, and `meeting.rs` is the card over a call.
 
 ```sh
 cargo test -p agent -p agenda

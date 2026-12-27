@@ -43,6 +43,9 @@ pub enum Do {
     Claude,
     /// Lets the day of the person come beside their mail, or go.
     Day,
+    /// Opens the brief, or closes it, and the card with the weather in it.
+    Brief,
+    Weather,
 }
 
 #[derive(Default)]
@@ -225,6 +228,8 @@ impl Header {
             Do::Compose => composer::open(Start::New),
             Do::Claude => crate::claude::toggle(),
             Do::Day => crate::side::toggle(crate::side::Side::Day),
+            Do::Brief => crate::brief::toggle(),
+            Do::Weather => if let Some(button) = self.ivars().strip.get().and_then(|strip| strip.button(crate::strip::WEATHER)) { crate::brief::weather_card(&button) },
             Do::Back => crate::with_window(|w| _ = w.back_to_list()),
             Do::Refresh => crate::keys::run(crate::keys::What::Refresh),
             Do::Deed(deed) => deed::run(deed, &self.mails()),
@@ -241,6 +246,11 @@ impl Header {
     /// Trial only: presses a button by its name.
     pub fn press(&self, name: &str) -> bool {
         self.ivars().strip.get().and_then(|strip| strip.button(name)).is_some_and(|button| button.accessibilityPerformPress())
+    }
+
+    /// The weather in the toolbar, while the brief is there: its symbol and its words.
+    pub fn weather(&self, shown: Option<(crate::button::Pick, String)>) {
+        self.ivars().strip.get().inspect(|strip| strip.weather(shown));
     }
 
     /// The panes stand somewhere else now.

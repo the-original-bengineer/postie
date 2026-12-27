@@ -206,6 +206,10 @@ fn with_switch(f: impl FnOnce(&Switch)) {
 
 /// Goes to the calendar, or back to where the person was in their mail.
 fn choose(calendar: bool) {
+    // The brief lies over both.
+    if !calendar && crate::brief::is_shown() {
+        return crate::brief::to_mail();
+    }
     match (calendar, week::is_shown()) {
         (true, false) => week::open(),
         (false, true) => week::toggle(),

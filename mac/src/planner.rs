@@ -64,7 +64,8 @@ fn random<const N: usize>() -> Option<[u8; N]> {
     (unsafe { libc::getentropy(random.as_mut_ptr().cast(), N) } == 0).then_some(random)
 }
 
-fn zone() -> String {
+/// The name of the time zone of this Mac, such as Australia/Melbourne.
+pub fn zone() -> String {
     // SAFETY: the methods and their types are those of Apple's headers.
     unsafe {
         let zone: Retained<AnyObject> = msg_send![objc2::class!(NSTimeZone), localTimeZone];
@@ -236,6 +237,8 @@ fn tick() {
         }
     }
     crate::week::tick();
+    crate::brief::tick();
+    crate::meeting::tick();
     crate::later(30_000, tick);
 }
 

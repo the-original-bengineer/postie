@@ -10,7 +10,7 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: 1740467d835b1741
+Reviewed: 1285f8706305434e
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,11 +21,11 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L82) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L167) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L19-L45) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L85) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L170) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L19-L45) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L100) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
+The [Mac planner](../../../mac/src/planner.rs#L101) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
 
 ## If you change this
 
@@ -34,7 +34,7 @@ The [Mac planner](../../../mac/src/planner.rs#L100) consumes updates from the wo
 
 ## Surfaces
 
-The worker updates [Book](../../../agenda/src/book.rs#L14). The planner displays it and sends requests back through the worker. The [week](../../../mac/src/week.rs) and [My Day](../../../mac/src/today.rs) draw the same events. The day leaves out the calendars of colleagues.
+The worker updates [Book](../../../agenda/src/book.rs#L14). The planner displays it and sends requests back through the worker. The [week](../../../mac/src/week.rs) and [My Day](../../../mac/src/today.rs) draw the same events. The day leaves out the calendars of colleagues. The [brief](../../../mac/src/brief.rs) reads the person's own meetings of today and tomorrow through [Day](../../../agenda/src/day.rs#L21), which also has its words. [Sky](../../../agenda/src/sky.rs#L89) and [Weather](../../../agenda/src/weather.rs#L70) are plain functions of a moment beside it.
 
 A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L193). A name in it only makes a guest when [meant](../../../agenda/src/said.rs#L64) is sure of one address.
 

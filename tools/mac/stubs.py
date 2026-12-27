@@ -34,13 +34,13 @@ SYMBOLS = {
         _CGColorSpaceCreateDeviceRGB _CGColorSpaceCreateWithName _CGContextAddArc _CGContextBeginPath _CGContextAddArcToPoint _CGContextAddCurveToPoint _CGContextAddEllipseInRect
         _CGContextAddLineToPoint _CGContextAddPath
         _CGContextClip _CGContextClipToMask _CGContextClipToRect _CGContextClosePath _CGContextConcatCTM _CGContextDrawImage
-        _CGContextDrawLinearGradient _CGContextDrawTiledImage _CGContextEOClip _CGContextEOFillPath _CGContextFillEllipseInRect _CGContextFillPath _CGContextFillRect
-        _CGContextGetCTM _CGContextMoveToPoint _CGContextRestoreGState _CGContextSaveGState _CGContextScaleCTM
+        _CGContextDrawLinearGradient _CGContextDrawRadialGradient _CGContextDrawTiledImage _CGContextEOClip _CGContextEOFillPath _CGContextFillEllipseInRect _CGContextFillPath _CGContextFillRect
+        _CGContextGetCTM _CGContextMoveToPoint _CGContextRestoreGState _CGContextRotateCTM _CGContextSaveGState _CGContextScaleCTM
         _CGContextSetFillColorWithColor _CGContextSetInterpolationQuality _CGContextSetLineDash _CGContextSetLineWidth _CGContextSetRGBFillColor
         _CGContextSetRGBStrokeColor _CGContextSetShadowWithColor _CGContextSetShouldAntialias _CGContextSetStrokeColorWithColor _CGContextSetTextMatrix
         _CGContextSetTextPosition _CGContextStrokePath _CGContextTranslateCTM _CGGradientCreateWithColorComponents _CGImageGetHeight
-        _CGImageGetWidth _CGPathAddCurveToPoint _CGPathApply _CGPathAddLineToPoint _CGPathAddQuadCurveToPoint _CGPathCloseSubpath _CGPathCreateMutable
-        _CGPathCreateWithRoundedRect _CGPathMoveToPoint _kCGColorSpaceSRGB''',
+        _CGImageGetWidth _CGPathAddCurveToPoint _CGPathAddEllipseInRect _CGPathApply _CGPathAddLineToPoint _CGPathAddQuadCurveToPoint _CGPathAddRect _CGPathAddRoundedRect _CGPathCloseSubpath _CGPathCreateMutable
+        _CGPathCreateWithEllipseInRect _CGPathCreateWithRoundedRect _CGPathMoveToPoint _kCGColorSpaceSRGB''',
     'CoreText': '''
         _CTFontCreateCopyWithSymbolicTraits _CTFontCreatePathForGlyph _CTFontGetGlyphsForCharacters _CTFontCreateUIFontForLanguage _CTFontCreateWithName _CTFontGetAscent _CTFontGetDescent
         _CTFontGetLeading _CTFontGetXHeight _CTLineCreateTruncatedLine _CTLineCreateWithAttributedString _CTLineDraw
@@ -48,7 +48,7 @@ SYMBOLS = {
         _CTTypesetterCreateLine _CTTypesetterCreateWithAttributedString _CTTypesetterSuggestLineBreak _kCTFontAttributeName
         _kCTForegroundColorFromContextAttributeName _kCTKernAttributeName''',
     'Foundation': '''
-        _NSIntersectsRect _NSPointInRect _NSRunLoopCommonModes''',
+        _NSFullUserName _NSIntersectsRect _NSPointInRect _NSRunLoopCommonModes''',
     'IOSurface': '''
         _IOSurfaceCreate _IOSurfaceGetBaseAddress _IOSurfaceGetBytesPerRow _IOSurfaceLock _IOSurfaceSetPurgeable _IOSurfaceSetValue _IOSurfaceUnlock
         _kIOSurfaceBytesPerElement _kIOSurfaceColorSpace _kIOSurfaceHeight _kIOSurfacePixelFormat _kIOSurfaceWidth''',
@@ -58,6 +58,9 @@ SYMBOLS = {
         _kCGImageSourceThumbnailMaxPixelSize''',
     'Network': '''
         _nw_path_get_status _nw_path_is_constrained _nw_path_is_expensive _nw_path_monitor_create _nw_path_monitor_set_queue _nw_path_monitor_set_update_handler _nw_path_monitor_start''',
+    'QuartzCore': '''
+        _CATransform3DMakeRotation _CATransform3DMakeTranslation _kCAAnimationRotateAuto _kCAFillRuleEvenOdd _kCAGradientLayerRadial _kCALineCapRound
+        _kCALineJoinRound''',
     'Security': '''
         _SecCertificateCreateWithData _SecCodeCheckValidity _SecCodeCopyDesignatedRequirement _SecCodeCopySelf _SecItemAdd _SecItemCopyMatching _SecItemDelete _SecItemUpdate
         _SecKeyCreateWithData _SecKeyVerifySignature _SecPolicyCreateSSL _SecRequirementCreateWithString _SecStaticCodeCheckValidity
@@ -83,7 +86,7 @@ SYMBOLS = {
         _pthread_main_np _pthread_mutex_destroy _pthread_mutex_init _pthread_mutex_lock _pthread_mutex_trylock _pthread_mutex_unlock
         _pthread_mutexattr_destroy _pthread_mutexattr_init _pthread_mutexattr_settype _pthread_self _pthread_set_qos_class_self_np
         _pthread_setname_np _pthread_threadid_np _pwrite _read _readv _readdir _realloc _recv _rename _renamex_np _sched_yield _send _setgid _setgroups
-        _setpgid _setsid _setsockopt _setuid _setxattr _sigaction _sigaddset _sigaltstack _sigemptyset _signal _sinf _socket _socketpair _stat _statvfs
+        _setpgid _setsid _setsockopt _setuid _setxattr _sigaction _sigaddset _sigaltstack _sigemptyset _signal _sin _sinf _socket _socketpair _stat _statvfs
         _strerror_r _strlen _sysconf _sysctlbyname _tan _unlink _unlinkat _waitpid _write _writev''',
     'libobjc': '''
         _class_addIvar _class_addMethod _class_addProtocol _class_getInstanceVariable _class_getName _class_isMetaClass _ivar_getOffset

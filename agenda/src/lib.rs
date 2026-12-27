@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 
 pub mod book;
 pub mod clock;
+pub mod day;
 pub mod grid;
 pub mod line;
 pub mod said;
+pub mod sky;
+pub mod weather;
 pub mod work;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

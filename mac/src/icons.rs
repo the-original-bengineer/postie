@@ -29,6 +29,13 @@ impl Icon {
     }
 }
 
+/// An outline that is written as in an SVG, larger or smaller and moved.
+pub fn outline(svg: &str, how: Affine) -> CFRetained<CGPath> {
+    let path = CGMutablePath::new();
+    add(&path, &(how * BezPath::from_svg(svg).expect("the outlines in the program are valid")));
+    CFRetained::from(&*path as &CGPath)
+}
+
 fn add(path: &CGMutablePath, outline: &BezPath) {
     let to = Some(path);
     for part in outline.elements() {
@@ -118,5 +125,7 @@ icons! {
     font "attachment-other" "textformat"  setup "attachment-other" "shippingbox"
     blocked "preference-blockedsenders" "hand.raised"  rules "preference-customizeactions" "line.3.horizontal.decrease.circle"  inboxes "inbox" "tray.2"  lists "email" "newspaper"  person "preference-accounts" "person.crop.circle"
     needs "reply" "checklist"  waits "snoozed" "hourglass"  spark "emoji" "sparkles"
+    sun "today" "sun.max"  moon "snoozed" "moon.stars"  fair "today" "cloud.sun"  fair_night "snoozed" "cloud.moon"  cloud "today" "cloud"
+    wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"
     ring "ring" "circle"  ring_full "ring-full" "checkmark.circle.fill"  ring_some "ring-some" "minus.circle.fill"
 }

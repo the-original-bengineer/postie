@@ -27,6 +27,8 @@ pub enum Style {
     Alarm,
     /// In the toolbar.
     Bar,
+    /// The same with the emblem of the app on it, whose sun is up while it is on.
+    Dawn,
     /// One of two names beside each other, of which the one that is on lies on a knob.
     Side,
     /// Opens and closes what stands under it. Its words begin with what a press does, for whoever listens. The eye gets the rest of them, and an arrow says that.
@@ -243,7 +245,7 @@ impl Button {
         // SAFETY: the usual way to make a view.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: frame] };
         this.setWantsLayer(true);
-        Touch::watch(&this, style == Style::Bar);
+        Touch::watch(&this, matches!(style, Style::Bar | Style::Dawn));
         if !hint.is_empty() {
             this.setToolTip(Some(&NSString::from_str(hint)));
         }
@@ -364,6 +366,10 @@ impl Button {
             if let Style::SignIn(service, widest) = state.style {
                 return self.sign_in(pen, t, area, service, widest);
             }
+            if state.style == Style::Dawn {
+                state.touch.draw(pen, t, 0, rect(3.0, 3.0, wide - 6.0, high - 6.0), high / 2.0 - 3.0);
+                return crate::sky::emblem(pen, rect((wide - 28.0) / 2.0, (high - 28.0) / 2.0, 28.0, 28.0), state.on.get(), t.dark);
+            }
             if state.style == Style::Fold {
                 state.touch.draw(pen, t, 0, area, high / 2.0);
                 let text = state.text.borrow();
@@ -402,7 +408,7 @@ impl Button {
                 Style::Alarm => &t.draft,
                 _ if state.on.get() => &t.accent,
                 Style::Framed | Style::Bar => &t.text,
-                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::Side | Style::SignIn(..) => &t.grey,
+                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::Side | Style::Dawn | Style::SignIn(..) => &t.grey,
             };
             let text = state.text.borrow();
             let font = self.font(t);

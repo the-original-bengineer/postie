@@ -587,7 +587,7 @@ impl Places {
         }
         // The place that is chosen already is also the way out of a search.
         crate::with_window(|w| {
-            if !again || !w.header.typed().is_empty() {
+            if !again || crate::brief::is_shown() || !w.header.typed().is_empty() {
                 w.go(place);
             }
         });

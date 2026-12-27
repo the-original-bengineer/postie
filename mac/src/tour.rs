@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use agenda::weather::Air;
 use dispatch2::DispatchQueue;
 use engine::imap::find::Why;
 use engine::place::Folder;
@@ -23,7 +24,7 @@ use crate::prefs::{self, Tab};
 use crate::mails::{Place, START};
 use crate::paper::Press;
 use crate::sidebar::first;
-use crate::{measure, reader, settings, with_window};
+use crate::{brief, measure, reader, settings, weather, with_window};
 
 mod album;
 
@@ -460,7 +461,7 @@ fn swiping() -> (bool, bool) {
     now
 }
 
-const STEPS: [Step; 195] = [
+const STEPS: [Step; 199] = [
     ("start", || (), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),
     ("logos beside those who have one", logos, Here(|| crate::faces::face("harbor.goods@post.example", true).is_some() && crate::faces::face("harbor.goods@post.example", false).is_none()), Main),
     ("each row says how its mail begins", || (), Here(|| { let mut all = false; with_window(|w| { let rows = w.list.beginnings(); all = rows.len() > 3 && rows.iter().all(|row| !row.is_empty()); }); all }), Main),
@@ -595,6 +596,10 @@ const STEPS: [Step; 195] = [
     ("the narrowest sidebar", || drag(200.0), Here(|| is_drawn(200.0)), Main),
     ("the sidebar as it was", || drag(crate::sidebar::WIDTH), Here(|| is_drawn(crate::sidebar::WIDTH)), Nothing),
     ("check for mail", || keys::run(What::Refresh), Here(|| { let mut told = false; with_window(|w| told = w.header.told().contains("Updated")); told }), Main),
+    ("the brief", || keys::run(What::Brief), Here(|| brief::is_shown() && brief::told(None).contains("Good ")), Main),
+    ("the brief in a storm", || weather::pretend(Air { cloud: 1.0, rain: 0.9, wind: 0.7, thunder: 1.0, ..Air::default() }, 19.0), Here(|| brief::is_shown()), Main),
+    ("the brief in the evening", || { weather::pretend(Air { cloud: 0.5, snow: 1.0, ..Air::default() }, -2.0); brief::told(Some(engine::when::by_clock(engine::when::now(), 17 * 60 + 45))); }, Here(|| !brief::told(None).contains("Good ")), Main),
+    ("back to now, and away from the brief", || { keys::run(What::Back); keys::run(What::Brief); }, Here(|| !brief::is_shown()), Main),
     ("search with its key", || command("k"), Here(|| { let mut typing = false; with_window(|w| typing = w.window.firstResponder().is_some_and(|one| one.downcast_ref::<objc2_app_kit::NSText>().is_some())); typing }), Main),
     ("words typed into the search", || typed("invoice"), Here(|| { let mut some = false; with_window(|w| some = (1..200).contains(&w.list.len()) && w.header.told().contains("result")); some }), Main),
     ("no words in the search", || with_window(|w| w.header.search("")), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),

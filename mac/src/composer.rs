@@ -624,6 +624,20 @@ pub fn write_to(link: &str) {
     sheet.place();
 }
 
+/// Opens a window with a mail from this account that is written already. The person reads it, changes it and sends it.
+pub fn write_for(account: &str, to: &str, subject: &str, text: &str) {
+    open(Start::New);
+    let Some(sheet) = OPEN.with_borrow(|all| all.last().cloned()) else { return };
+    if let Some(n) = sheet.accounts.iter().position(|own| own.2.eq_ignore_ascii_case(account)) {
+        sheet.send_from(n);
+    }
+    fill(&sheet.fields[TO], to);
+    sheet.subject.setStringValue(&NSString::from_str(subject));
+    sheet.text.insert(&rich::from_html(&engine::message::to_html(text)), &sheet.source());
+    sheet.place();
+    sheet.touched();
+}
+
 /// Puts the cursor into the text of the window that was opened last, for the demo.
 pub fn into_text() {
     OPEN.with_borrow(|all| if let Some(sheet) = all.last() { _ = sheet.window.makeFirstResponder(Some(&sheet.text)) });

@@ -78,6 +78,10 @@ pub struct State {
     escape: RefCell<Option<Rc<dyn Fn()>>>,
     /// The page ends here, whatever stands on it.
     ends: Cell<f64>,
+    /// It lies on glass and has no ground of its own. A click on it leaves the keyboard where it is.
+    bare: Cell<bool>,
+    /// A click counts also while another window has the keyboard.
+    eager: Cell<bool>,
 }
 
 define_class!(
@@ -102,7 +106,9 @@ define_class!(
         fn draw_rect(&self, dirty: NSRect) {
             let (Some(pen), state) = (Pen::current(), self.ivars()) else { return };
             themed(|t| {
-                pen.fill(dirty, &t.white);
+                if !state.bare.get() {
+                    pen.fill(dirty, &t.white);
+                }
                 let sought = state.sought.borrow();
                 if !sought.is_empty() {
                     for (_, area) in state.words.borrow().iter().filter(|(words, _)| words.to_lowercase().contains(&*sought)) {
@@ -118,6 +124,11 @@ define_class!(
                     }
                 }
             });
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            self.ivars().eager.get()
         }
 
         /// Escape closes the window, as in the system's own settings.
@@ -143,7 +154,9 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn down(&self, event: &NSEvent) {
             // Ends typing in a field, as a click beside it does everywhere.
-            self.window().inspect(|window| _ = window.makeFirstResponder(Some(self)));
+            if !self.ivars().bare.get() {
+                self.window().inspect(|window| _ = window.makeFirstResponder(Some(self)));
+            }
             if let Some(then) = self.ivars().keys.take() {
                 then(None);
             }
@@ -205,6 +218,17 @@ impl Page {
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: rect(0.0, 0.0, wide, 100.0)] };
         Touch::watch(&this, false);
         this
+    }
+
+    /// From now on what lies under the page shows through it.
+    pub fn bare(&self) {
+        self.ivars().bare.set(true);
+        self.setWantsLayer(true);
+    }
+
+    /// From now on it is pressed with one click, whatever window is in front.
+    pub fn eager(&self) {
+        self.ivars().eager.set(true);
     }
 
     fn at(&self, event: &NSEvent) -> Option<usize> {

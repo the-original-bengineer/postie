@@ -30,6 +30,10 @@ fn all() -> Value {
     let account = json!({ "type": "string", "description": "The address of one account. Left out: all of them." });
     let limit = json!({ "type": "integer", "minimum": 1, "maximum": 100, "description": "How many conversations at most. 25 if left out." });
     let mail = json!({ "type": "integer", "minimum": 0, "description": "The number in \"mail\"" });
+    let fact = |what: &str| json!({
+        "type": "object", "required": ["words"], "additionalProperties": false, "description": what,
+        "properties": { "words": { "type": "string", "maxLength": 180 }, "mail": { "type": "integer", "minimum": 0, "description": "The number of the mail that says so" } },
+    });
     let people = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
     json!([
         tool("list_accounts", "List accounts", "The mail accounts in the app with their labels and unread conversations, and what time it is on this Mac.", json!({}), &[], true),
@@ -64,6 +68,20 @@ fn all() -> Value {
                 "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "How far back to look. 14 if left out." }, "account": account, "limit": limit,
             }),
             &[], true,
+        ),
+        tool("read_meeting", "Read the next meeting", "The one meeting to prepare the person for: its title, time, place, notes and guests, and a query for search_mail that finds what these people wrote.", json!({}), &[], true),
+        tool(
+            "save_meeting_brief", "Save what matters for the meeting",
+            "Notes down what the person should know before this meeting. They see it in the app, each line with the mail that it comes from. Write each as one short plain sentence, and leave out what no mail says. Nothing happens to the mail or the calendar.",
+            json!({
+                "meeting": { "type": "string", "description": "The \"meeting\" that read_meeting gave" },
+                "stands": fact("Where things stand between them and the person. Such as: The final sheets came this morning, and two walls moved since the last round."),
+                "they_wait_for": fact("What they still wait for from the person. Such as: Your yes on the 3.2 m panel, because the printer starts at noon."),
+                "you_promised": fact("What the person has promised them. Such as: The lighting plan before this call."),
+                "promise_kept": { "type": "boolean", "description": "The mails show that this was done. false if left out." },
+                "settle": { "type": "array", "maxItems": 3, "items": fact("One thing to settle in the meeting, as something to do. Such as: Say yes or no to the 3.2 m panel"), "description": "What to settle before the meeting is over, the most urgent first" },
+            }),
+            &["meeting"], false,
         ),
         tool("what_is_open", "See what is open", "The conversation that the person has open in the app right now, with its text, and what is picked in the list. Start here when they say \"this\" or \"these\".", json!({}), &[], true),
         tool(

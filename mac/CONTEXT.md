@@ -9,7 +9,7 @@
 
 1. Trace the user action from [keyboard](src/keys.rs), menus or view to its owner. For rows start in [mails](src/mails.rs) and [list](src/list.rs). For reading use [reader](src/reader.rs) and [scenes](src/scenes.rs). For drafting follow [composer](src/composer.rs) and [drafts](src/drafts.rs).
 2. Keep AppKit mutations on the main thread. Follow worker results through account, selection and window changes. Inspect cancellation, focus and unsaved edits.
-3. Separate [assistant calls](src/agents.rs) and [panel](src/claude.rs) from [calendar state](src/planner.rs), [week](src/week.rs), [event card](src/card.rs) and [invite editor](src/plan.rs). [side](src/side.rs) owns the one place at the right of the mail, which the panel shares with [My Day](src/today.rs). [week](src/week.rs) turns the [slider](src/switch.rs) and the [calendar side of the sidebar](src/shelf.rs).
+3. Separate [assistant calls](src/agents.rs) and [panel](src/claude.rs) from [calendar state](src/planner.rs), [week](src/week.rs), [event card](src/card.rs) and [invite editor](src/plan.rs). [side](src/side.rs) owns the one place at the right of the mail, which the panel shares with [My Day](src/today.rs). [brief](src/brief.rs) covers the list and the mail as the week does, over the [sky](src/sky.rs) and with the [weather](src/weather.rs), and [meeting](src/meeting.rs) is a window of its own. [week](src/week.rs) turns the [slider](src/switch.rs) and the [calendar side of the sidebar](src/shelf.rs).
 
 ## Outputs
 

@@ -218,8 +218,8 @@ pub fn chosen() -> Vec<u32> {
         return vec![mail];
     }
     let mut mails = vec![];
-    // Behind the calendar a mail may still be chosen, and nobody sees which.
-    if crate::week::is_shown() {
+    // Behind the calendar and the brief a mail may still be chosen, and nobody sees which.
+    if crate::is_covered() {
         return mails;
     }
     with_window(|w| if w.window.isKeyWindow() || w.window.isMainWindow() { mails = w.list.meant() });

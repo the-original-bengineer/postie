@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
+use agent::brief::Meeting;
 use agent::free::Calendar;
 use agent::{App, Before, ONLY, Reach, TALK, Writer, door};
 use dispatch2::DispatchQueue;
@@ -32,6 +33,8 @@ thread_local! {
     /// What agents did, by the numbers with which it can be taken back, the newest last.
     static DONE: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
     static HAS_DOOR: Cell<bool> = const { Cell::new(false) };
+    /// The one meeting that Claude prepares now. There is none at any other time, so nobody can ask for one.
+    static MEETING: RefCell<Option<Meeting>> = const { RefCell::new(None) };
 }
 
 /// The other half of this, without a window and without mail: it speaks with the agent that started it.
@@ -83,7 +86,7 @@ pub fn before() -> Before {
         let typed = window.header.typed().trim().to_string();
         with_mails(|mails| before.place = if typed.is_empty() { mails.title(window.place()) } else { format!("Results for {typed}") });
         // What lies behind the calendar is not what the person sees.
-        if !crate::week::is_shown() {
+        if !crate::is_covered() {
             (before.open, before.picked) = (window.reader.opened(), window.list.meant());
         }
     });
@@ -123,6 +126,11 @@ fn said(count: usize, action: Action) -> String {
         Action::Unlabel(_) => format!("Agent took a label off {what}"),
         Action::Trash | Action::Spam | Action::Move(..) | Action::Pin | Action::Unpin => format!("Agent changed {what}"),
     }
+}
+
+/// From now on this is the meeting that Claude may read about, or none.
+pub fn prepares(one: Option<Meeting>) {
+    MEETING.set(one);
 }
 
 struct Mac;
@@ -233,5 +241,17 @@ impl App for Mac {
 
     fn propose(&self, wish: agenda::Wish) -> Option<Result<(), String>> {
         there(SOON, |tell| _ = tell.send(crate::plan::propose(wish)))
+    }
+
+    fn meeting(&self) -> Option<Result<Meeting, String>> {
+        there(SOON, |tell| {
+            let on = settings::with(|settings| settings.prepares_meetings);
+            let one = MEETING.with_borrow(Clone::clone).filter(|_| on);
+            _ = tell.send(one.ok_or("The person has not asked for any meeting to be prepared now.".to_string()));
+        })
+    }
+
+    fn prepared(&self) {
+        DispatchQueue::main().exec_async(crate::brief::prepared);
     }
 }
