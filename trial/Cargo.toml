@@ -11,3 +11,6 @@ engine = { path = "../engine" }
 sample = { path = "../sample" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde_json = "1"
+
+[dev-dependencies]
+agent = { path = "../agent" }

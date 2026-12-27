@@ -66,7 +66,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [CODE_OF_CONDUCT.md](../../../CODE_OF_CONDUCT.md) `c967f5a62201`
 - [CONTEXT.md](../../../CONTEXT.md) `d3981a03ea59`
 - [CONTRIBUTING.md](../../../CONTRIBUTING.md) `7693f2bb5c67`
-- [Cargo.lock](../../../Cargo.lock) `dc9be934fac1`
+- [Cargo.lock](../../../Cargo.lock) `044ba15f5879`
 - [Cargo.toml](../../../Cargo.toml) `e054ed60243c`
 - [GEMINI.md](../../../GEMINI.md) `42fbbc9d55ee`
 - [LICENSE](../../../LICENSE) `3972dc9744f6`
@@ -383,10 +383,10 @@ Fingerprints identify contents. Review the source before changing behaviour.
 
 ## trial
 
-- [trial/Cargo.toml](../../../trial/Cargo.toml) `3945e4e7cf44`
+- [trial/Cargo.toml](../../../trial/Cargo.toml) `cc59a0f91c43`
 - [trial/examples/draft.rs](../../../trial/examples/draft.rs) `10523ef9974d`
 - [trial/examples/idle.rs](../../../trial/examples/idle.rs) `d4dd7a220a32`
-- [trial/src/album.rs](../../../trial/src/album.rs) `2bcdee62fe64` · server()
+- [trial/src/album.rs](../../../trial/src/album.rs) `4c223a7fa5c5` · server()
 - [trial/src/fuzz.rs](../../../trial/src/fuzz.rs) `7eca0655cb55` · door(), leaks(), run(), tame()
 - [trial/src/gmail.rs](../../../trial/src/gmail.rs) `34c571df312c` · Gmail, Habits, Labels, Random
 - [trial/src/graph.rs](../../../trial/src/graph.rs) `d8c5208045c3` · Folder, Graph, Habits, Letter, World, lock()

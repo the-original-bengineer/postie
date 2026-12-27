@@ -8,17 +8,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A Mac with an M-series chip can take a while to come free, so a new change does not throw a run out of the queue that is nearly there. Of those that
+# wait, GitHub keeps the newest.
 concurrency:
   group: mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   look:
-    # Postie is for a Mac with an M-series chip, as the first two have. GitHub does not always have one of these free. Then the pictures of the last one have to do: it has
-    # an older macOS without glass and only takes pictures. Nobody gets a build from here.
+    # Postie is for a Mac with an M-series chip, and so are these: the newest macOS with glass, and the one before it.
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15, macos-15-intel]
+        mac: [macos-26, macos-15]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:

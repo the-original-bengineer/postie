@@ -268,4 +268,51 @@ mod tests {
         assert_eq!(server.accounts.len(), ACCOUNTS.len());
         assert!(page(&["One"]).ends_with(b"%%EOF\n"));
     }
+
+    /// Postie looks at its lists while the mail still comes in, heads first and texts after them. What is thought of a mail before its text is here must
+    /// not stay.
+    #[test]
+    fn who_asks_something_is_in_needs_you_however_the_mail_came_in() {
+        use agent::needs::{self, Needs};
+        use engine::store::{Account, Store};
+        use engine::sync::Sync;
+
+        let dir = std::env::temp_dir().join(format!("needs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut now = 1_800_000_000_000;
+        let (mut server, mut store, mut known) = (super::server(now, true), Store::open(&dir.join("mail.db")).unwrap(), Needs::default());
+        let mut syncs = vec![];
+        for (n, address) in ACCOUNTS.iter().enumerate() {
+            let id = n as u16 + 1;
+            store.add_account(&Account { id, name: "Ana".into(), address: (*address).into(), color: 0, service: String::new() }).unwrap();
+            syncs.push(Sync::new(id));
+        }
+        let (mut looks, mut without) = (0, 0);
+        for _ in 0..600 {
+            for (n, sync) in syncs.iter_mut().enumerate() {
+                while let Some(call) = sync.next(&mut store, now).unwrap() {
+                    let gmail = &mut server.accounts[n].gmail;
+                    gmail.now = now;
+                    let reply = gmail.call(&call, None);
+                    sync.answer(&mut store, call.number, &reply, now).unwrap();
+                    let mut index = store.load(false).unwrap();
+                    let rows = known.rows(&store, &mut index, &needs::notes(&dir), None, (now / 1000) as u32).unwrap();
+                    without += rows.iter().filter(|row| !store.has_text(row.mail)).count();
+                    looks += 1;
+                }
+            }
+            now += 200;
+        }
+        assert!(looks > 20 && without > 0, "it was looked at while texts were missing: {looks}, {without}");
+        let mut index = store.load(false).unwrap();
+        let rows = known.rows(&store, &mut index, &needs::notes(&dir), None, (now / 1000) as u32).unwrap();
+        let there: Vec<String> = rows.iter().map(|row| store.head(row.mail).unwrap().subject).collect();
+        for words in ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"] {
+            assert!(there.iter().any(|subject| subject.contains(words)), "{words} is not in {there:?}");
+        }
+        let fresh = Needs::default().rows(&store, &mut store.load(false).unwrap(), &needs::notes(&dir), None, (now / 1000) as u32).unwrap();
+        assert_eq!(there, fresh.iter().map(|row| store.head(row.mail).unwrap().subject).collect::<Vec<_>>(), "and it is the same as for who looks only now");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
