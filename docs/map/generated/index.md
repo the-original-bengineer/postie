@@ -360,7 +360,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [tools/mac/install.sh](../../../tools/mac/install.sh) `0f9d36255888`
 - [tools/mac/licences.py](../../../tools/mac/licences.py) `21d81ecb795a`
 - [tools/mac/local.sh](../../../tools/mac/local.sh) `75f947808922`
-- [tools/mac/look.sh](../../../tools/mac/look.sh) `9c8f9f273016`
+- [tools/mac/look.sh](../../../tools/mac/look.sh) `eb20f32e6b43`
 - [tools/mac/measure.sh](../../../tools/mac/measure.sh) `a901689ca714`
 - [tools/mac/memory.sh](../../../tools/mac/memory.sh) `89c8acbde401`
 - [tools/mac/named.sh](../../../tools/mac/named.sh) `7e5240fcc878`

@@ -24,7 +24,7 @@ cp "$copy/mac/IconLight.icns" "$copy/mac/IconDark.icns" "$app/Contents/Resources
 cp "$copy/mac/IconLight.icns" "$app/Contents/Resources/Icon.icns"
 plutil -replace CFBundleIdentifier -string com.mailwoot.trial "$app/Contents/Info.plist"
 # The invented Gmail has no certificate.
-plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$app/Contents/Info.plist"
+plutil -insert NSAppTransportSecurity.NSAllowsLocalNetworking -bool true "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 at=http://127.0.0.1:$port
 echo "{\"installed\":{\"client_id\":\"trial\",\"client_secret\":\"trial\",\"auth_uri\":\"$at/auth\",\"token_uri\":\"$at/token\",\"api_uri\":\"$at\"}}" >"$dir/data/google.json"
