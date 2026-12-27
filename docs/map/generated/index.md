@@ -301,7 +301,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/sidebar.rs](../../../mac/src/sidebar.rs) `ae67adf45616` · MarkState, Places, PlacesState, delete_label(), first(), make_label(), rename_label()
 - [mac/src/sky.rs](../../../mac/src/sky.rs) `5a8d70dde3a9` · Heaven, Layers, Shape, State, changed(), colour(), emblem(), forever(), glint(), radial(), sun()
 - [mac/src/source.rs](../../../mac/src/source.rs) `8f0386bf38cb` · keep_open(), open()
-- [mac/src/spark.rs](../../../mac/src/spark.rs) `ff01e45a06fb` · Light, Lit, Play, doing(), draw(), soften()
+- [mac/src/spark.rs](../../../mac/src/spark.rs) `378adf37a545` · Light, Lit, Play, doing(), draw(), soften()
 - [mac/src/stack.rs](../../../mac/src/stack.rs) `2f008495f38a` · Stack, State
 - [mac/src/start.rs](../../../mac/src/start.rs) `487718d9df9f` · How, Usual, about(), account(), close(), draft(), fill(), line(), turned(), want()
 - [mac/src/stead.rs](../../../mac/src/stead.rs) `b5553c3a513a` · State, Stead, What, choose(), clear_out(), enlarge(), is(), renew(), settle(), shows(), view()

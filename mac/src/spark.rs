@@ -325,7 +325,8 @@ impl Light {
 
     /// Lets everything move that moves by itself. What does so already goes on, or it would jump with every step in which the view gets wider.
     fn moves(&self, anew: bool) {
-        let goes = |layer: &CALayer, path: &str| !anew && layer.animationForKey(&NSString::from_str(path)).is_some();
+        // SAFETY: it is only asked whether there is one, and nobody changes it.
+        let goes = |layer: &CALayer, path: &str| !anew && unsafe { layer.animationForKey(&NSString::from_str(path)) }.is_some();
         if self.window().is_none() {
             return;
         }
