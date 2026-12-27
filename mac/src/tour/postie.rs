@@ -8,7 +8,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, claude, clear, client, mates, missed, papers, plan, planner, quick, stead, week};
+use crate::{card, claude, clear, client, mates, missed, papers, plan, planner, quick, start, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -156,7 +156,10 @@ pub fn steps() -> Vec<Step> {
         ("claude writes", || { claude::play(None, uses("write_draft")); writes(); }, Late(|| agent::desk::latest().0 > 0), Main),
         ("a draft on a card", || claude::play(None, vec![Said::Text("Here it is. I left a gap where only you know the number of copies.".into()), Said::Done]), Late(|| claude::told().contains("open and send")), Main),
         ("a draft on a card in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
-        ("what matters in the panel", || { theme("light"); with_window(|w| w.reader.close(None)); claude::begin(); }, Late(|| claude::told().contains("draft all") && claude::told().contains("or ask")), Main),
+        ("which model answers", || { theme("light"); claude::card(); }, Late(|| { let told = start::choose("nothing"); told.contains("opus") && told.contains("how hard") }), Main),
+        ("another model", || _ = start::choose("Opus"), Late(|| claude::taste(agent::Helper::Claude).model == "opus"), Main),
+        ("it thinks harder", || _ = start::choose("High"), Late(|| claude::taste(agent::Helper::Claude).effort == "high"), Main),
+        ("what matters in the panel", || { start::close(); theme("light"); with_window(|w| w.reader.close(None)); claude::begin(); }, Late(|| claude::told().contains("draft all") && claude::told().contains("or ask")), Main),
         ("what matters in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("mail in the dark", || { prefs::choose(|settings| settings.agents = false); side::toggle(Side::Claude); first_of("winter menu"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words() && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| clear::told().contains(words))), Main),

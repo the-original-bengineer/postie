@@ -49,6 +49,36 @@ pub enum Said {
     Wrong(String),
 }
 
+/// A model that the person can choose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    /// What its program calls it.
+    pub id: String,
+    pub name: String,
+    /// What it is good for, in a few words.
+    pub about: String,
+    /// How hard it can think, from the least on, out of `EFFORTS`.
+    pub efforts: Vec<String>,
+}
+
+/// How hard a model thinks, as both programs call it, and as the person reads it. What starts helpers of its own is not among them.
+pub const EFFORTS: [(&str, &str); 5] = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra"), ("max", "Max")];
+
+/// What the person has chosen for a helper. Whatever is empty its program chooses.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Taste {
+    pub model: String,
+    pub effort: String,
+}
+
+/// The families of Claude. Each name stands for the newest model of it, so this list does not grow old.
+pub fn models() -> Vec<Model> {
+    [
+        ("fable", "Fable", "The most capable. Can cost extra on some plans."), ("opus", "Opus", "For hard questions and careful drafts."),
+        ("sonnet", "Sonnet", "Quick and good for every day."), ("haiku", "Haiku", "The fastest, for small things."),
+    ].map(|(id, name, about)| Model { id: id.into(), name: name.into(), about: about.into(), efforts: EFFORTS.map(|one| one.0.into()).into() }).into()
+}
+
 /// One question.
 pub struct Question {
     /// Where Claude Code is.
@@ -60,6 +90,7 @@ pub struct Question {
     /// Goes on with this conversation.
     pub session: Option<String>,
     pub reach: Reach,
+    pub taste: Taste,
     pub text: String,
 }
 
@@ -229,6 +260,13 @@ fn words(question: &Question) -> Vec<String> {
         "--disallowedTools", "mcp__claude-artifacts__*", "--max-turns", "40",
     ].map(String::from).into();
     all.extend(["--allowedTools".into(), format!("{MAIL}*"), "--mcp-config".into(), server, "--system-prompt".into(), who("Claude")]);
+    let Taste { model, effort } = &question.taste;
+    if let Some(model) = models().into_iter().find(|one| one.id == *model) {
+        all.extend(["--model".into(), model.id]);
+    }
+    if EFFORTS.iter().any(|one| one.0 == effort) {
+        all.extend(["--effort".into(), effort.clone()]);
+    }
     if let Some(session) = &question.session {
         all.extend(["--resume".into(), session.clone()]);
     }

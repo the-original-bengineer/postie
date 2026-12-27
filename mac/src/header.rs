@@ -258,6 +258,11 @@ impl Header {
         self.ivars().strip.get().inspect(|strip| strip.place());
     }
 
+    /// The sky under it may have turned dark, or light.
+    pub fn tone(&self) {
+        self.ivars().strip.get().inspect(|strip| strip.tone());
+    }
+
     /// Everything looks different now.
     pub fn redress(&self) {
         self.ivars().strip.get().inspect(|strip| strip.redress());

@@ -438,16 +438,12 @@ impl Panes {
         crate::with_window(|w| w.header.place());
     }
 
-    /// Where what stands at the right of everything begins, as far as it is to be seen by now.
-    pub fn aside_edge(&self) -> Option<f64> {
-        self.aside.borrow().as_ref()?;
-        self.split().arrangedSubviews().lastObject().filter(|view| !view.isHidden()).map(|view| view.frame().origin.x)
-    }
-
     /// Lays what stands in the panes on sheets of their own, or edge to edge. In the look of paper that is the mail alone, and while nothing is open there is no sheet either.
     pub fn dress(&self) {
         let (paper, sheets) = (settings::is_paper(), settings::has_sheets());
-        let line = if sheets { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Line };
+        // What fills the window goes on behind the panel at the right, which floats on it in every look.
+        let floats = self.is_covered() && self.spreads.get();
+        let line = if sheets || floats { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Line };
         let inner = self.inner.get().map(|inner| inner.splitViewItems().to_vec()).unwrap_or_default();
         self.outer.splitViewItems().to_vec().iter().skip(1).chain(&inner).for_each(|item| item.setTitlebarSeparatorStyle(line));
         if self.is_covered() && self.spreads.get() && let Some(item) = self.outer.splitViewItems().to_vec().get(1) {
@@ -474,8 +470,8 @@ impl Panes {
         } else {
             lay(&list, None, false);
             lay(&mail, paper.then_some(Edges { left: if under { AROUND } else { 0.0 }, ..Edges::ALL }), open);
-            let others = [self.over.borrow().clone().filter(|_| !self.spreads.get()), self.aside.borrow().clone()];
-            others.iter().flatten().for_each(|one| lay(&one.view(), None, false));
+            self.over.borrow().iter().filter(|_| !self.spreads.get()).for_each(|over| lay(&over.view(), None, false));
+            self.aside.borrow().iter().for_each(|aside| lay(&aside.view(), floats.then_some(Edges { left: 0.0, ..Edges::ALL }), floats));
         }
         // The first row does not touch the round corners of its sheet.
         let ground = &self.list.1;

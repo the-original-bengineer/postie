@@ -59,7 +59,7 @@ pub struct Shape {
 }
 
 /// The same numbers every time, that look like chance.
-fn chance(n: usize, salt: f64) -> f64 {
+pub fn chance(n: usize, salt: f64) -> f64 {
     let value = ((n + 1) as f64 * 127.1 + salt * 311.7).sin() * 43_758.545_3;
     value - value.floor()
 }

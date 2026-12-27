@@ -4,7 +4,7 @@ use std::cell::RefCell;
 
 use agenda::{Event, day};
 use agent::Helper;
-use agent::claude::{LEARN, SignIn};
+use agent::claude::{EFFORTS, LEARN, SignIn, Taste};
 use agent::promises::Promise;
 use dispatch2::DispatchQueue;
 use engine::firms;
@@ -25,7 +25,9 @@ use crate::{agents, brief, claude, client, faces, missed, paper, planner, settin
 
 const LEFT: f64 = 16.0;
 /// The card with the account.
-const CARD: f64 = 296.0;
+const CARD: f64 = 316.0;
+/// So many models can be chosen there. Older ones are left out.
+const MODELS: usize = 5;
 /// The cards of the page: how far they are from its edges, how round they are, and the air inside.
 const SIDE: f64 = 14.0;
 const ROUND: f64 = 18.0;
@@ -198,6 +200,27 @@ impl Lines<'_> {
         let button = Button::new(mtm, rect(LEFT, self.y, self.wide - 2.0 * LEFT, 32.0), None, words, "", if is_main { Style::Full } else { Style::Framed }, false, move || DispatchQueue::main().exec_async(act));
         self.form.add(&button);
         self.y += 40.0;
+    }
+
+    /// A model that can be chosen, with what it is good for. The one that is has a tick.
+    fn model(&mut self, name: &str, about: &str, is_on: bool, helper: Helper, id: &str, effort: &str) {
+        let area = rect(LEFT - 8.0, self.y, self.wide - 2.0 * (LEFT - 8.0), 40.0);
+        self.form.known(name, area);
+        let new = Taste { model: id.into(), effort: effort.into() };
+        self.form.hit(area, 10.0, move || {
+            let new = new.clone();
+            later(move || claude::choose(helper, new));
+        });
+        let (name, about) = (name.to_string(), about.to_string());
+        self.form.paint(area, move |pen, t, area| {
+            let (x, y, wide) = (area.origin.x + 8.0, area.origin.y, area.size.width - 44.0);
+            pen.text(if is_on { &t.chosen } else { &t.side }, &t.text, &name, x, y + 4.0, 17.0, wide);
+            pen.text(&t.time, &t.grey, &about, x, y + 20.0, 16.0, wide);
+            if is_on {
+                pen.icon(&t.icons.check, area.origin.x + area.size.width - 25.0, y + 12.0, 16.0, &t.accent);
+            }
+        });
+        self.y += 41.0;
     }
 
     /// The ground of a card from here on, so high. What stands on it is put there afterwards.
@@ -552,16 +575,87 @@ pub fn line(how: How, who: &SignIn, model: &str) -> String {
 
 thread_local! {
     /// The card stays until the next one, because its button may still be at work when it closes.
-    static OPEN: RefCell<Option<Retained<NSPopover>>> = const { RefCell::new(None) };
+    static OPEN: RefCell<Option<(Retained<NSPopover>, Retained<Page>, Helper)>> = const { RefCell::new(None) };
 }
 
-/// With which account and which model this helper works, and how to change that.
-pub fn account(area: CGRect, of: &NSView, helper: Helper, who: &SignIn, model: &str) {
+/// Which model answers, how hard it thinks, and with which account all that works.
+pub fn account(area: CGRect, of: &NSView, helper: Helper) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let ((program, command), name) = (helper.program(), helper.name());
     let page = Page::new(mtm, CARD);
-    let mut lines = Lines { form: Form::new(&page), y: 16.0, wide: CARD };
-    match who {
+    let high = fill_account(&page, helper);
+    let keeper = NSViewController::new(mtm);
+    keeper.setView(&page);
+    let popover = NSPopover::new(mtm);
+    popover.setBehavior(NSPopoverBehavior::Transient);
+    popover.setContentSize(NSSize::new(CARD, high));
+    popover.setContentViewController(Some(&keeper));
+    popover.showRelativeToRect_ofView_preferredEdge(area, of, NSRectEdge::MaxY);
+    OPEN.set(Some((popover, page, helper)));
+}
+
+/// Something on the card is another one now, if it is open.
+pub fn account_again() {
+    let open = OPEN.with_borrow(Clone::clone);
+    if let Some((popover, page, helper)) = open.filter(|(popover, ..)| popover.isShown()) {
+        popover.setContentSize(NSSize::new(CARD, fill_account(&page, helper)));
+    }
+}
+
+/// Trial only: a click where these words stand on the card, if they do, and what it says.
+pub fn choose(words: &str) -> String {
+    OPEN.with_borrow(Clone::clone).map(|(_, page, _)| {
+        page.choose(words);
+        page.words()
+    }).unwrap_or_default()
+}
+
+fn fill_account(page: &Page, helper: Helper) -> f64 {
+    let (mtm, (program, command), name) = (page.mtm(), helper.program(), helper.name());
+    let ((who, answered, models), taste) = (claude::known(helper), claude::taste(helper));
+    page.clear();
+    page.on_escape(close);
+    page.in_card();
+    let mut lines = Lines { form: Form::new(page), y: 14.0, wide: CARD };
+    lines.say("Model", |t| &t.tag, |t| &t.grey, 18.0);
+    lines.y += 2.0;
+    match &models {
+        None => lines.note(&format!("Asking {program} which ones you have\u{2026}")),
+        Some(all) if all.is_empty() => lines.note(&format!("{program} did not say which ones you have. It takes the best one by itself.")),
+        Some(all) => {
+            let chosen = all.iter().find(|one| one.id == taste.model);
+            let by_itself = match (chosen, helper, all.first()) {
+                (None, ..) if !answered.is_empty() => format!("Now {answered}"),
+                (_, Helper::ChatGpt, Some(best)) => format!("The newest one, now {}", best.name),
+                _ => format!("What {program} takes for your plan"),
+            };
+            lines.model("Automatic", &by_itself, chosen.is_none(), helper, "", &taste.effort);
+            // Codex lists the older ones between the others, and says so in the first word about them. The chosen one is always there.
+            let (old, new): (Vec<_>, Vec<_>) = all.iter().partition(|one| one.about.starts_with("Legacy") || one.about.starts_with("Previous"));
+            for (_, one) in new.into_iter().chain(old).enumerate().filter(|(n, one)| *n < MODELS || chosen == Some(*one)) {
+                let effort = if one.efforts.contains(&taste.effort) { &*taste.effort } else { "" };
+                lines.model(&one.name, &one.about, chosen == Some(one), helper, &one.id, effort);
+            }
+            let can: Vec<&str> = match chosen.or(all.first()) { Some(one) => one.efforts.iter().map(|one| &**one).collect(), None => vec![] };
+            if !can.is_empty() {
+                lines.y += 10.0;
+                lines.say("How hard it thinks", |t| &t.tag, |t| &t.grey, 18.0);
+                lines.y += 5.0;
+                let pills = [("", "Automatic")].into_iter().chain(EFFORTS.into_iter().filter(|(id, _)| can.contains(id))).map(|(id, words)| -> (String, bool, Act) {
+                    let model = taste.model.clone();
+                    (words.into(), taste.effort == id, Box::new(move || {
+                        let new = Taste { model: model.clone(), effort: id.into() };
+                        later(move || claude::choose(helper, new));
+                    }))
+                }).collect();
+                lines.y += lines.pills(pills, (LEFT, lines.y, CARD - 2.0 * LEFT)) + 8.0;
+                lines.note("More thinking makes better answers. It takes longer and uses more of your plan.");
+            }
+        }
+    }
+    lines.y += 4.0;
+    lines.form.paint(rect(LEFT, lines.y, CARD - 2.0 * LEFT, 1.0), |pen, t, area| pen.fill(area, &t.line));
+    lines.y += 13.0;
+    match &who {
         SignIn::Connected { method, email, plan, organisation } => {
             lines.say(if email.is_empty() { method } else { email }, |t| &t.said, |t| &t.text, 20.0);
             let plan = if plan.is_empty() { String::new() } else { format!("{plan} plan") };
@@ -577,32 +671,18 @@ pub fn account(area: CGRect, of: &NSView, helper: Helper, who: &SignIn, model: &
         SignIn::SignedOut => lines.say("Not signed in", |t| &t.said, |t| &t.text, 20.0),
         SignIn::Unknown => lines.say(&format!("{program} does not say who is signed in"), |t| &t.said, |t| &t.text, 20.0),
     }
-    lines.y += 12.0;
-    lines.say("Model", |t| &t.tag, |t| &t.grey, 18.0);
-    lines.say(if model.is_empty() { "You see it here after the first answer" } else { model }, |t| &t.side, |t| &t.text, 18.0);
-    lines.y += 12.0;
-    lines.note(&format!(
-        "Mailwoot asks {program} on this Mac, and this is the account there. It has nothing to do with your mail accounts. To use another one, run {command} in Terminal. What {name} reads goes to {}.",
-        helper.maker(),
-    ));
+    lines.y += 8.0;
+    lines.note(&format!("This is the account of {program} on this Mac. To use another one, run {command} in Terminal. What {name} reads goes to {}.", helper.maker()));
     lines.y += 2.0;
     lines.button(mtm, "Copy Command", false, match helper { Helper::Claude => || copy(Helper::Claude), Helper::ChatGpt => || copy(Helper::ChatGpt) });
     let high = lines.y + 8.0;
     page.setFrameSize(NSSize::new(CARD, high));
-    page.on_escape(close);
-    page.in_card();
-    let keeper = NSViewController::new(mtm);
-    keeper.setView(&page);
-    let popover = NSPopover::new(mtm);
-    popover.setBehavior(NSPopoverBehavior::Transient);
-    popover.setContentSize(NSSize::new(CARD, high));
-    popover.setContentViewController(Some(&keeper));
-    popover.showRelativeToRect_ofView_preferredEdge(area, of, NSRectEdge::MaxY);
-    OPEN.set(Some(popover));
+    page.setNeedsDisplay(true);
+    high
 }
 
 pub fn close() {
-    OPEN.with_borrow(|open| if let Some(open) = open { open.close() });
+    OPEN.with_borrow(|open| if let Some((open, ..)) = open { open.close() });
 }
 
 /// The card for a draft that the helper has written: whom it goes to, what it says, and what can be done with it. Gives how high it is.

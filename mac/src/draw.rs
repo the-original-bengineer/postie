@@ -158,6 +158,8 @@ impl PartialEq for Worn {
 
 thread_local! {
     static THEME: RefCell<Arc<Theme>> = RefCell::new(Arc::new(Theme::new(false, false, false)));
+    /// The dark one for a light window, once something has asked for it.
+    static NIGHT: RefCell<Option<Arc<Theme>>> = const { RefCell::new(None) };
     /// Something could not be drawn, because only the window's thread may ask macOS for it.
     static MISSED: Cell<bool> = const { Cell::new(false) };
 }
@@ -177,8 +179,21 @@ pub fn dress(dark: bool, adapts: bool, paper: bool) -> bool {
     let other = themed(|t| (t.dark, t.adapts, t.paper, t.look) != (dark, adapts, paper, look(dark)));
     if other {
         THEME.set(Arc::new(Theme::new(dark, adapts, paper)));
+        NIGHT.take();
     }
     other
+}
+
+/// Draws for what lies on a dark sky, also while the window is a light one.
+pub fn at_night<R>(f: impl FnOnce() -> R) -> R {
+    let theme = THEME.with_borrow(Arc::clone);
+    if theme.dark {
+        return f();
+    }
+    THEME.set(NIGHT.with_borrow_mut(|night| night.get_or_insert_with(|| Arc::new(Theme::new(true, false, false))).clone()));
+    let out = f();
+    THEME.set(theme);
+    out
 }
 
 /// Draws for paper, which is white whatever the window looks like.

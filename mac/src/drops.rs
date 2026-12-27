@@ -5,11 +5,13 @@ use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSGlassEffectContainerView, NSGlassEffectView, NSView};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSColor, NSGlassEffectContainerView, NSGlassEffectView, NSView};
+use objc2_core_foundation::CGSize;
+use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSSize};
-use objc2_quartz_core::{CADisplayLink, CATransaction};
+use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
 
-use crate::draw::rect;
+use crate::draw::{native, rect, rgb, themed};
 use crate::touch::is_still;
 
 /// Drops that are nearer than this run together, and two that lie beside each other are a little further apart.
@@ -22,16 +24,16 @@ const UNDER: f64 = -22.0;
 
 /// A number on its way to another one.
 #[derive(Clone, Copy)]
-struct Spring {
-    now: f64,
-    to: f64,
+pub struct Spring {
+    pub now: f64,
+    pub to: f64,
     speed: f64,
     pull: f64,
     brake: f64,
 }
 
 impl Spring {
-    const fn new(now: f64, pull: f64, brake: f64) -> Self {
+    pub const fn new(now: f64, pull: f64, brake: f64) -> Self {
         Self { now, to: now, speed: 0.0, pull, brake }
     }
 
@@ -39,12 +41,12 @@ impl Spring {
         (self.now, self.to, self.speed) = (at, at, 0.0);
     }
 
-    fn step(&mut self, seconds: f64) {
+    pub fn step(&mut self, seconds: f64) {
         self.speed += ((self.to - self.now) * self.pull - self.speed * self.brake) * seconds;
         self.now += self.speed * seconds;
     }
 
-    fn rests(&self) -> bool {
+    pub fn rests(&self) -> bool {
         (self.to - self.now).abs() < 0.05 && self.speed.abs() < 0.4
     }
 }
@@ -98,6 +100,11 @@ struct Rest {
     has_button: bool,
 }
 
+/// What colours the glass, so that it is seen on a white page too: the one with the words has a little of the sky, and the button all of the accent colour. Under both lies a soft blue shade.
+const SKY: (u32, f64) = (0x3f74ff, 0.12);
+const PRESS: f64 = 0.92;
+const SHADE: (u32, f32, f64, f64) = (0x2b3a8f, 0.24, 11.0, -5.0);
+
 /// A piece of glass with something in its middle that keeps its size.
 struct Piece {
     glass: Retained<NSGlassEffectView>,
@@ -137,6 +144,8 @@ impl Piece {
 #[derive(Default)]
 pub struct State {
     pieces: OnceCell<[Piece; 3]>,
+    /// Under the words and the button.
+    shades: OnceCell<[Retained<CALayer>; 2]>,
     /// Lies under the lower edge, so that a drop seems to come out of it and to run back into it.
     edge: OnceCell<Retained<NSGlassEffectView>>,
     springs: RefCell<Springs>,
@@ -174,6 +183,19 @@ impl Drops {
         let area = rect(0.0, 0.0, size.width, size.height);
         // SAFETY: the usual way to make a view.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: area] };
+        let under = NSView::initWithFrame(NSView::alloc(mtm), area);
+        under.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+        under.setWantsLayer(true);
+        let shades = [CALayer::new(), CALayer::new()];
+        for shade in &shades {
+            shade.setShadowColor(Some(&rgb(SHADE.0)));
+            shade.setShadowOpacity(SHADE.1);
+            shade.setShadowRadius(SHADE.2);
+            shade.setShadowOffset(CGSize::new(0.0, SHADE.3));
+            under.layer().inspect(|layer| layer.addSublayer(shade));
+        }
+        this.addSubview(&under);
+        this.ivars().shades.set(shades).ok();
         let whole = NSGlassEffectContainerView::initWithFrame(NSGlassEffectContainerView::alloc(mtm), area);
         whole.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
         whole.setSpacing(NEAR);
@@ -181,6 +203,9 @@ impl Drops {
         ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
         let (pieces, edge) = ([Piece::new(mtm), Piece::new(mtm), Piece::new(mtm)], NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), rect(0.0, 0.0, 2.0, 2.0)));
         edge.setCornerRadius(12.0);
+        let (sky, press) = (tinted(SKY.0, SKY.1), tinted(themed(|t| t.accent_hex), PRESS));
+        [&pieces[0].glass, &pieces[2].glass, &edge].into_iter().for_each(|glass| glass.setTintColor(Some(&sky)));
+        pieces[1].glass.setTintColor(Some(&press));
         ground.addSubview(&edge);
         pieces.iter().for_each(|piece| ground.addSubview(&piece.glass));
         whole.setContentView(Some(&ground));
@@ -204,6 +229,13 @@ impl Drops {
         // Under the drop that is nearest to it.
         let x = if springs.next.wide.now < 2.0 { springs.words.x.now } else { springs.next.x.now };
         edge.setFrame(rect(middle + x - 26.0, -26.0, 52.0, 24.0));
+        for (shade, drop) in state.shades.get().into_iter().flatten().zip([&springs.words, &springs.button]) {
+            let (wide, high) = (drop.wide.now.max(1.0), drop.high.now.max(1.0));
+            let round = wide.min(high).min(ROUND);
+            // SAFETY: a null transform means none, and the corners are never rounder than half of the area.
+            let path = unsafe { CGPath::with_rounded_rect(rect(middle + drop.x.now - wide, drop.y.now - high, 2.0 * wide, 2.0 * high), round, round, std::ptr::null()) };
+            shade.setShadowPath(Some(&path));
+        }
         CATransaction::commit();
     }
 
@@ -372,6 +404,10 @@ impl Drops {
             link.invalidate();
         }
     }
+}
+
+fn tinted(hex: u32, much: f64) -> Retained<NSColor> {
+    native(hex).colorWithAlphaComponent(much)
 }
 
 #[cfg(test)]

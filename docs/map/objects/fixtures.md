@@ -10,7 +10,7 @@ entity: sample/src/lib.rs
 
 # Invented mail and provider fixtures
 
-Reviewed: 483c95e988b1f8db
+Reviewed: 854aceaf7c2cfee3
 Sources: `sample/src/lib.rs`, `trial/src/main.rs`, `agent/tests/whole.rs`, `agenda/tests/whole.rs`
 
 Postie tests mail, calendar and assistant behaviour with different substitutes.

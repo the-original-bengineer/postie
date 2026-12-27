@@ -36,7 +36,7 @@ use crate::mails::{Last, Place, START, Told};
 use crate::marks::{self, About, Is};
 use crate::sky::{Heaven, SUN, Shape, changed, colour, glint, radial};
 use crate::touch::{come, fade, is_still, slide};
-use crate::{Window, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
+use crate::{Window, air, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
 
 /// Around the words on the sky, and around the sheet of glass.
 const LEFT: f64 = 40.0;
@@ -382,6 +382,13 @@ pub fn is_shown() -> bool {
     SHOWN.get()
 }
 
+/// The sky of the brief is there, and so dark that only light signs are seen on it.
+pub fn is_night() -> bool {
+    let mut is_pale = false;
+    with_board(|board| is_pale = board.ivars().sky.get().is_pale);
+    is_shown() && is_pale
+}
+
 fn with_board(f: impl FnOnce(&Board)) {
     let board = BOARD.with(|board| board.get().map(|(_, board)| board.clone()));
     if let Some(board) = board {
@@ -471,6 +478,7 @@ pub fn hide(w: &Window) {
     let mut of_mail: Vec<&NSView> = vec![&w.reader.scroll];
     of_mail.extend(page.as_deref());
     w.panes.cover(None, &of_mail);
+    air::back();
     w.header.weather(None);
     w.header.place();
     w.window.makeFirstResponder(Some(&w.list));
@@ -1134,6 +1142,15 @@ impl Board {
         }
         self.paint(0.0);
         self.cursors();
+        self.beside();
+    }
+
+    /// The sky goes on behind the panel at the right, where there is one, so both stand on the same ground.
+    fn beside(&self) {
+        let way = self.ivars().way.get();
+        if is_shown() && crate::side::is_there() {
+            air::beside(&self.ivars().sky.get(), self.bounds().size.height, way.foot);
+        }
     }
 
     /// Shows the moment at which the sun stands.
@@ -1143,12 +1160,15 @@ impl Board {
         let time = self.time();
         let sky = sky_at(time);
         let air = sky.air;
-        state.sky.set(sky);
+        if state.sky.replace(sky).is_pale != sky.is_pale && is_shown() {
+            with_window(|w| w.header.tone());
+        }
         let (x, y) = self.sun_at();
         heaven.show(&sky, (x, y), seconds);
         if air.thunder > 0.02 && !state.glints.replace(true) {
             glint(&sheet.storm);
         }
+        self.beside();
         sheet.shine(&sky, x - sheet.glass.frame().origin.x, seconds);
         disc.setFrameOrigin(NSPoint::new(x - SUN / 2.0, y - SUN / 2.0));
         disc.setNeedsDisplay(true);

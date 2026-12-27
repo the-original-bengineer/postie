@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ONLY;
-use crate::claude::{self, Question, Said, SignIn, Stop, command};
+use crate::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste, command};
 
 const NAME: &str = "ChatGPT";
 const SERVER: &str = "mailwoot";
@@ -69,30 +69,55 @@ fn switched_on(list: &str) -> Option<Vec<String>> {
     has_commands.then_some(on)
 }
 
-/// The best model that the person has, described as one that has no tools. Its name for Codex, the one for the person, and the description.
-fn bare(models: &str) -> Option<(String, String, String)> {
-    let all: Value = serde_json::from_str(models).ok()?;
-    let listed = all["models"].as_array()?.iter().filter(|one| one["visibility"] == "list" && one["slug"].is_string());
-    let mut model = listed.min_by_key(|one| one["priority"].as_i64().unwrap_or(i64::MAX))?.clone();
-    let slug = model["slug"].as_str()?.to_string();
-    let name = model["display_name"].as_str().unwrap_or(&slug).to_string();
-    let about = model.as_object_mut()?;
-    for (key, value) in [
-        ("shell_type", json!("disabled")), ("apply_patch_tool_type", Value::Null), ("experimental_supported_tools", json!([])), ("supports_search_tool", json!(false)), ("input_modalities", json!(["text"])),
-    ] {
-        about.insert(key.into(), value);
-    }
-    about.retain(|key, _| !key.starts_with("multi_agent"));
-    Some((slug, name, json!({ "models": [model] }).to_string()))
+/// A model as the person sees it, and its description for Codex, in which it has no tools.
+#[derive(Clone)]
+struct Bare {
+    model: Model,
+    card: String,
 }
 
-/// What holds for the next questions: what to switch off, and the model.
+/// The models that the person has, the best one first.
+fn bare(models: &str) -> Vec<Bare> {
+    let Ok(all) = serde_json::from_str::<Value>(models) else { return vec![] };
+    let mut listed: Vec<&Value> = all["models"].as_array().into_iter().flatten().filter(|one| one["visibility"] == "list" && one["slug"].is_string()).collect();
+    listed.sort_by_key(|one| one["priority"].as_i64().unwrap_or(i64::MAX));
+    listed.into_iter().filter_map(|one| {
+        let mut card = one.clone();
+        let id = one["slug"].as_str()?.to_string();
+        let can: Vec<&str> = one["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|level| level["effort"].as_str()).collect();
+        let about = card.as_object_mut()?;
+        for (key, value) in [
+            ("shell_type", json!("disabled")), ("apply_patch_tool_type", Value::Null), ("experimental_supported_tools", json!([])), ("supports_search_tool", json!(false)), ("input_modalities", json!(["text"])),
+        ] {
+            about.insert(key.into(), value);
+        }
+        about.retain(|key, _| !key.starts_with("multi_agent"));
+        let model = Model {
+            name: one["display_name"].as_str().unwrap_or(&id).into(), about: claude::shown(&one["description"]), id,
+            efforts: EFFORTS.iter().filter(|(effort, _)| can.contains(effort)).map(|(effort, _)| (*effort).into()).collect(),
+        };
+        Some(Bare { model, card: json!({ "models": [card] }).to_string() })
+    }).collect()
+}
+
+pub fn models(program: &Path) -> Vec<Model> {
+    hold(program).map(|held| held.models.into_iter().map(|one| one.model).collect()).unwrap_or_default()
+}
+
+/// What holds for the next questions: what to switch off, and the models.
 #[derive(Clone)]
 struct Held {
     program: PathBuf,
     since: Instant,
     off: Vec<String>,
-    model: (String, String, String),
+    models: Vec<Bare>,
+}
+
+impl Held {
+    /// The model that the person has chosen, or the best one when they have chosen none or it is gone.
+    fn model(&self, taste: &Taste) -> Option<&Bare> {
+        self.models.iter().find(|one| one.model.id == taste.model).or(self.models.first())
+    }
 }
 
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
@@ -104,14 +129,14 @@ fn hold(program: &Path) -> Result<Held, String> {
     }
     let off = told(program, &["features", "list"], Duration::from_secs(20)).and_then(|list| switched_on(&list)).ok_or(OLD)?;
     let models = told(program, &["debug", "models"], Duration::from_secs(20)).or_else(|| told(program, &["debug", "models", "--bundled"], Duration::from_secs(20)));
-    let model = models.and_then(|models| bare(&models)).ok_or(OLD)?;
-    let new = Held { program: program.into(), since: Instant::now(), off, model };
+    let models = models.map(|models| bare(&models)).filter(|all| !all.is_empty()).ok_or(OLD)?;
+    let new = Held { program: program.into(), since: Instant::now(), off, models };
     *held = Some(new.clone());
     Ok(new)
 }
 
 /// The words behind `codex`. The question itself goes in through its standard input, where no other program sees it.
-fn words(question: &Question, held: &Held, who: &Path, models: &Path) -> Vec<String> {
+fn words(question: &Question, off: &[String], model: &Model, who: &Path, models: &Path) -> Vec<String> {
     let mut app = question.app.1.clone();
     app.extend(question.reach.name().into_iter().flat_map(|name| [ONLY.into(), name.into()]));
     // A string of JSON is one of TOML as well.
@@ -120,7 +145,7 @@ fn words(question: &Question, held: &Held, who: &Path, models: &Path) -> Vec<Str
     if question.session.is_some() {
         all.push("resume".into());
     }
-    all.extend(["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--web-search", "disabled", "--model", &held.model.0].map(String::from));
+    all.extend(["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--web-search", "disabled", "--model", &model.id].map(String::from));
     for setting in [
         "approval_policy=\"never\"".to_string(), "sandbox_mode=\"read-only\"".into(), "project_doc_max_bytes=0".into(), "skills.include_instructions=false".into(), "include_permissions_instructions=false".into(),
         "include_environment_context=false".into(), format!("model_instructions_file={}", text(&who.display())), format!("model_catalog_json={}", text(&models.display())),
@@ -128,7 +153,10 @@ fn words(question: &Question, held: &Held, who: &Path, models: &Path) -> Vec<Str
     ] {
         all.extend(["--config".into(), setting]);
     }
-    all.extend(held.off.iter().flat_map(|name| ["--disable".into(), name.clone()]));
+    if model.efforts.contains(&question.taste.effort) {
+        all.extend(["--config".into(), format!("model_reasoning_effort={}", text(&question.taste.effort))]);
+    }
+    all.extend(off.iter().flat_map(|name| ["--disable".into(), name.clone()]));
     if let Some(session) = &question.session {
         all.push(session.clone());
     }
@@ -144,12 +172,13 @@ pub fn ask(question: &Question, stop: &Stop, mut say: impl FnMut(Said)) {
             Ok(held) => held,
             Err(why) => return Ok(Some(why)),
         };
+        let Some(Bare { model, card }) = held.model(&question.taste) else { return Ok(Some(OLD.into())) };
         let (who, models) = (question.at.join("who.md"), question.at.join("models.json"));
         std::fs::write(&who, format!("{} Notes about code, repositories or other tools that come along with a question do not belong here.", claude::who(NAME)))?;
-        std::fs::write(&models, &held.model.2)?;
+        std::fs::write(&models, card)?;
         let mut start = command(&question.program);
-        start.args(words(question, &held, &who, &models));
-        let mut reads = Reads { model: held.model.1, ..Reads::default() };
+        start.args(words(question, &held.off, model, &who, &models));
+        let mut reads = Reads { model: model.name.clone(), ..Reads::default() };
         let how = claude::hear(start, NAME, question, stop, &mut |line| reads.line(line), say)?;
         Ok(how.map(|why| {
             // It may be another version by now, with another list.
@@ -274,22 +303,29 @@ mod tests {
             { "slug": "gpt-old", "display_name": "GPT Old", "visibility": "list", "priority": 9 },
             { "slug": "gpt-secret", "visibility": "hide", "priority": 0 },
             { "slug": "gpt-new", "display_name": "GPT New", "visibility": "list", "priority": 1, "shell_type": "unified_exec", "apply_patch_tool_type": "freeform", "tool_mode": "code_mode_only", "multi_agent_version": "v2",
-              "multi_agent_reasoning_effort": "xhigh", "experimental_supported_tools": ["clock"], "supports_search_tool": true, "input_modalities": ["text", "image"], "context_window": 5 },
+              "multi_agent_reasoning_effort": "xhigh", "experimental_supported_tools": ["clock"], "supports_search_tool": true, "input_modalities": ["text", "image"], "context_window": 5,
+              "description": "Quick.", "supported_reasoning_levels": [{ "effort": "high" }, { "effort": "low" }, { "effort": "ultra" }] },
         ] });
-        let (slug, name, about) = bare(&models.to_string()).unwrap();
-        assert_eq!((&*slug, &*name), ("gpt-new", "GPT New"));
-        assert_eq!(serde_json::from_str::<Value>(&about).unwrap(), json!({ "models": [{
+        let all = bare(&models.to_string());
+        // The best one first, and no other than those that Codex offers itself. What starts helpers of its own is nothing to choose.
+        assert_eq!(all.iter().map(|one| &*one.model.name).collect::<Vec<_>>(), ["GPT New", "GPT Old"]);
+        assert_eq!(all[0].model, Model { id: "gpt-new".into(), name: "GPT New".into(), about: "Quick.".into(), efforts: vec!["low".into(), "high".into()] });
+        assert_eq!(serde_json::from_str::<Value>(&all[0].card).unwrap(), json!({ "models": [{
             "slug": "gpt-new", "display_name": "GPT New", "visibility": "list", "priority": 1, "shell_type": "disabled", "apply_patch_tool_type": null, "tool_mode": "code_mode_only",
             "experimental_supported_tools": [], "supports_search_tool": false, "input_modalities": ["text"], "context_window": 5,
+            "description": "Quick.", "supported_reasoning_levels": [{ "effort": "high" }, { "effort": "low" }, { "effort": "ultra" }],
         }] }));
-        assert!(bare("").is_none() && bare(r#"{"models":[]}"#).is_none());
+        assert!(bare("").is_empty() && bare(r#"{"models":[]}"#).is_empty());
+        let held = Held { program: "/codex".into(), since: Instant::now(), off: vec![], models: all };
+        let taken = |id: &str| held.model(&Taste { model: id.into(), ..Taste::default() }).unwrap().model.id.clone();
+        assert_eq!([taken(""), taken("gpt-old"), taken("gpt-secret"), taken("gone")], ["gpt-new", "gpt-old", "gpt-new", "gpt-new"]);
     }
 
     #[test]
     fn gives_it_the_mail_and_nothing_else() {
-        let held = Held { program: "/codex".into(), since: Instant::now(), off: vec!["shell_tool".into(), "hooks".into()], model: ("gpt-new".into(), String::new(), String::new()) };
-        let mut question = Question { program: "/codex".into(), at: "/at".into(), app: ("/My \"App\"/email".into(), vec!["--agent".into()]), session: None, reach: Reach::Sort, text: "secret question".into() };
-        let all = words(&question, &held, Path::new("/at/who.md"), Path::new("/at/models.json"));
+        let (off, model) = (["shell_tool".to_string(), "hooks".into()], Model { id: "gpt-new".into(), name: String::new(), about: String::new(), efforts: vec!["low".into(), "high".into()] });
+        let mut question = Question { program: "/codex".into(), at: "/at".into(), app: ("/My \"App\"/email".into(), vec!["--agent".into()]), session: None, reach: Reach::Sort, taste: Taste::default(), text: "secret question".into() };
+        let all = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
         assert_eq!(all[..10], ["exec", "--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--web-search", "disabled", "--model", "gpt-new", "--config"]);
         assert!(["approval_policy=\"never\"", "sandbox_mode=\"read-only\"", "model_catalog_json=\"/at/models.json\"", "model_instructions_file=\"/at/who.md\""].iter().all(|one| all.iter().any(|word| word == one)));
         let server = all.iter().find(|word| word.starts_with("mcp_servers.")).unwrap();
@@ -298,10 +334,16 @@ mod tests {
         // The question is in no list of programs that others can read.
         assert!(!all.iter().any(|word| word.contains("secret")));
         question.session = Some("t-1".into());
-        let again = words(&question, &held, Path::new("/at/who.md"), Path::new("/at/models.json"));
+        let again = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
         assert_eq!((&*again[1], &again[again.len() - 2..]), ("resume", &["t-1".to_string(), "-".into()][..]));
         // Whatever holds for the first question holds for the next one.
         assert_eq!(again.len(), all.len() + 2);
+        // How hard it thinks is said only where the model knows that.
+        let with = |effort: &str| {
+            let question = Question { taste: Taste { effort: effort.into(), ..Taste::default() }, session: None, app: question.app.clone(), program: "/codex".into(), at: "/at".into(), reach: Reach::Sort, text: String::new() };
+            words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json")).into_iter().filter(|word| word.starts_with("model_reasoning")).collect::<Vec<_>>()
+        };
+        assert_eq!((with("high"), with("max"), with("")), (vec!["model_reasoning_effort=\"high\"".to_string()], vec![], vec![]));
     }
 
     fn read(lines: &[Value]) -> Vec<Said> {

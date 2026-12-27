@@ -52,6 +52,9 @@ define_class!(
             themed(|t| {
                 let (words, room, sign, on_glass) = self.ivars();
                 let ink = if *on_glass { &t.text } else { &t.white };
+                if *on_glass {
+                    crate::spark::wash(&pen, area, HIGH / 2.0, if t.dark { 0.2 } else { 0.24 });
+                }
                 if !on_glass {
                     // The colour of text may let a little through, so there is a whole ground under it.
                     pen.round(area, HIGH / 2.0, &t.white);
@@ -203,7 +206,7 @@ fn pour(mtm: MainThreadMarker, sign: Sign, text: &str, back: Option<Back>, secon
     let turn = TURN.get();
     crate::with_front_window(|window| {
         let around = window.frame();
-        let button = back.as_ref().map(|(name, _)| Button::new(mtm, rect(0.0, 0.0, 10.0, 44.0), None, name, "", Style::Main, false, press));
+        let button = back.as_ref().map(|(name, _)| Button::new(mtm, rect(0.0, 0.0, 10.0, 44.0), None, name, "", Style::Drop, false, press));
         let beside = button.as_ref().map_or(0.0, |button| button.room() + 12.0);
         if let Some(button) = &button {
             button.setFrame(rect(0.0, 0.0, beside, 44.0));

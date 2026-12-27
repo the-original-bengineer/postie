@@ -129,6 +129,11 @@ impl Helper {
         match self { Self::Claude => claude::sign_in(program), Self::ChatGpt => codex::sign_in(program) }
     }
 
+    /// The models that the person can choose from here, the best one first. That of Codex takes a moment.
+    pub fn models(self, program: &std::path::Path) -> Vec<claude::Model> {
+        match self { Self::Claude => claude::models(), Self::ChatGpt => codex::models(program) }
+    }
+
     pub fn ask(self, question: &claude::Question, stop: &claude::Stop, say: impl FnMut(claude::Said)) {
         match self { Self::Claude => claude::ask(question, stop, say), Self::ChatGpt => codex::ask(question, stop, say) }
     }

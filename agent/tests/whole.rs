@@ -740,7 +740,7 @@ fn stand_in(trial: &Trial, does: &str) -> Question {
     let program = trial.app.dir.join(format!("claude-{}", trial.app.count.fetch_add(1, Ordering::Relaxed)));
     std::fs::write(&program, format!("#!/bin/sh\n{does}\n")).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Question { program, at: trial.app.dir.join("claude"), app: ("/app".into(), vec!["--agent".into()]), session: None, reach: Reach::All, text: "What needs me?".into() }
+    Question { program, at: trial.app.dir.join("claude"), app: ("/app".into(), vec!["--agent".into()]), session: None, reach: Reach::All, taste: Default::default(), text: "What needs me?".into() }
 }
 
 #[test]

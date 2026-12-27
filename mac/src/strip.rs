@@ -1,6 +1,7 @@
 //! The toolbar of the window with the list, drawn by ourselves in the title bar of macOS. The toolbar of macOS stays there without anything in it,
 //! for the height and the red, yellow and green button. With its own buttons and search field it takes 8.5 MB and 0.06 s of each start.
 use std::cell::{Cell, OnceCell, RefCell};
+use std::time::Instant;
 
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::ProtocolObject;
@@ -9,20 +10,25 @@ use objc2_app_kit::{
     NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSEvent, NSFocusRingType, NSFont, NSGlassEffectContainerView, NSGlassEffectView, NSSplitView, NSSplitViewDidResizeSubviewsNotification, NSTextField, NSView,
     NSWindow, NSWindowButton, NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
-use objc2_quartz_core::{CALayer, CATransaction};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
+use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
 
 use crate::button::{Button, Pick, Style};
-use crate::draw::{Pen, rect, themed};
+use crate::draw::{Pen, at_night, native, rect, themed};
+use crate::drops::Spring;
 use crate::glass;
 use crate::header::{Do, Header};
 use crate::panes;
 use crate::settings;
-use crate::touch::fade;
+use crate::touch::is_still;
 
 /// A button and the capsule that it shares with its neighbours are so high, and a button is so wide.
 const HIGH: f64 = 36.0;
 const EACH: f64 = 38.0;
+/// The glass on a dark sky.
+const NIGHT: (u32, f64) = (0x16_153a, 0.5);
+/// The button on the sidebar is smaller on each side.
+const SMALLER: f64 = 4.0;
 /// Around a capsule that we draw ourselves, for its shadow. Glass brings its own.
 fn edge() -> f64 {
     if glass::is_there() { 0.0 } else { 4.0 }
@@ -103,8 +109,8 @@ define_class!(
     // SAFETY: NSView may be subclassed, and only methods meant for it are overridden.
     #[unsafe(super(NSView))]
     #[name = "EmailPill"]
-    /// It lies on something that is glass already, and has no ground of its own.
-    #[ivars = Cell<bool>]
+    /// It lies on something that is glass already, and has no ground of its own. And it lies on a dark sky.
+    #[ivars = (Cell<bool>, Cell<bool>)]
     struct Pill;
 
     impl Pill {
@@ -115,9 +121,10 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            if let Some(pen) = Pen::current().filter(|_| !self.ivars().get()) {
+            if let Some(pen) = Pen::current().filter(|_| !self.ivars().0.get()) {
                 let NSSize { width, height } = self.bounds().size;
-                themed(|t| glass::draw(&pen, t, width, height));
+                let draw = || themed(|t| glass::draw(&pen, t, width, height));
+                if self.ivars().1.get() { at_night(draw) } else { draw() }
             }
         }
     }
@@ -188,6 +195,8 @@ pub struct SearchState {
     active: Cell<bool>,
     /// Something is typed, so the words that say what the field is for are gone.
     typed: Cell<bool>,
+    /// It lies on a dark sky.
+    night: Cell<bool>,
 }
 
 define_class!(
@@ -222,19 +231,22 @@ define_class!(
         fn draw_rect(&self, _dirty: NSRect) {
             let Some(pen) = Pen::current() else { return };
             let NSSize { width, height } = self.bounds().size;
-            themed(|t| {
+            let draw = || themed(|t| {
                 glass::draw(&pen, t, width, height);
                 if self.ivars().active.get() {
                     pen.border(rect(edge(), edge(), width - 2.0 * edge(), height - 2.0 * edge()), HIGH / 2.0, &t.accent);
                 }
                 let small = width < LEAST;
-                let (at, size) = if small { ((width - 18.0) / 2.0, 18.0) } else { (edge() + 12.0, 16.0) };
-                pen.icon(&t.icons.search, at, (height - size) / 2.0, size, if small { &t.text } else { &t.grey });
+                // While it grows the sign stays where it is, and the words come once there is room for them.
+                let size = if small { 18.0 } else { 16.0 };
+                pen.icon(&t.icons.search, ((width - size) / 2.0).min(edge() + 12.0), (height - size) / 2.0, size, if small { &t.text } else { &t.grey });
                 // Not the placeholder of the text field: macOS leaves that one standing under what is typed.
-                if !small && !self.ivars().typed.get() {
-                    pen.text(&t.note, &t.grey, SEARCH, edge() + 36.0, 0.0, height, width - 2.0 * edge() - 44.0);
+                let seen = seen(width);
+                if seen > 0.0 && !self.ivars().typed.get() {
+                    pen.faint(seen, || _ = pen.text(&t.note, &t.grey, SEARCH, edge() + 36.0, 0.0, height, width - 2.0 * edge() - 44.0));
                 }
             });
+            if self.ivars().night.get() { at_night(draw) } else { draw() }
         }
 
         #[unsafe(method(isAccessibilityElement))]
@@ -264,6 +276,22 @@ define_class!(
         }
     }
 );
+
+/// How much of the words in the search field is seen when it is so wide.
+fn seen(wide: f64) -> f64 {
+    ((wide - 80.0) / (LEAST - 80.0)).clamp(0.0, 1.0)
+}
+
+/// What stands beside each other at the right on its way to another place, each with where it is, how wide it is, and when it sets out.
+struct Flow {
+    since: Instant,
+    last: Instant,
+    parts: Vec<(usize, Spring, Spring, f64)>,
+}
+
+/// While it moves, glass runs together from so far on, and it moves for so long.
+const RUNS: f64 = 15.0;
+const FLOWS: f64 = 0.62;
 
 impl Search {
     fn begin(&self) {
@@ -315,7 +343,9 @@ impl Search {
         if state.typed.replace(typed) != typed {
             self.setNeedsDisplay(true);
         }
-        field.setHidden(small);
+        // While it grows it has the keys already, and a hidden one would lose them.
+        field.setHidden(small && !state.active.get());
+        field.setAlphaValue(seen(width));
         clear.setHidden(small || !typed);
         field.setFrame(rect(edge() + 34.0, (height - 17.0) / 2.0, (width - 2.0 * edge() - 34.0 - 32.0).max(10.0), 17.0));
         clear.setFrameOrigin(NSPoint::new(width - edge() - 33.0, (height - 30.0) / 2.0));
@@ -345,6 +375,12 @@ pub struct StripState {
     buttons: Vec<(bool, Retained<Button>)>,
     /// Goes on with the line between the list and the mail.
     line: Retained<CALayer>,
+    /// Holds the glass, where there is any, and what of it moves right now.
+    whole: OnceCell<Retained<NSGlassEffectContainerView>>,
+    flow: RefCell<Option<Flow>>,
+    link: RefCell<Option<Retained<CADisplayLink>>>,
+    /// Whether all of this lies on a dark sky, and the button for the sidebar on the sidebar, when that was looked at last.
+    night: Cell<Option<(bool, bool)>>,
     /// What macOS paints under the title bar, while something of ours lies there instead.
     away: RefCell<Vec<Retained<NSView>>>,
 }
@@ -383,6 +419,12 @@ define_class!(
             crate::brief::moved();
         }
 
+        /// The next frame of what moves here.
+        #[unsafe(method(flows:))]
+        fn flows(&self, _link: &CADisplayLink) {
+            self.go_on();
+        }
+
         /// Another window is in front, or this one again.
         #[unsafe(method(lit:))]
         fn lit(&self, note: &NSNotification) {
@@ -414,7 +456,7 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
     // A capsule with one button is round.
     let each = if buttons.len() == 1 { HIGH } else { EACH };
     // SAFETY: the usual way to make a view.
-    let pill: Retained<Pill> = unsafe { msg_send![super(Pill::alloc(mtm).set_ivars(Cell::new(false))), initWithFrame: rect(0.0, 0.0, each * buttons.len() as f64 + 2.0 * edge(), HIGH + 2.0 * edge())] };
+    let pill: Retained<Pill> = unsafe { msg_send![super(Pill::alloc(mtm).set_ivars(Default::default())), initWithFrame: rect(0.0, 0.0, each * buttons.len() as f64 + 2.0 * edge(), HIGH + 2.0 * edge())] };
     pill.setWantsLayer(true);
     for (n, (name, does, icon)) in buttons.iter().enumerate() {
         let (header, does) = (header.clone(), *does);
@@ -467,7 +509,7 @@ impl Strip {
         let cup = |view: &Pill| Cup::new(view);
         let state = StripState {
             split: split.clone(), words, ground, side: cup(&own), brief: cup(&brief), weather: cup(&weather), has_weather: Cell::new(false), back: cup(&back), list: cup(&list), mail: mail.iter().map(|pill| cup(pill)).collect(),
-            field: Cup::new(&search), search, pill: own, buttons, line, away: RefCell::default(),
+            field: Cup::new(&search), search, pill: own, buttons, line, whole: OnceCell::new(), flow: RefCell::default(), link: RefCell::default(), night: Cell::new(None), away: RefCell::default(),
         };
         // SAFETY: as above.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: bar.bounds()] };
@@ -484,6 +526,7 @@ impl Strip {
             whole.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
             whole.setContentView(Some(&state.ground));
             this.addSubview(&whole);
+            state.whole.set(whole).ok();
         } else {
             this.addSubview(&state.ground);
         }
@@ -504,16 +547,124 @@ impl Strip {
 
     /// Everything stands by the panes under it, so it goes along when the person moves a line between them.
     pub fn place(&self) {
+        self.arrange();
+        // What is on its way goes on from where it is, to where it belongs now.
+        let ends: Vec<NSRect> = self.cups().iter().map(|cup| cup.outer().frame()).collect();
+        if let Some(flow) = &mut *self.ivars().flow.borrow_mut() {
+            for (n, x, wide, _) in &mut flow.parts {
+                (x.to, wide.to) = (ends[*n].origin.x, ends[*n].size.width);
+            }
+        }
+        self.show_flow();
+    }
+
+    /// All that can move aside when the search field grows.
+    fn cups(&self) -> Vec<&Cup> {
+        let state = self.ivars();
+        [&state.field, &state.brief, &state.list, &state.weather].into_iter().chain(&state.mail).collect()
+    }
+
+    /// Lets everything flow to where `change` puts it, from where it is now.
+    fn flow(&self, change: impl FnOnce()) {
+        let state = self.ivars();
+        let areas = || self.cups().iter().map(|cup| cup.outer().frame()).collect::<Vec<NSRect>>();
+        let from = areas();
+        state.flow.take();
+        change();
+        let to = areas();
+        if is_still() || self.window().is_none() {
+            return;
+        }
+        // The field pulls, and the others follow one after the other, so that it runs into them before they part.
+        let parts: Vec<_> = from.iter().zip(&to).enumerate().filter(|(n, (from, to))| from != to && !self.cups()[*n].outer().isHidden()).map(|(n, (from, to))| {
+            let (pull, brake) = if n == 0 { (190.0, 19.0) } else { (165.0, 17.0) };
+            let (mut x, mut wide) = (Spring::new(from.origin.x, pull, brake), Spring::new(from.size.width, pull, brake));
+            (x.to, wide.to) = (to.origin.x, to.size.width);
+            (n, x, wide, 0.035 * n.min(3) as f64)
+        }).collect();
+        if parts.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        state.flow.replace(Some(Flow { since: now, last: now, parts }));
+        self.show_flow();
+        if state.link.borrow().is_none() {
+            // SAFETY: `flows:` exists above and takes the display link. The link is ended when nothing moves any more.
+            state.link.replace(Some(unsafe {
+                let link = self.displayLinkWithTarget_selector(self, sel!(flows:));
+                link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
+                link
+            }));
+        }
+    }
+
+    /// Puts what is on its way where it is by now.
+    fn show_flow(&self) {
+        let state = self.ivars();
+        let areas: Vec<(usize, f64, f64)> = match &*state.flow.borrow() {
+            Some(flow) => flow.parts.iter().map(|(n, x, wide, _)| (*n, x.now, wide.now)).collect(),
+            None => return,
+        };
+        let cups = self.cups();
+        for (n, x, wide) in areas {
+            let area = cups[n].outer().frame();
+            if n == 0 {
+                self.search(rect(x, area.origin.y, wide.max(HIGH), area.size.height));
+            } else {
+                cups[n].outer().setFrameOrigin(NSPoint::new(x, area.origin.y));
+            }
+        }
+    }
+
+    fn go_on(&self) {
+        let state = self.ivars();
+        let (mut rests, mut age) = (true, FLOWS);
+        if let Some(flow) = &mut *state.flow.borrow_mut() {
+            let now = Instant::now();
+            let seconds = (now - flow.last).as_secs_f64().min(0.034);
+            flow.last = now;
+            age = (now - flow.since).as_secs_f64();
+            for (_, x, wide, late) in &mut flow.parts {
+                if age < *late {
+                    rests = false;
+                    continue;
+                }
+                (0..4).for_each(|_| { x.step(seconds / 4.0); wide.step(seconds / 4.0); });
+                rests &= x.rests() && wide.rests();
+            }
+        }
+        // The drops run together in the middle of the way and part again before the end of it.
+        if let Some(whole) = state.whole.get() {
+            whole.setSpacing(if age < FLOWS { RUNS * (age / FLOWS * std::f64::consts::PI).sin() } else { 0.0 });
+        }
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if rests && age >= FLOWS {
+            state.flow.take();
+            if let Some(link) = state.link.take() {
+                link.invalidate();
+            }
+            self.arrange();
+        } else {
+            self.show_flow();
+        }
+        CATransaction::commit();
+    }
+
+    fn arrange(&self) {
         let (state, size) = (self.ivars(), self.bounds().size);
         let there = state.split.arrangedSubviews().to_vec();
         let Some(mut list) = there.get(1).map(|list| list.frame().origin.x) else { return };
         // The button for the sidebar stays there, also when that is gone.
         let begins = FIRST + HIGH;
         let (mut over, wide_list) = (false, state.list.wide());
-        self.bare(list > begins);
+        // Since macOS 26 the sidebar floats over what stands beside it, so where that begins says nothing about whether the sidebar is there.
+        let mut side = 0.0;
+        crate::with_window(|w| side = w.panes.side_edge());
+        self.bare(list.max(side) > begins);
+        self.tone();
         crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some() && !crate::week::is_shown());
         // Where the mail stands under the list or over it, its buttons follow those of the list.
-        // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
         let calendar = crate::week::is_shown();
         self.button(DAY).inspect(|button| {
             button.is_off(calendar);
@@ -532,14 +683,13 @@ impl Strip {
         // `x` is where the capsule starts to be seen.
         let put = |cup: &Cup, x: f64| cup.outer().setFrameOrigin(NSPoint::new((x - edge()).round(), (y - edge()).round()));
         put(&state.side, FIRST);
-        if state.pill.ivars().get() && state.side.glass.is_some() {
+        if state.pill.ivars().0.get() && state.side.glass.is_some() {
             state.pill.setFrameOrigin(NSPoint::new(FIRST, y.round()));
         }
         state.words.setHidden(brief);
         state.weather.hide(!brief || !state.has_weather.get());
-        let mut aside = None;
-        crate::with_window(|w| aside = w.panes.aside_edge());
-        let right = aside.unwrap_or(size.width) - 8.0;
+        // It goes over all panes, also over the one at the right edge, which begins under it like the others.
+        let right = size.width - 8.0;
         if brief {
             // The sky has the whole page, so everything moves to the right and lets it be seen.
             let field = if state.search.ivars().active.get() { FIELD * 0.8 } else { HIGH };
@@ -634,7 +784,7 @@ impl Strip {
     /// The sidebar is glass itself, and glass on glass is a blot. So the button on it has no ground, and gets one when it stands alone.
     fn bare(&self, is_bare: bool) {
         let state = self.ivars();
-        if state.pill.ivars().replace(is_bare) == is_bare {
+        if state.pill.ivars().0.replace(is_bare) == is_bare {
             return;
         }
         if let Some(glass) = &state.side.glass {
@@ -648,7 +798,40 @@ impl Strip {
             }
             glass.setHidden(is_bare);
         }
+        // The sidebar begins where a whole button would, so on it the ground under the pointer is smaller and touches no edge.
+        let inset = if is_bare { SMALLER } else { 0.0 };
+        if let Some(button) = state.pill.subviews().firstObject() {
+            button.setFrame(rect(edge() + inset, edge() + inset, HIGH - 2.0 * inset, HIGH - 2.0 * inset));
+        }
         state.pill.setNeedsDisplay(true);
+    }
+
+    /// On the dark sky of the brief all of it is dark glass with light signs, also in a light window. The button on the sidebar goes with the sidebar.
+    pub fn tone(&self) {
+        let state = self.ivars();
+        let night = crate::brief::is_night();
+        let bare = state.pill.ivars().0.get();
+        // SAFETY: constants that AppKit has had since macOS 10.14.
+        let look = |night: bool| NSAppearance::appearanceNamed(unsafe { if night || themed(|t| t.dark) { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } });
+        let own = |cup: &Cup, night: bool| {
+            cup.outer().setAppearance(look(night).as_deref());
+            // By itself glass is dark or light as it sees fit, and then the signs on it may not be seen.
+            cup.glass.iter().for_each(|glass| glass.setTintColor(night.then(|| native(NIGHT.0).colorWithAlphaComponent(NIGHT.1)).as_deref()));
+            for view in cup.view.subviews().to_vec() {
+                view.downcast_ref::<Button>().inspect(|button| button.at_night(night));
+            }
+            if let Some(pill) = cup.view.downcast_ref::<Pill>() && pill.ivars().1.replace(night) != night {
+                pill.setNeedsDisplay(true);
+            }
+        };
+        if state.night.replace(Some((night, bare))) == Some((night, bare)) {
+            return;
+        }
+        own(&state.side, night && !bare);
+        [&state.brief, &state.weather, &state.back, &state.list, &state.field].into_iter().chain(&state.mail).for_each(|cup| own(cup, night));
+        state.pill.setAppearance(look(night && !bare).as_deref());
+        state.search.ivars().night.set(night);
+        state.search.setNeedsDisplay(true);
     }
 
     /// The weather is this now, or nothing is known about it.
@@ -677,6 +860,8 @@ impl Strip {
         // Glass takes after what lies under it. What we draw on it does not, so it keeps to the look of the app.
         // SAFETY: constants that AppKit has had since macOS 10.14.
         self.setAppearance(NSAppearance::appearanceNamed(unsafe { if is_dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
+        state.night.set(None);
+        self.tone();
         let pills = [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).map(|cup| &*cup.view);
         let buttons = state.buttons.iter().map(|(_, button)| &***button as &NSView);
         pills.chain(buttons).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setNeedsDisplay(true));
@@ -725,8 +910,8 @@ impl Strip {
     pub fn typing(&self, on: bool) {
         let search = &self.ivars().search;
         if search.ivars().active.replace(on) != on {
-            self.place();
-            fade(search);
+            self.flow(|| self.arrange());
+            search.setNeedsDisplay(true);
         }
     }
 

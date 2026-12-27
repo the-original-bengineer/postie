@@ -182,6 +182,8 @@ pub struct Settings {
     /// ChatGPT may do so too, and the panel shows it and not Claude.
     pub chatgpt: bool,
     pub shows_chatgpt: bool,
+    /// The model that the person has chosen for a helper in the panel, by its name, and how hard that thinks. Empty for what its program takes by itself.
+    pub helper_models: BTreeMap<String, (String, String)>,
     /// Claude sorts what needs the person once a day, not before this hour.
     pub sorts_needs: bool,
     pub sorts_at: u8,
@@ -309,6 +311,7 @@ impl Default for Settings {
             agents: false,
             chatgpt: false,
             shows_chatgpt: false,
+            helper_models: BTreeMap::new(),
             sorts_needs: false,
             sorts_at: 7,
             writes_nudges: false,

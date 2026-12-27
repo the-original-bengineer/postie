@@ -4,7 +4,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::time::{Duration, Instant};
 
-use agent::claude::{self, Question, Said, SignIn, Stop};
+use agent::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste};
 use agent::{Helper, Reach, answer, morning};
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, Weak};
@@ -59,6 +59,9 @@ struct Talk {
     room: usize,
     session: Option<String>,
     model: String,
+    /// What can be chosen, once that is known, and whether somebody is asking for it.
+    models: Vec<Model>,
+    asks_models: bool,
     account: SignIn,
     is_missing: bool,
     looked: Option<Instant>,
@@ -382,7 +385,7 @@ fn sort(dir: std::path::PathBuf, (nudges, replies): (bool, bool)) {
             }
             let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
             let (mut wrong, mut over) = (None, false);
-            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::morning(nudges, replies), text: morning::question(nudges, replies) };
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::morning(nudges, replies), taste: Taste::default(), text: morning::question(nudges, replies) };
             claude::ask(&question, &stop, |said| match said {
                 Said::Wrong(why) => wrong = Some(why),
                 Said::Done => over = true,
@@ -457,7 +460,7 @@ pub fn clear_out(then: fn(Result<bool, String>)) {
                 }
                 left = unsorted;
                 let (mut wrong, mut over) = (None, false);
-                let question = Question { program: program.clone(), at: dir.join("claude"), app: app.clone(), session: None, reach: Reach::Sort, text: morning::clear(round == 0) };
+                let question = Question { program: program.clone(), at: dir.join("claude"), app: app.clone(), session: None, reach: Reach::Sort, taste: Taste::default(), text: morning::clear(round == 0) };
                 claude::ask(&question, &stop, |said| match said {
                     Said::Wrong(why) => wrong = Some(why),
                     Said::Done => over = true,
@@ -508,7 +511,7 @@ pub fn prepare(one: agent::brief::Meeting) {
         let run = || -> Result<(), String> {
             let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
             let (mut wrong, mut over) = (None, false);
-            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Brief, text: agent::brief::question().into() };
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Brief, taste: Taste::default(), text: agent::brief::question().into() };
             claude::ask(&question, &stop, |said| match said {
                 Said::Wrong(why) => wrong = Some(why),
                 Said::Done => over = true,
@@ -551,6 +554,43 @@ pub fn go_to(mail: u32) {
     });
 }
 
+/// Which model the person wants for the questions that they ask in the panel, and how hard it is to think.
+pub fn taste(helper: Helper) -> Taste {
+    settings::with(|settings| settings.helper_models.get(helper.name()).cloned()).map(|(model, effort)| Taste { model, effort }).unwrap_or_default()
+}
+
+/// The next question goes to this one.
+pub fn choose(helper: Helper, new: Taste) {
+    let is_other = new.model != taste(helper).model;
+    settings::change(|settings| _ = settings.helper_models.insert(helper.name().into(), (new.model, new.effort)));
+    with_panel(|panel| {
+        if is_other {
+            panel.ivars().talks.borrow_mut()[helper as usize].model.clear();
+        }
+        panel.says_model();
+    });
+}
+
+/// What is known about a helper: who is signed in, which model has answered last, and which there are. `None` while somebody is still asking for those.
+pub fn known(helper: Helper) -> (SignIn, String, Option<Vec<Model>>) {
+    let mut all = Default::default();
+    with_panel(|panel| {
+        let talk = &panel.ivars().talks.borrow()[helper as usize];
+        all = (talk.account.clone(), talk.model.clone(), (!talk.asks_models).then(|| talk.models.clone()));
+    });
+    all
+}
+
+/// The model that has answered, or else the one that the person has chosen, and how hard it thinks if they said so.
+fn model_line(helper: Helper, talk: &Talk) -> String {
+    let taste = taste(helper);
+    let name = if talk.model.is_empty() { talk.models.iter().find(|one| one.id == taste.model).map_or("", |one| &one.name) } else { &talk.model };
+    match EFFORTS.iter().find(|one| one.0 == taste.effort) {
+        Some((_, effort)) if !name.is_empty() => format!("{name}, {effort}"),
+        _ => name.into(),
+    }
+}
+
 /// Trial only: somebody lets Claude at the mail and is signed in, without any program.
 pub fn pretend() {
     crate::prefs::choose(|settings| settings.agents = true);
@@ -560,6 +600,11 @@ pub fn pretend() {
         talk.account = SignIn::Connected { method: "claude.ai".into(), email: "ana@studionorte.example".into(), plan: "Pro".into(), organisation: String::new() };
     }));
     begin();
+}
+
+/// Trial only: the card with the models.
+pub fn card() {
+    with_panel(Panel::show_account);
 }
 
 /// Trial only: a new conversation.
@@ -829,7 +874,7 @@ impl Panel {
     fn renew(&self) {
         let (state, how) = (self.ivars(), self.how());
         let (helper, is_busy) = (state.helper.get(), state.stop.borrow().is_some());
-        let (quiet, line) = self.with_talk(|talk| (talk.said.is_empty(), start::line(how, &talk.account, &talk.model)));
+        let (quiet, line) = self.with_talk(|talk| (talk.said.is_empty(), start::line(how, &talk.account, &model_line(helper, talk))));
         for (side, one) in state.sides.borrow().iter().zip(Helper::ALL) {
             side.is_on(one == helper);
         }
@@ -933,6 +978,7 @@ impl Panel {
             (talk.is_missing, talk.account) = (is_missing, account);
             is_new
         };
+        self.offer(helper);
         if state.helper.get() != helper {
             return;
         }
@@ -943,11 +989,45 @@ impl Panel {
         }
     }
 
+    /// Finds out which models there are, once. That of Codex takes a moment, and what it says goes by the account.
+    fn offer(&self, helper: Helper) {
+        {
+            let talk = &mut self.ivars().talks.borrow_mut()[helper as usize];
+            if helper == Helper::Claude && talk.models.is_empty() {
+                talk.models = claude::models();
+            }
+            if !talk.models.is_empty() || talk.is_missing || std::mem::replace(&mut talk.asks_models, true) {
+                return;
+            }
+        }
+        std::thread::spawn(move || {
+            let all = helper.find().map(|program| helper.models(&program)).unwrap_or_default();
+            DispatchQueue::main().exec_async(move || with_panel(|panel| {
+                {
+                    let talk = &mut panel.ivars().talks.borrow_mut()[helper as usize];
+                    (talk.models, talk.asks_models) = (all, false);
+                }
+                panel.says_model();
+            }));
+        });
+    }
+
+    /// The line under the names, and the card that it opens, say what holds now.
+    fn says_model(&self) {
+        let (state, how) = (self.ivars(), self.how());
+        let line = self.with_talk(|talk| start::line(how, &talk.account, &model_line(state.helper.get(), talk)));
+        if let Some(account) = state.account.get() {
+            account.says(&format!("Show {line}"));
+            self.place();
+        }
+        DispatchQueue::main().exec_async(start::account_again);
+    }
+
     fn show_account(&self) {
         let state = self.ivars();
         if let Some(button) = state.account.get() {
-            let (who, model) = self.with_talk(|talk| (talk.account.clone(), talk.model.clone()));
-            start::account(button.frame(), self, state.helper.get(), &who, &model);
+            self.offer(state.helper.get());
+            start::account(button.frame(), self, state.helper.get());
         }
     }
 
@@ -996,13 +1076,13 @@ impl Panel {
         self.renew();
         self.focus();
         self.to_end();
-        let (text, app) = (claude::seen(&agents::before(), words), agents::way());
+        let (text, app, taste) = (claude::seen(&agents::before(), words), agents::way(), taste(helper));
         let mut at = std::path::PathBuf::new();
         with_mails(|mails| at = mails.dir().join(match helper { Helper::Claude => "claude", Helper::ChatGpt => "chatgpt" }));
         let begun = std::thread::Builder::new().name("helper".into()).spawn(move || {
             let tell = move |said: Option<Said>| DispatchQueue::main().exec_async(move || with_panel(|panel| panel.heard(number, said)));
             match helper.find() {
-                Some(program) => helper.ask(&Question { program, at, app, session, reach: Reach::All, text }, &stop, |said| tell(Some(said))),
+                Some(program) => helper.ask(&Question { program, at, app, session, reach: Reach::All, taste, text }, &stop, |said| tell(Some(said))),
                 None => tell(None),
             }
         });
@@ -1070,7 +1150,7 @@ impl Panel {
             }
         });
         if has_model && let Some(account) = state.account.get() {
-            let line = self.with_talk(|talk| start::line(How::Ready, &talk.account, &talk.model));
+            let line = self.with_talk(|talk| start::line(How::Ready, &talk.account, &model_line(helper, talk)));
             account.says(&format!("Show {line}"));
             self.place();
         }

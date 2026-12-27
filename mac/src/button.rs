@@ -25,6 +25,8 @@ pub enum Style {
     Framed,
     /// Red on a red ground: something went wrong and waits for the person.
     Alarm,
+    /// White words on glass that has the accent colour itself.
+    Drop,
     /// In the toolbar.
     Bar,
     /// The same with the emblem of the app on it, whose sun is up while it is on.
@@ -71,6 +73,8 @@ pub struct State {
     touch: Touch,
     on: Cell<bool>,
     off: Cell<bool>,
+    /// It lies on a dark sky.
+    night: Cell<bool>,
     /// A small arrow after it: it opens a menu.
     menu: bool,
     photo: RefCell<Option<CFRetained<CGImage>>>,
@@ -106,7 +110,7 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
             if let Some(pen) = Pen::current() {
-                self.paint(&pen);
+                if self.ivars().night.get() { crate::draw::at_night(|| self.paint(&pen)) } else { self.paint(&pen) }
             }
         }
 
@@ -238,7 +242,7 @@ define_class!(
 impl Button {
     #[expect(clippy::too_many_arguments)]
     pub fn new(mtm: MainThreadMarker, frame: NSRect, icon: Option<(Pick, f64)>, text: &str, hint: &str, style: Style, menu: bool, act: impl Fn() + 'static) -> Retained<Self> {
-        let state = State { icon: Cell::new(icon), text: RefCell::new(text.into()), style, act: Box::new(act), touch: Touch::default(), on: Cell::new(false), off: Cell::new(false), menu, photo: RefCell::default() };
+        let state = State { icon: Cell::new(icon), text: RefCell::new(text.into()), style, act: Box::new(act), touch: Touch::default(), on: Cell::new(false), off: Cell::new(false), night: Cell::new(false), menu, photo: RefCell::default() };
         if let Style::SignIn(Service::Google, _) = style {
             *state.photo.borrow_mut() = crate::pictures::own(include_bytes!("../icons/google.png"));
         }
@@ -265,6 +269,13 @@ impl Button {
     fn by_keys(&self) -> bool {
         let app = NSApplication::sharedApplication(self.mtm());
         !self.ivars().off.get() && app.isFullKeyboardAccessEnabled() && app.currentEvent().is_none_or(|event| event.r#type() != NSEventType::LeftMouseDown)
+    }
+
+    /// It lies on a dark sky now, or no more.
+    pub fn at_night(&self, night: bool) {
+        if self.ivars().night.replace(night) != night {
+            fade(self);
+        }
     }
 
     pub fn is_on(&self, on: bool) {
@@ -317,7 +328,7 @@ impl Button {
     }
 
     fn font<'a>(&self, t: &'a Theme) -> &'a Font {
-        if matches!(self.ivars().style, Style::Main | Style::Full | Style::Alarm) { &t.answer } else { &t.side }
+        if matches!(self.ivars().style, Style::Main | Style::Full | Style::Drop | Style::Alarm) { &t.answer } else { &t.side }
     }
 
     /// So much room its icon and words take, with the usual air beside them.
@@ -403,7 +414,7 @@ impl Button {
             }
             let color = match state.style {
                 _ if state.off.get() => &t.faint,
-                Style::Full => &t.on_accent,
+                Style::Full | Style::Drop => &t.on_accent,
                 Style::Main => &t.accent,
                 Style::Alarm => &t.draft,
                 _ if state.on.get() => &t.accent,

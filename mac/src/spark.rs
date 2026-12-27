@@ -138,6 +138,22 @@ pub fn draw(pen: &Pen, (x, y): (f64, f64), high: f64, play: Play, seconds: f64) 
     }
 }
 
+/// A breath of the same colours over a ground with round corners, from its left end to its right one.
+pub fn wash(pen: &Pen, area: CGRect, round: f64, much: f64) {
+    let parts: Vec<f64> = COLORS.iter().flat_map(|(_, color)| [16, 8, 0].map(|shift| f64::from(color >> shift & 255) / 255.0).into_iter().chain([much])).collect();
+    let places = [0.0, 0.34, 0.68, 1.0];
+    let Some(space) = CGColorSpace::new_device_rgb() else { return };
+    // SAFETY: four colours with four parts each, and a place for each of them.
+    let Some(gradient) = (unsafe { CGGradient::with_color_components(Some(&space), parts.as_ptr(), places.as_ptr(), COLORS.len()) }) else { return };
+    let (to, round) = (Some(&*pen.0), round.min(area.size.width / 2.0).min(area.size.height / 2.0));
+    CGContext::save_g_state(to);
+    // SAFETY: a null transform means none.
+    CGContext::add_path(to, Some(&*unsafe { CGPath::with_rounded_rect(area, round, round, std::ptr::null()) }));
+    CGContext::clip(to);
+    CGContext::draw_linear_gradient(to, Some(&gradient), area.origin, CGPoint::new(area.origin.x + area.size.width, area.origin.y), CGGradientDrawingOptions(0));
+    CGContext::restore_g_state(to);
+}
+
 /// So high is the mark beside words.
 const MARK: f64 = 20.0;
 /// A light goes over the words, so wide and in so many seconds, in steps of this width.
