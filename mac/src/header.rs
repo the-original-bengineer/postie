@@ -19,7 +19,7 @@ use crate::strip::Strip;
 
 /// A button of a conversation in a window of its own: its name, what it does, and its symbol.
 const BUTTONS: [(&str, Do, &str); 7] = [
-    ("Mark as Spam", Do::Deed(Deed::Spam), "exclamationmark.octagon"),
+    ("Archive", Do::Deed(Deed::Archive), "archivebox"),
     ("Mark as Read or Unread", Do::Deed(Deed::Read), "envelope.badge"),
     ("Trash", Do::Deed(Deed::Trash), "trash"),
     ("Reply", Do::Deed(Deed::Reply), "arrowshape.turn.up.left"),

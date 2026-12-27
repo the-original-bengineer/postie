@@ -18,6 +18,20 @@ use crate::people::{People, Person, addresses};
 use crate::text::from_html;
 use crate::words::{self, Words};
 
+/// A mail with files, as far as somebody has to know it who is looking for one of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sheet {
+    pub mail: u32,
+    pub date: u32,
+    pub flags: u16,
+    pub thread: u64,
+    pub from: String,
+    pub to: String,
+    /// The names, one to a line, and how large each is, where that is known.
+    pub files: String,
+    pub sizes: Vec<u32>,
+}
+
 /// What a list and the top of a mail show. It never changes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
@@ -485,6 +499,24 @@ impl Store {
     /// Whether the person has ever written to this address.
     pub fn wrote_to(&self, address: &str) -> Result<bool> {
         self.0.prepare_cached("SELECT 1 FROM people WHERE address = ? AND sent > 0")?.exists([address.to_lowercase()])
+    }
+
+    /// All mails with files that have none of these flags, for `papers`.
+    pub fn sheets(&self, without: u16) -> Result<Vec<Sheet>> {
+        let mut all = self.0.prepare("SELECT id, date, flags, thread, sender, recipients, files, sizes FROM mails JOIN heads ON heads.mail = id LEFT JOIN sizes ON sizes.mail = id WHERE files != '' AND flags & ? = 0")?;
+        let sheets = all.query_map([without], |row| {
+            let sizes = match row.get_ref(7)? { rusqlite::types::ValueRef::Blob(sizes) => numbers(sizes), _ => vec![] };
+            Ok(Sheet { mail: row.get(0)?, date: row.get(1)?, flags: row.get(2)?, thread: row.get::<_, i64>(3)?.cast_unsigned(), from: row.get(4)?, to: row.get(5)?, files: row.get(6)?, sizes })
+        })?;
+        sheets.collect()
+    }
+
+    /// Who wrote each mail with a number from `first` on, and when, without what comes from a list or lies in Trash or Spam. Gives the highest number of all as well.
+    pub fn writers(&self, first: u32, since: u32) -> Result<(Vec<(u32, String)>, u32)> {
+        let last: Option<u32> = self.0.query_row("SELECT max(id) FROM mails", [], |row| row.get(0))?;
+        let mut all = self.0.prepare("SELECT date, sender FROM mails JOIN heads ON heads.mail = id WHERE id >= ? AND date >= ? AND flags & ? = 0")?;
+        let writers = all.query_map(params![first, since, LIST | SENT | DRAFT | GONE | TRASH | SPAM], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok((writers.collect::<Result<_>>()?, last.unwrap_or(0)))
     }
 
     /// Whom the person wrote to and who writes to them, for `doubt::Known`.

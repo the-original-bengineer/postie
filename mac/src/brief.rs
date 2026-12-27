@@ -1206,7 +1206,8 @@ impl Board {
         });
         // Those who are in the next meeting come first.
         let next: Vec<String> = { let day = state.day.borrow(); day.about(day.now).map(|event| day::people(event).iter().map(|guest| guest.address.to_lowercase()).collect()).unwrap_or_default() };
-        all.sort_by_key(|one| !next.contains(&one.address.to_lowercase()));
+        // Then those who only need a look at what is written already.
+        all.sort_by_key(|one| (!next.contains(&one.address.to_lowercase()), !one.ready));
         state.total.set(needs.len());
         let is_new = *state.waits.borrow() != all || *state.owes.borrow() != owes;
         (*state.waits.borrow_mut(), *state.owes.borrow_mut()) = (all, owes);
@@ -1658,10 +1659,16 @@ impl Board {
             let (high, _) = lines.paragraph(|f| &f.fact, look.grey, "Nobody. You have answered everyone.", x, y + 8.0, 22.0, wide, 2);
             y += high + 22.0;
         }
+        let ready = waits.iter().filter(|one| one.ready).count();
+        if ready > 0 {
+            page.part("ready");
+            let words = if ready == 1 { "Claude wrote an answer for you to read, fix and send.".into() } else { format!("Claude wrote {ready} answers for you to read, fix and send.") };
+            y += lines.paragraph(|f| &f.plain, look.grey, &words, x, y + 2.0, 19.0, wide, 2).0 + 6.0;
+        }
         for one in waits.iter().take(ROWS) {
             let mail = one.mail;
             page.part(&format!("waits {mail}"));
-            let does = if one.draft.is_some() { "See draft" } else { "Reply" };
+            let does = match one.draft { Some(_) if one.ready => "Read answer", Some(_) => "See draft", None => "Reply" };
             let room = with_fonts(|f| f.date.width(does)).ceil() + 30.0;
             let row = rect(x - 8.0, y + 4.0, wide - room, 54.0);
             lines.form.hit(row, 12.0, move || read(mail));

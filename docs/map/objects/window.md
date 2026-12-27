@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 6fba3a6fb1e265ce
+Reviewed: fb0a0a0fce755422
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,7 +21,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2180-L2189) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1713) builds the UI. [Mail requests](../../../mac/src/mails.rs#L664-L675) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1294) receives results.
+[Startup](../../../mac/src/main.rs#L2180-L2189) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1713) builds the UI. [Mail requests](../../../mac/src/mails.rs#L666-L677) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1294) receives results.
 
 ## Connected to
 

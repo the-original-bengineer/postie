@@ -112,7 +112,7 @@ impl Look {
             x += 4.0 + pen.text(&t.side, &t.grey, &mail.count, x + 4.0, 10.0 + down, 18.0, 60.0);
         }
         if mail.draft {
-            pen.text(&t.preview, if mail.leaves.is_some() && !mail.stuck { &t.accent } else { &t.draft }, &draft, x + 4.0, 10.0 + down, 18.0, 200.0);
+            pen.text(&t.preview, if mail.ready || mail.leaves.is_some() && !mail.stuck { &t.accent } else { &t.draft }, &draft, x + 4.0, 10.0 + down, 18.0, 200.0);
         }
 
         // The subject has a line of its own, or it stands beside the names with the mail after it.

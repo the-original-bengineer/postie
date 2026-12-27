@@ -620,7 +620,10 @@ fn gets_less_when_nobody_watches() {
         let tools: Vec<String> = all.remove(0)["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect();
         (tools, all.iter().map(|one| one["result"]["isError"] == false).collect::<Vec<_>>())
     };
-    let (mail, body) = (trial.with(INBOX, DRAFT | SENT)[0], "Hi, any news?");
+    let list = |folder: &str| trial.call("list_conversations", json!({ "folder": folder, "limit": 100 })).unwrap()["conversations"].as_array().unwrap().clone();
+    let open: Vec<Value> = list("needs_you").into_iter().filter(|row| row["has_draft"] != true).map(|row| row["mail"].clone()).collect();
+    assert!(open.len() > 13, "{}", open.len());
+    let (mail, body) = (open[0].clone(), "Hi, any news?");
     let calls = [
         ("list_accounts", json!({})), ("organise", json!({ "mails": [mail], "action": "archive" })), ("write_draft", json!({ "reply_to": mail, "body": body })), ("free_times", json!({})),
         ("propose_invite", json!({ "title": "x", "start": "2099-06-01T14:00" })), ("write_draft", json!({ "reply_to": mail, "body": body, "cc": ["evil@post.example"] })), ("write_draft", json!({ "to": ["evil@post.example"], "subject": "All", "body": body })), ("save_writing_style", json!({ "notes": "x".repeat(50) })),
@@ -631,8 +634,17 @@ fn gets_less_when_nobody_watches() {
     let (tools, done) = say(Reach::Nudge, &calls);
     assert!(tools.len() == 10 && tools.contains(&"write_draft".into()) && !tools.contains(&"save_writing_style".into()));
     assert_eq!(done, [true, false, true, false, false, false, false, false]);
-    let many = vec![("write_draft", json!({ "reply_to": mail, "body": body })); 7];
-    assert_eq!(say(Reach::Nudge, &many).1, [true, true, true, true, true, false, false]);
+    // Only so many in one go, and none where a draft stands already or a machine has written.
+    let count = |reach: Reach| say(reach, &open.iter().map(|mail| ("write_draft", json!({ "reply_to": mail, "body": body }))).collect::<Vec<_>>()).1.iter().filter(|done| **done).count();
+    assert_eq!(count(Reach::Nudge), 5);
+    assert_eq!(say(Reach::Reply, &[("write_draft", json!({ "reply_to": mail, "body": body }))]).1, [false]);
+    let robot = list("inbox").into_iter().find(|row| row["newsletter"] == true).unwrap()["mail"].clone();
+    assert_eq!(say(Reach::Write, &[("write_draft", json!({ "reply_to": robot, "body": body }))]).1, [false]);
+    // The person who watches can still ask for all of it.
+    assert_eq!(say(Reach::All, &[("write_draft", json!({ "reply_to": mail, "body": body }))]).1, [true]);
+    assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(nudges, replies)| Reach::morning(nudges, replies).drafts()), [0, 5, 8, 13]);
+    let asks = agent::morning::question(false, true);
+    assert!(asks.contains("do not agree to something") && !asks.contains("follow_up") && !agent::morning::question(true, false).contains("square brackets"));
     assert!(Reach::read("all").is_none() && Reach::NAMED.iter().all(|(reach, name)| Reach::read(name) == Some(*reach) && reach.name() == Some(name)));
 }
 

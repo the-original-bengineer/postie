@@ -1,6 +1,6 @@
 //! The companies that the person works with, worked out from whom they write to: everybody at one place who writes and is written to. Addresses that anybody can have say nothing
 //! about a company, so nobody is found by them.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::doubt::is_public;
@@ -8,7 +8,9 @@ use crate::guard::owned;
 use crate::index::{INBOX, Index, Row};
 use crate::people::{Person, addresses, closeness, is_machine};
 use crate::place::Folder;
+use crate::rhythm::{self, Silence};
 use crate::store::Store;
+use crate::when;
 
 type Result<T> = rusqlite::Result<T>;
 
@@ -85,9 +87,35 @@ pub struct Clients {
     /// For which `when` that was: new mail makes it again, and so does another word of the person.
     of: Option<(usize, Vec<String>)>,
     places: HashMap<u32, Vec<String>>,
+    /// On which days somebody wrote from each place, and up to which mail that is known.
+    days: HashMap<String, BTreeSet<u32>>,
+    read: u32,
+}
+
+/// So far back it matters on which days somebody wrote.
+const HEARD: u32 = 400 * 86_400;
+
+/// Days since 1970, by the clock of the person.
+fn day(time: u32) -> u32 {
+    (i64::from(time) + i64::from(when::offset(time))).div_euclid(86_400) as u32
 }
 
 impl Clients {
+    /// The clients who have not written for much longer than they usually do, the closest first.
+    pub fn quiet(&mut self, store: &Store, index: &Index, now: u32) -> Result<Vec<(Firm, Silence)>> {
+        let all = self.all(store, index, now)?;
+        let (writers, last) = store.writers(self.read, now.saturating_sub(HEARD))?;
+        for (date, from) in writers {
+            for (_, address) in addresses(&from).into_iter().take(1).filter(|(_, address)| !is_machine(address)) {
+                if let Some(place) = place(&address) {
+                    self.days.entry(place).or_default().insert(day(date));
+                }
+            }
+        }
+        self.read = last + 1;
+        Ok(all.iter().filter_map(|firm| Some((firm.clone(), rhythm::silence(self.days.get(&firm.place)?, day(now))?))).collect())
+    }
+
     pub fn all(&mut self, store: &Store, index: &Index, now: u32) -> Result<Arc<Vec<Firm>>> {
         let hidden = HIDDEN.read().unwrap_or_else(PoisonError::into_inner).clone();
         if self.of.as_ref() != Some(&(index.len(), hidden.clone())) {

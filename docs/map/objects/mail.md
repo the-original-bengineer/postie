@@ -10,7 +10,7 @@ entity: engine/src/store.rs
 
 # A message and its list row
 
-Reviewed: e14b00194c2dacdd
+Reviewed: f0c98d67a4065ace
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.
@@ -21,7 +21,7 @@ A conversation can contain several messages. Changing a flag on one message can 
 
 ## Shape
 
-[Store](../../../engine/src/store.rs#L74) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L31-L75) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L289) builds rows from selected messages. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
+[Store](../../../engine/src/store.rs#L88) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L31-L75) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L289) builds rows from selected messages. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
 
 ## Connected to
 
@@ -38,7 +38,7 @@ Engine transactions write messages. Mac and assistant readers query the stored d
 
 ## See
 
-[Store insertion](../../../engine/src/store.rs#L823) and [folder selection](../../../engine/src/index.rs#L315).
+[Store insertion](../../../engine/src/store.rs#L855) and [folder selection](../../../engine/src/index.rs#L315).
 
 ## Verification
 

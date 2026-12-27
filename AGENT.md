@@ -120,6 +120,8 @@ Everything floats: the sidebar, the buttons, and the list, the mail, the calenda
 
 Since macOS 26 what floats is the glass of macOS itself, by [Apple's rules for it](https://developer.apple.com/design/human-interface-guidelines/materials): the buttons and the search field at the top, the cards that open from something, and the short words at the foot of the window. Your mail and your calendar are content, so they stay on plain sheets. The button that hides the sidebar has no ground of its own, because the sidebar is glass already. The words at the foot come up out of the edge of the window as a drop, **Undo** leaves them as a drop of its own, and a second word runs into the first. If you have chosen less motion or less transparency in the settings of macOS, both are left out.
 
+**Archive** is the first button of an open mail and of a row under the pointer. **Mark as Spam** is in the menus only, beside **Block Sender**, because Google counts every mail of a conversation that is marked and tells the administrator of a company about many of them.
+
 **Settings, Appearance, Style** has three looks. **Sky** is this one. **Classic** goes from edge to edge with lines between, as Mailwoot does. **Paper** lays only the open mail on a sheet. If you had Classic before, the first start of this version changes it to Sky once. What you choose after that stays.
 
 ## Your free times
@@ -136,7 +138,9 @@ Turn on **Claude sorts Needs You every morning** in the settings. It is off at f
 
 It also reads the mail that you sent in the last 7 days, once each, and notes what you promised in it. So your own words go to Anthropic then as well.
 
-Nobody watches then, so Claude gets less: it can look, sort and note promises, and nothing else. With the second switch it can also write up to 5 nudges a day as drafts, and only as answers to whom the conversation was with.
+**Answers that wait for you.** With **It also drafts answers to the easy ones** Claude writes up to 8 answers a day in your voice, to people in Needs You where it is clear what to say. The brief says how many there are, and **Read answer** unfolds one, so you read, fix and send. In the list they say *Answer Ready*. Claude does not decide anything for you: it does not agree, refuse or promise, and where only you know a time, a price or a fact it leaves a gap in square brackets. It leaves alone what waits for a decision, anything about money, contracts, law, health, staff or a complaint, and conversations that have a draft. The app itself refuses an answer to a machine, to a newsletter and to a sender who could not be confirmed.
+
+Nobody watches then, so Claude gets less: it can look, sort and note promises, and nothing else. With the other two switches it can also write those answers, and up to 5 nudges a day, as drafts. They go only to whom the conversation was with, and nothing leaves before you press Send.
 
 ## Ask Claude
 

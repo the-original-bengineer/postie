@@ -207,7 +207,7 @@ impl Row {
 
 /// What a row says about a mail in it that is not sent yet.
 fn drafted(mail: &Line) -> Option<String> {
-    mail.draft.then(|| unsent((mail.leaves, mail.stuck)))
+    mail.draft.then(|| if mail.ready { "Answer Ready".into() } else { unsent((mail.leaves, mail.stuck)) })
 }
 
 /// What is said of a mail that is not sent: when it leaves, or that it should have, or that it is a draft.
@@ -451,7 +451,7 @@ impl Look {
             x += 4.0 + pen.text(&t.plain, grey, &mail.count, x + 4.0, 11.5 + down, 18.0, 60.0);
         }
         if mail.draft {
-            pen.text(&t.preview, if bright { ink } else if mail.leaves.is_some() && !mail.stuck { &t.accent } else { &t.draft }, &draft, x + 4.0, 11.5 + down, 18.0, 200.0);
+            pen.text(&t.preview, if bright { ink } else if mail.ready || mail.leaves.is_some() && !mail.stuck { &t.accent } else { &t.draft }, &draft, x + 4.0, 11.5 + down, 18.0, 200.0);
         }
 
         // The subject has a line of its own, or it stands beside the names with the mail after it.

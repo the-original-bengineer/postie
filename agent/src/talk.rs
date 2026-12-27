@@ -17,9 +17,6 @@ const CLOSED: &str = "Mailwoot is not open, or the person has not let agents in.
 const TRIES: u32 = 15;
 const PAUSE: Duration = Duration::from_millis(200);
 
-/// So many drafts at most when nobody watches.
-const FEW: u32 = 5;
-
 /// The line to the app, and what goes over it.
 struct Line {
     open: Option<BufReader<UnixStream>>,
@@ -67,8 +64,12 @@ fn answer(dir: &Path, line: &mut Line, message: &str) -> Option<Value> {
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools::of(line.reach) }),
         "tools/call" => {
-            let (text, is_wrong) = match line.may(given["name"].as_str().unwrap_or_default(), &given["arguments"]).and_then(|name| call(dir, &mut line.open, name, &given["arguments"])) {
-                Ok(answer) => (answer.to_string(), false),
+            let done = line.may(given["name"].as_str().unwrap_or_default(), &given["arguments"]).and_then(|name| call(dir, &mut line.open, name, &given["arguments"], line.reach != Reach::All).map(|answer| (name, answer)));
+            let (text, is_wrong) = match done {
+                Ok((name, answer)) => {
+                    line.drafts += u32::from(name == "write_draft");
+                    (answer.to_string(), false)
+                }
                 Err(trouble) => (trouble, true),
             };
             json!({ "content": [{ "type": "text", "text": text }], "isError": is_wrong })
@@ -80,7 +81,7 @@ fn answer(dir: &Path, line: &mut Line, message: &str) -> Option<Value> {
 
 impl Line {
     /// Lets a call through, or says why not. When the app has started an agent by itself, this stands between the two, and nothing that a mail says gets past it.
-    fn may<'a>(&mut self, tool: &'a str, given: &Value) -> Result<&'a str, String> {
+    fn may<'a>(&self, tool: &'a str, given: &Value) -> Result<&'a str, String> {
         if !self.reach.has(tool) {
             return Err(format!("There is no tool called {tool} here."));
         }
@@ -89,17 +90,16 @@ impl Line {
             if given.as_object().is_none_or(|given| !given.contains_key("reply_to") || given.keys().any(|name| !["reply_to", "body"].contains(&&**name))) {
                 return Err("Nobody is watching, so only answers can be written: give reply_to and body, and nothing else.".into());
             }
-            if self.drafts >= FEW {
-                return Err(format!("{FEW} drafts are enough for one time."));
+            if self.drafts >= self.reach.drafts() {
+                return Err(format!("{} drafts are enough for one time.", self.reach.drafts()));
             }
-            self.drafts += 1;
         }
         Ok(tool)
     }
 }
 
 /// Takes one call to the app. Whatever may have reached it is never sent twice, or a draft could be there twice.
-fn call(dir: &Path, line: &mut Option<BufReader<UnixStream>>, tool: &str, given: &Value) -> Result<Value, String> {
+fn call(dir: &Path, line: &mut Option<BufReader<UnixStream>>, tool: &str, given: &Value, alone: bool) -> Result<Value, String> {
     // The app may have started anew since the last call, and then the old line is dead.
     if line.as_ref().is_some_and(is_dead) {
         *line = None;
@@ -114,7 +114,7 @@ fn call(dir: &Path, line: &mut Option<BufReader<UnixStream>>, tool: &str, given:
     }
     let open = line.as_mut().ok_or(CLOSED)?;
     let mut answer = String::new();
-    let sent = open.get_mut().write_all(format!("{}\n", json!({ "tool": tool, "given": given })).as_bytes());
+    let sent = open.get_mut().write_all(format!("{}\n", json!({ "tool": tool, "given": given, "alone": alone })).as_bytes());
     let come = sent.and_then(|()| open.read_line(&mut answer));
     if !matches!(come, Ok(length) if length > 0 && answer.ends_with('\n')) {
         *line = None;

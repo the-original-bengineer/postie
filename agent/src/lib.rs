@@ -41,14 +41,18 @@ pub enum Reach {
     All,
     /// Looks, and sorts what needs the person.
     Sort,
-    /// The same, and it can write a few answers as drafts.
+    /// The same, and it can write a few nudges as drafts, where nobody has answered the person.
     Nudge,
+    /// The same, and it can write a few answers as drafts, to those who wait for the person.
+    Reply,
+    /// Both.
+    Write,
     /// Looks at one meeting and at mail, and notes what it found out about that meeting. The names in it are for nobody else here.
     Brief,
 }
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 3] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Brief, "brief")];
+    pub const NAMED: [(Self, &str); 5] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief")];
 
     pub fn read(name: &str) -> Option<Self> {
         Self::NAMED.iter().find(|one| one.1 == name).map(|one| one.0)
@@ -56,6 +60,27 @@ impl Reach {
 
     pub fn name(self) -> Option<&'static str> {
         Self::NAMED.iter().find(|one| one.0 == self).map(|one| one.1)
+    }
+
+    /// For the morning sort, by what the person has turned on.
+    pub fn morning(nudges: bool, replies: bool) -> Self {
+        match (nudges, replies) {
+            (false, false) => Self::Sort,
+            (true, false) => Self::Nudge,
+            (false, true) => Self::Reply,
+            (true, true) => Self::Write,
+        }
+    }
+
+    /// So many drafts at most in one go, when nobody watches.
+    pub fn drafts(self) -> u32 {
+        match self {
+            Self::All => u32::MAX,
+            Self::Sort | Self::Brief => 0,
+            Self::Nudge => morning::NUDGES,
+            Self::Reply => morning::REPLIES,
+            Self::Write => morning::NUDGES + morning::REPLIES,
+        }
     }
 
     pub fn has(self, tool: &str) -> bool {

@@ -31,6 +31,8 @@ pub struct Line {
     pub draft: bool,
     /// When it goes out by itself, if the person scheduled it. Told by whoever knows the outbox.
     pub leaves: Option<u32>,
+    /// Claude has written it, and it waits for the person to read it. Told by whoever knows the drafts of agents.
+    pub ready: bool,
     /// It should have left, and does not get any further without the person. Told by the same.
     pub stuck: bool,
     /// What any mail of the conversation has.
@@ -83,6 +85,7 @@ pub fn line(row: Row, mails: &[(Mail, Head)], mine: &[Account]) -> Line {
         pinned: row.flags & PINNED != 0,
         draft: row.flags & DRAFT != 0,
         leaves: None,
+        ready: false,
         stuck: false,
         flags: row.flags,
         important: false,

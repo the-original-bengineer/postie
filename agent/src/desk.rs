@@ -5,7 +5,7 @@ use std::hash::Hasher as _;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use engine::changes::Action;
 use engine::compose::{self, Letter, Origin, is_address, person, prefixed};
@@ -116,7 +116,8 @@ impl Desk {
         Ok(Self { dir: dir.into(), store: Store::open(&dir.join("mail.db")).map_err(broken)?, app })
     }
 
-    pub fn call(&self, tool: &str, given: &Value) -> Done<Value> {
+    /// `alone` says that the app has started the agent by itself and nobody watches.
+    pub fn call(&self, tool: &str, given: &Value, alone: bool) -> Done<Value> {
         if !self.app.is_open() {
             return Err("The person has not let agents in. They can do that in Mailwoot, under Settings, General, Agent.".into());
         }
@@ -144,6 +145,7 @@ impl Desk {
             "save_writing_style" => self.note_style(given),
             "organise" => self.organise(given),
             "undo" => self.undo(),
+            "write_draft" if alone => self.may_answer(given).and_then(|()| self.write(given, None)),
             "write_draft" => self.write(given, None),
             "change_draft" => self.change(given),
             _ => Err(format!("There is no tool called {tool}.")),
@@ -628,8 +630,7 @@ impl Desk {
     }
 
     fn drafts(&self) -> Vec<Value> {
-        let text = std::fs::read(self.dir.join("agent-drafts.json")).unwrap_or_default();
-        serde_json::from_slice::<Vec<Value>>(&text).unwrap_or_default()
+        drafts(&self.dir)
     }
 
     /// Remembers how a draft came about, so that it can be written anew. Who gets it is in there, and of its text only a mark.
@@ -640,7 +641,9 @@ impl Desk {
         given.remove("body");
         all.push(json!({ "marker": marker, "given": given, "mark": mark }));
         let first = all.len().saturating_sub(DRAFTS);
-        let _ = std::fs::write(self.dir.join("agent-drafts.json"), Value::from(all.split_off(first)).to_string());
+        let all = all.split_off(first);
+        learn(&self.dir, &all);
+        let _ = std::fs::write(self.dir.join("agent-drafts.json"), Value::from(all).to_string());
     }
 
     /// Writes a draft of an agent anew. One that the person has written or changed is theirs, and stays as it is.
@@ -665,6 +668,20 @@ impl Desk {
             all.insert(name.clone(), value.clone());
         }
         self.write(&all, Some((marker, mail)))
+    }
+
+    /// What somebody has to look at first is nothing to answer in the morning: where a draft stands already, where the sender may be somebody else, and what a machine or a list has sent.
+    fn may_answer(&self, given_: &Map<String, Value>) -> Done<()> {
+        let mail = given(given_, "reply_to", number)?.ok_or("Which mail does it answer? Give reply_to.")?;
+        let mails = self.conversation(mail)?;
+        if mails.iter().any(|(one, _)| one.flags & DRAFT != 0) {
+            return Err("There is a draft in this conversation already. Leave it as it is.".into());
+        }
+        let Some(last) = needs::last(&mails) else { return Err(NOBODY.into()) };
+        if last.0.flags & SENT == 0 && (!needs::is_answerable(last) || self.store.is_unproven(last.0.id)) {
+            return Err("This one takes no answer, or its sender could not be confirmed. The person has to look at it themselves.".into());
+        }
+        Ok(())
     }
 
     /// Writes a new draft, or the one with this marker and number once more.
@@ -753,6 +770,32 @@ impl Desk {
         let drafts = index.place(&Folder::Drafts.filter(None, 0));
         drafts.iter().take(50).map(|row| row.mail).find(|mail| self.store.marker_of(*mail).ok().flatten().as_deref() == Some(marker))
     }
+}
+
+fn drafts(dir: &Path) -> Vec<Value> {
+    let text = std::fs::read(dir.join("agent-drafts.json")).unwrap_or_default();
+    serde_json::from_slice::<Vec<Value>>(&text).unwrap_or_default()
+}
+
+type Written = Arc<HashSet<String>>;
+
+/// By the folder with the mail, as with the notes in `needs`.
+static WRITTEN: RwLock<Vec<(PathBuf, Written)>> = RwLock::new(vec![]);
+
+/// The markers of the drafts that agents have written, for whoever says so beside one of them.
+pub fn written(dir: &Path) -> Written {
+    if let Some((_, written)) = WRITTEN.read().unwrap_or_else(PoisonError::into_inner).iter().find(|one| one.0 == dir) {
+        return written.clone();
+    }
+    learn(dir, &drafts(dir))
+}
+
+fn learn(dir: &Path, drafts: &[Value]) -> Written {
+    let written: Written = Arc::new(drafts.iter().filter_map(|one| Some(one["marker"].as_str()?.to_string())).collect());
+    let mut all = WRITTEN.write().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|one| one.0 != dir);
+    all.push((dir.into(), written.clone()));
+    written
 }
 
 fn address(owners: &[Account], id: u16) -> &str {

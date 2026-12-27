@@ -61,11 +61,11 @@ use Deed::*;
 pub const ALL: [Deed; 25] =
     [Reply, ReplyAll, Forward, Archive, Trash, Spam, Read, Flag, Pin, Snooze, Move, Labels, Block, Leave, Print, Pdf, Original, Find, Popout, CopyLink, Remind, Accept, Maybe, Decline, Rule];
 
-/// The menu of a conversation. `None` is a line between two groups.
+/// The menu of a conversation. `None` is a line between two groups. Spam stands far from Archive, because the mail service hears of it and one press counts for every mail of a conversation.
 const MENU: [Option<Deed>; 25] = [
     Some(Accept), Some(Maybe), Some(Decline), None,
-    Some(Reply), Some(ReplyAll), Some(Forward), None, Some(Archive), Some(Trash), Some(Spam), None, Some(Read), Some(Flag), Some(Pin), Some(Snooze), Some(Remind), None, Some(Move),
-    Some(Labels), None, Some(Rule), Some(Block), Some(Leave), Some(Popout),
+    Some(Reply), Some(ReplyAll), Some(Forward), None, Some(Archive), Some(Trash), None, Some(Read), Some(Flag), Some(Pin), Some(Snooze), Some(Remind), None, Some(Move),
+    Some(Labels), None, Some(Rule), Some(Block), Some(Spam), Some(Leave), Some(Popout),
 ];
 /// What the reader adds to it.
 const READER: [Option<Deed>; 6] = [None, Some(Find), Some(Print), Some(Pdf), Some(Original), Some(CopyLink)];

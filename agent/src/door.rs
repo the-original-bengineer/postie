@@ -60,7 +60,7 @@ fn serve(guest: &UnixStream, dir: &Path, app: Arc<dyn App>) -> io::Result<()> {
             desk = Some(Desk::open(dir, app.clone()));
         }
         let answer = match &desk {
-            Some(Ok(desk)) => desk.call(call["tool"].as_str().unwrap_or_default(), &call["given"]),
+            Some(Ok(desk)) => desk.call(call["tool"].as_str().unwrap_or_default(), &call["given"], call["alone"] == true),
             Some(Err(trouble)) => Err(trouble.clone()),
             None => unreachable!("opened above"),
         };

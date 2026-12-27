@@ -123,6 +123,8 @@ pub struct Told {
     pub account: (String, u32),
     pub words: String,
     pub draft: Option<u32>,
+    /// Claude has written that draft.
+    pub ready: bool,
 }
 
 /// The newest mail with somebody.
@@ -762,7 +764,7 @@ impl Mails {
         let own = accounts.iter().find(|own| own.id == about.account);
         let note = needs::notes(&self.dir).of(about.id, about.date).cloned();
         Some(Told {
-            mail: row.mail, date: about.date, name: shown(&name, &address, false, about.account, &accounts), letter: picture(&name, &address).0, colors: picture(&name, &address).1,
+            ready: line.ready, mail: row.mail, date: about.date, name: shown(&name, &address, false, about.account, &accounts), letter: picture(&name, &address).0, colors: picture(&name, &address).1,
             trusted: if mine { true } else { line.trusted }, address, account: own.map(|own| (own.name.clone(), own.color)).unwrap_or_default(),
             words: note.map(|note| note.why).filter(|why| !why.is_empty()).unwrap_or(line.subject),
             draft: mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == DRAFT).map(|(mail, _)| mail.id),
@@ -835,6 +837,9 @@ impl Mails {
         if line.draft && let Some((mail, _)) = mails.first() {
             line.leaves = self.store.leaves(mail.account, mail.thread, i64::from(when::now()) * 1000).ok().flatten();
             line.stuck = self.store.hangs(mail.account, mail.thread).unwrap_or(false);
+            let written = agent::desk::written(&self.dir);
+            let draft = mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == DRAFT);
+            line.ready = !written.is_empty() && line.leaves.is_none() && !line.stuck && draft.is_some_and(|(mail, _)| written.contains(&self.marker_of(mail.id)));
             line.flags = self.meant_by(&row);
         }
         if self.among_needs.get()

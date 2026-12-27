@@ -282,20 +282,20 @@ pub fn mornings() {
 }
 
 fn look() {
-    let (on, hour, nudges) = settings::with(|settings| (settings.agents && settings.sorts_needs, settings.sorts_at, settings.writes_nudges));
+    let (on, hour, writes) = settings::with(|settings| (settings.agents && settings.sorts_needs, settings.sorts_at, (settings.writes_nudges, settings.writes_replies)));
     if on && MORNING.with_borrow(Option::is_none) && !is_clearing() && crate::has_accounts() {
         let mut dir = std::path::PathBuf::new();
         with_mails(|mails| dir = mails.dir().into());
         let now = engine::when::now();
         if morning::is_due(&dir, now, hour) && morning::begins(&dir, now) {
-            sort(dir, nudges);
+            sort(dir, writes);
         }
     }
     crate::later(EVERY, look);
 }
 
-/// Has Claude sort what needs the person, with nobody watching. It gets no more tools than that needs.
-fn sort(dir: std::path::PathBuf, nudges: bool) {
+/// Has Claude sort what needs the person, with nobody watching, and write nudges and easy answers where the person wants them. It gets no more tools than that needs.
+fn sort(dir: std::path::PathBuf, (nudges, replies): (bool, bool)) {
     let (stop, app, turn) = (Stop::default(), agents::way(), TURN.get() + 1);
     TURN.set(turn);
     MORNING.set(Some(stop.clone()));
@@ -303,14 +303,15 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
         std::thread::spawn(move || stop.now());
     });
     let begun = std::thread::Builder::new().name("morning".into()).spawn(move || {
+        let before = agent::desk::written(&dir);
         let run = || -> Result<bool, String> {
             let work = morning::work(&dir)?;
-            if work.unsorted + work.sent == 0 && (work.waits == 0 || !nudges) {
+            if work.unsorted + work.sent == 0 && (work.waits == 0 || !nudges) && (work.open == 0 || !replies) {
                 return Ok(false);
             }
             let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
             let (mut wrong, mut over) = (None, false);
-            let question = Question { program, at: dir.join("claude"), app, session: None, reach: if nudges { Reach::Nudge } else { Reach::Sort }, text: morning::question(nudges) };
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::morning(nudges, replies), text: morning::question(nudges, replies) };
             claude::ask(&question, &stop, |said| match said {
                 Said::Wrong(why) => wrong = Some(why),
                 Said::Done => over = true,
@@ -323,6 +324,7 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
             }
         };
         let how = run();
+        let written = agent::desk::written(&dir).difference(&before).count();
         if how.is_ok() {
             morning::ends(&dir, engine::when::now());
         }
@@ -330,7 +332,7 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
             MORNING.set(None);
             TURN.set(TURN.get() + 1);
             match how {
-                Ok(true) => toast::show("Claude sorted what needs you", Some(("Show", Box::new(|| with_window(|w| w.places.choose(crate::mails::Place { account: None, folder: engine::place::Folder::Needs }))))), 10.0),
+                Ok(true) => toast::show(&match written { 0 => "Claude sorted what needs you".into(), 1 => "Claude wrote a draft for you to read".into(), some => format!("Claude wrote {some} drafts for you to read") }, Some(("Show", Box::new(|| with_window(|w| w.places.choose(crate::mails::Place { account: None, folder: engine::place::Folder::Needs }))))), 10.0),
                 Ok(false) => {}
                 Err(why) => toast::warn(&format!("The morning sort did not work. {why}")),
             }

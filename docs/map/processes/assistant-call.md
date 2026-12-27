@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: 79fb986d85a604c7
+Reviewed: fb120437e922066d
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -23,7 +23,7 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Steps
 
-1. The [headless entry](../../../mac/src/agents.rs#L41-L49) selects reach. [Protocol handling](../../../agent/src/talk.rs#L47-L78) separates tool listing from invocation.
+1. The [headless entry](../../../mac/src/agents.rs#L41-L49) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
 2. [Line::may](../../../agent/src/talk.rs#L83-L99) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L102) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
 3. [Desk::call](../../../agent/src/desk.rs#L119-L148) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L207-L214) saves an assistant draft with no send time.
 
@@ -42,4 +42,4 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L624) and [bridge reconnection](../../../agent/tests/whole.rs#L824).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L627) and [bridge reconnection](../../../agent/tests/whole.rs#L836).

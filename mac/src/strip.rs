@@ -448,7 +448,7 @@ impl Strip {
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
         let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
-            pill(&[("Mark as Spam", Do::Deed(Deed::Spam), |i| &i.spam), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
+            pill(&[("Archive", Do::Deed(Deed::Archive), |i| &i.archive), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
             pill(&[("Reply", Do::Deed(Deed::Reply), |i| &i.reply), ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all), ("Forward", Do::Deed(Deed::Forward), |i| &i.forward)]),
             pill(&[("More", Do::More, |i| &i.more), ("Open in New Window", Do::Deed(Deed::Popout), |i| &i.popout)]),
         ];

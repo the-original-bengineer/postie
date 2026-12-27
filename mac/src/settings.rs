@@ -185,6 +185,8 @@ pub struct Settings {
     pub sorts_at: u8,
     /// And writes a few nudges for what they wait for.
     pub writes_nudges: bool,
+    /// And answers the easy ones of those who wait for the person, as drafts.
+    pub writes_replies: bool,
     /// Agents may see when the person is free, between these minutes of a day.
     pub sees_calendar: bool,
     pub day_starts: u16,
@@ -222,6 +224,8 @@ pub struct Settings {
     pub look: String,
     /// The person had the look of the sky once, so whatever they have now is what they chose.
     pub knows_sky: bool,
+    /// Archive has taken the place of Spam on the rows.
+    pub knows_archive: bool,
     pub preview_lines: u8,
     /// The same for the look of paper, which is made for fewer.
     pub paper_lines: u8,
@@ -305,6 +309,7 @@ impl Default for Settings {
             sorts_needs: false,
             sorts_at: 7,
             writes_nudges: false,
+            writes_replies: false,
             sees_calendar: false,
             day_starts: 9 * 60,
             day_ends: 17 * 60 + 30,
@@ -338,7 +343,8 @@ impl Default for Settings {
             date_format: "dmy".into(),
             hours_24: true,
             quick_actions: true,
-            quick: ["spam", "none", "read", "trash"].map(String::from),
+            quick: ["archive", "none", "read", "trash"].map(String::from),
+            knows_archive: false,
             swipe_actions: true,
             left_short_action: "trash".into(),
             left_long_action: "trash".into(),
@@ -444,6 +450,10 @@ pub fn open(dir: &Path) {
         if settings.look == "classic" {
             settings.look = "sky".into();
         }
+    }
+    // Spam was the first button on a row before, where a press that is meant for the row hits it easily.
+    if !std::mem::replace(&mut settings.knows_archive, true) && settings.quick == ["spam", "none", "read", "trash"] {
+        settings.quick[0] = "archive".into();
     }
     tell(&settings);
     NOW.set((file, settings));

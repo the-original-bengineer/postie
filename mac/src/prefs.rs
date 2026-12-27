@@ -1483,9 +1483,10 @@ fn agents(form: &mut Form, now: &Settings) {
             const HOURS: std::ops::Range<u8> = 5..13;
             let names: Vec<String> = HOURS.map(|hour| clock(u16::from(hour) * 60)).collect();
             form.choice("Not before", &names, usize::from(now.sorts_at.saturating_sub(HOURS.start)), |n| set(|settings| settings.sorts_at = HOURS.start + n as u8));
+            form.check("It also drafts answers to the easy ones, up to 8 a day", now.writes_replies, |on| set(|settings| settings.writes_replies = on));
             form.check("It also drafts nudges for what you wait for, up to 5 a day", now.writes_nudges, |on| set(|settings| settings.writes_nudges = on));
             form.row();
-            form.say("It also notes what you promised in mail that you sent. New conversations in Needs You and your sent mail of the last days go to Anthropic then without you asking each time. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
+            form.say("It also notes what you promised in mail that you sent. New conversations in Needs You and your sent mail of the last days go to Anthropic then without you asking each time. Drafts wait for you to read, fix and send, and leave a gap in [brackets] where only you know the answer. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
         }
         form.check("Let agents see when you are free", now.sees_calendar, |on| {
             set(|settings| settings.sees_calendar = on);

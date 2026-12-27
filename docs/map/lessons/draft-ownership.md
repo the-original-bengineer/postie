@@ -12,7 +12,7 @@ test: changes_only_drafts_of_its_own
 
 # Respect a draft after the user takes over
 
-Reviewed: 03a5e135dce00ff5
+Reviewed: 51cb432db94d281c
 Sources: `agent/src/desk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ The same Message-ID can survive a user edit. Treating it as continuing permissio
 
 ## Correction
 
-[Desk::change](../../../agent/src/desk.rs#L647-L667) checks that the draft is known, closed and still matches its recorded text. Keep the existing recipient and thread when revising a permitted draft.
+[Desk::change](../../../agent/src/desk.rs#L650-L670) checks that the draft is known, closed and still matches its recorded text. Keep the existing recipient and thread when revising a permitted draft.
 
 ## Verification
 
