@@ -656,7 +656,7 @@ fn run<S: Side>(seed: u64, dir: &Path, trace: bool, make: impl Fn(Random, i64, &
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "serve") {
-        let number = |n: usize| args[n].parse::<u32>().expect("usage: trial serve <port> <accounts> <mails in each> [shown or album]");
+        let number = |n: usize| args[n].parse::<u32>().expect("usage: trial serve <port> <accounts> <mails in each> [shown, album or postie]");
         return serve::run(number(1) as u16, number(2).into(), number(3), args.get(4).map_or("", |a| a));
     }
     if args.first().is_some_and(|a| a == "fuzz") {

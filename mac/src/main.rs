@@ -11,6 +11,7 @@ mod capsule;
 mod card;
 mod claude;
 mod clear;
+mod client;
 mod composer;
 mod crowd;
 mod deed;
@@ -242,6 +243,7 @@ impl Window {
             Folder::Subscriptions => nothing(|i| &i.lists, "No Subscriptions", "Mail that you can unsubscribe from is listed here. It stays in your Inbox as well."),
             Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
             Folder::Waits => nothing(|i| &i.waits, "Nothing to Follow Up", "When you ask somebody something and hear nothing for three days, the conversation is listed here. Archive takes it off this list."),
+            Folder::Clients => nothing(|i| &i.clients, "No Clients Yet", "Companies that you write to and that write back are listed here by themselves."),
             Folder::Calendar => nothing(|i| &i.today, "Your Calendar", ""),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
         }
@@ -587,6 +589,7 @@ pub fn faced(is: &dyn Fn(&str) -> bool) {
     });
     reader::all().iter().for_each(|reader| reader.paper.faced(is));
     subs::faced();
+    client::faced();
     prefs::faced();
     mates::faced();
     card::faced();
@@ -2013,7 +2016,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -2060,6 +2063,7 @@ pub fn menu() {
                             What::Day => "calendar.day.timeline.left",
                             What::Go(Folder::Needs) => "checklist",
                             What::Go(Folder::Waits) => "hourglass",
+                            What::Go(Folder::Clients) => "building.2",
                             What::Go(Folder::Calendar) => "calendar",
                             What::Event => "calendar.badge.plus",
                             What::Invite => "person.badge.plus",

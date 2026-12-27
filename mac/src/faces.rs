@@ -99,6 +99,12 @@ pub fn face(address: &str, trusted: bool) -> Option<Face> {
     })
 }
 
+/// The logo of the company behind an address.
+pub fn firm(address: &str) -> Option<Face> {
+    let (wanted, outside) = settings::with(|settings| (settings.profile_pictures, settings.autoload_images));
+    BOOK.with_borrow_mut(|book| book.as_mut().filter(|_| wanted)?.see(&face::place(&address.to_lowercase())?, outside, false))
+}
+
 /// The photo of this person, and never the logo of their company: among colleagues that would be the same picture for everybody.
 pub fn portrait(address: &str) -> Option<Face> {
     let (wanted, contacts) = settings::with(|settings| (settings.profile_pictures, settings.contact_photos));

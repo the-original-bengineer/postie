@@ -5,7 +5,7 @@
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 stop() { echo "$1" >&2; exit 1; }
-[ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || stop "This needs a Mac with Apple silicon."
+[ "$(uname -s)" = Darwin ] || stop "This needs a Mac."
 [ -x "$HOME/.cargo/bin/cargo" ] && PATH="$HOME/.cargo/bin:$PATH"
 out=${1:-$root/target/look}
 mkdir -p "$out"; out=$(cd "$out" && pwd)
@@ -29,7 +29,7 @@ codesign --force --sign - "$app"
 at=http://127.0.0.1:$port
 echo "{\"installed\":{\"client_id\":\"trial\",\"client_secret\":\"trial\",\"auth_uri\":\"$at/auth\",\"token_uri\":\"$at/token\",\"api_uri\":\"$at\"}}" >"$dir/data/google.json"
 echo '{"ana@studionorte.example":"key-0","ana.reyes@mail.example":"key-1","orders@studionorte.example":"key-2"}' >"$dir/keys.json"
-"$root/target/release/trial" serve $port 3 0 album >"$out/gmail.txt" 2>&1 &
+"$root/target/release/trial" serve $port 3 0 postie >"$out/gmail.txt" 2>&1 &
 gmail=$!; n=0
 while ! grep -q ready "$out/gmail.txt" && [ $n -lt 40 ]; do sleep 0.25; n=$((n + 1)); done
 grep -q ready "$out/gmail.txt" || stop "The invented Gmail did not start: $(tail -1 "$out/gmail.txt")"

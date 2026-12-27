@@ -80,7 +80,7 @@ const fn key(group: &'static str, name: &'static str, usual: &'static str, what:
     Key { group, name, usual, what }
 }
 
-pub const KEYS: [Key; 70] = [
+pub const KEYS: [Key; 71] = [
     key("Application", "New Message", "c,d,cmd+n", What::New),
     key("Application", "Search", "/,cmd+k", What::Search),
     key("Application", "Undo", "cmd+z", What::Undo),
@@ -145,6 +145,7 @@ pub const KEYS: [Key; 70] = [
     key("Go to", "Go to Needs You", "g n", What::Go(Folder::Needs)),
     key("Go to", "Clear Out Needs You", "g o", What::Clear),
     key("Go to", "Go to Follow Up", "g f", What::Go(Folder::Waits)),
+    key("Go to", "Go to Clients", "g l", What::Go(Folder::Clients)),
     key("Go to", "Go to Calendar", "g c", What::Go(Folder::Calendar)),
     key("Go to", "Go to Flagged", "g s", What::Go(Folder::Flagged)),
     key("Go to", "Go to Sent", "g t", What::Go(Folder::Sent)),

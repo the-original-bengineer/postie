@@ -1,0 +1,170 @@
+//! The companies that the person works with, worked out from whom they write to: everybody at one place who writes and is written to. Addresses that anybody can have say nothing
+//! about a company, so nobody is found by them.
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use crate::doubt::is_public;
+use crate::guard::owned;
+use crate::index::{INBOX, Index, Row};
+use crate::people::{Person, addresses, closeness, is_machine};
+use crate::place::Folder;
+use crate::store::Store;
+
+type Result<T> = rusqlite::Result<T>;
+
+/// Fewer mails to them than this, or none from them, and it was no work together.
+const LEAST: u32 = 2;
+/// Whom the person has not heard of for so long is no client any more, until they write again.
+const LONG: u32 = 2 * 365 * 86_400;
+/// The list of all clients goes back so far.
+const LATELY: u32 = 90 * 86_400;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Firm {
+    /// "chenandmoss.example".
+    pub place: String,
+    /// "Chenandmoss".
+    pub name: String,
+    /// The closest first.
+    pub people: Vec<Person>,
+    pub sent: u32,
+    pub received: u32,
+    pub last: u32,
+}
+
+/// These are no clients, because the person has said so.
+static HIDDEN: RwLock<Vec<String>> = RwLock::new(vec![]);
+
+pub fn hide(places: &[String]) {
+    *HIDDEN.write().unwrap_or_else(PoisonError::into_inner) = places.to_vec();
+}
+
+/// The place of an address that says for whom somebody works.
+pub fn place(address: &str) -> Option<String> {
+    let place = owned(address.rsplit_once('@')?.1.trim_end_matches('.')).to_lowercase();
+    (place.contains('.') && !is_public(&place)).then_some(place)
+}
+
+/// "weber-messebau.example" is "Weber Messebau".
+pub fn name(place: &str) -> String {
+    let words = place.split('.').next().unwrap_or_default().split(['-', '_']).filter(|word| !word.is_empty());
+    words.map(|word| {
+        let mut letters = word.chars();
+        // Three letters are nearly always letters of longer words.
+        if word.chars().count() < 4 { word.to_uppercase() } else { letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect() }
+    }).collect::<Vec<_>>().join(" ")
+}
+
+/// The search that finds everything with them.
+pub fn search(place: &str) -> String {
+    format!("with:{place}")
+}
+
+/// Those whom the person writes to, the closest first. `own` are the addresses of the person.
+pub fn firms(people: &[Person], own: &[String], hidden: &[String], now: u32) -> Vec<Firm> {
+    let own: Vec<String> = own.iter().filter_map(|own| place(own)).collect();
+    let mut all: BTreeMap<String, Firm> = BTreeMap::new();
+    for person in people.iter().filter(|person| !is_machine(&person.address)) {
+        let Some(place) = place(&person.address).filter(|place| !own.contains(place) && !hidden.contains(place)) else { continue };
+        let firm = all.entry(place.clone()).or_insert_with(|| Firm { name: name(&place), place, ..Firm::default() });
+        (firm.sent, firm.received, firm.last) = (firm.sent + person.sent, firm.received + person.received, firm.last.max(person.last));
+        firm.people.push(person.clone());
+    }
+    let mut all: Vec<(f64, Firm)> = all.into_values().filter(|firm| firm.sent >= LEAST && firm.received > 0 && firm.last.saturating_add(LONG) > now).map(|mut firm| {
+        firm.people.sort_by(|a, b| closeness(b, now).total_cmp(&closeness(a, now)));
+        (firm.people.iter().map(|person| closeness(person, now)).sum(), firm)
+    }).collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    all.into_iter().map(|one| one.1).collect()
+}
+
+/// Works out who is a client and which conversations are with one. What was found about a mail does not change.
+#[derive(Default)]
+pub struct Clients {
+    all: Arc<Vec<Firm>>,
+    /// For which `when` that was: new mail makes it again, and so does another word of the person.
+    of: Option<(usize, Vec<String>)>,
+    places: HashMap<u32, Vec<String>>,
+}
+
+impl Clients {
+    pub fn all(&mut self, store: &Store, index: &Index, now: u32) -> Result<Arc<Vec<Firm>>> {
+        let hidden = HIDDEN.read().unwrap_or_else(PoisonError::into_inner).clone();
+        if self.of.as_ref() != Some(&(index.len(), hidden.clone())) {
+            let own: Vec<String> = store.accounts()?.into_iter().map(|own| own.address).collect();
+            self.all = Arc::new(firms(store.people()?.list(), &own, &hidden, now));
+            self.of = Some((index.len(), hidden));
+        }
+        Ok(self.all.clone())
+    }
+
+    /// The conversations of the last months in the Inbox with any of them, the newest first.
+    pub fn rows(&mut self, store: &Store, index: &mut Index, account: Option<u16>, now: u32) -> Result<Vec<Row>> {
+        let all = self.all(store, index, now)?;
+        let mut filter = Folder::Inbox.filter(account, 0);
+        filter.since = now.saturating_sub(LATELY);
+        let mut rows = index.place(&filter);
+        let mut trouble = None;
+        rows.retain(|row| row.flags & INBOX != 0 && match self.with(store, row.mail) {
+            Ok(places) => places.iter().any(|place| all.iter().any(|firm| firm.place == *place)),
+            Err(e) => { trouble = Some(e); false }
+        });
+        trouble.map_or(Ok(rows), Err)
+    }
+
+    /// The places of everybody on a mail.
+    fn with(&mut self, store: &Store, mail: u32) -> Result<&[String]> {
+        if !self.places.contains_key(&mail) {
+            let head = store.head(mail)?;
+            let mut places: Vec<String> = addresses(&head.from).into_iter().chain(addresses(&head.to)).filter_map(|(_, address)| place(&address)).collect();
+            places.sort_unstable();
+            places.dedup();
+            self.places.insert(mail, places);
+        }
+        Ok(&self.places[&mail])
+    }
+}
+
+/// A picture that stands in a signature and no file that somebody has sent.
+pub fn is_decoration(name: &str) -> bool {
+    let low = name.to_lowercase();
+    let stem = low.rsplit_once('.').map_or(&*low, |(stem, _)| stem);
+    let numbered = |begin: &str| stem.strip_prefix(begin).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
+    low.ends_with(".ics") || low.ends_with(".vcf") || low.ends_with(".p7s") || low == "smime.p7m" || low.ends_with(".gif")
+        || numbered("image") || numbered("outlook-") || ["logo", "signature", "facebook", "linkedin", "instagram", "twitter", "icon"].iter().any(|word| stem.starts_with(word)) && !low.ends_with(".pdf")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u32 = 86_400;
+
+    fn person(address: &str, sent: u32, received: u32, ago: u32) -> Person {
+        Person { address: address.into(), name: String::new(), sent, received, last: 1_000 * DAY - ago * DAY }
+    }
+
+    #[test]
+    fn finds_the_companies() {
+        let people = [
+            person("laura@chenandmoss.example", 9, 12, 1), person("tomas@mail.chenandmoss.example", 1, 4, 3), person("noreply@chenandmoss.example", 0, 90, 0), person("priya@casaoliva.example", 30, 20, 2),
+            person("sam@gmail.com", 50, 50, 0), person("mei@studionorte.example", 80, 80, 0), person("shop@books.example", 0, 40, 1), person("once@hotel.example", 1, 1, 5), person("old@past.example", 20, 20, 900), person("x@hidden.example", 9, 9, 1),
+        ];
+        let all = firms(&people, &["ana@studionorte.example".into(), "ana@gmail.com".into()], &["hidden.example".into()], 1_000 * DAY);
+        assert_eq!(all.iter().map(|firm| &*firm.place).collect::<Vec<_>>(), ["casaoliva.example", "chenandmoss.example"]);
+        assert_eq!((all[1].sent, all[1].received, all[1].last, all[1].people.len(), &*all[1].people[0].address), (10, 16, 999 * DAY, 2, "laura@chenandmoss.example"));
+    }
+
+    #[test]
+    fn names_a_company() {
+        assert_eq!(["weber-messebau.example", "abc.example", "casaoliva.example"].map(name), ["Weber Messebau", "ABC", "Casaoliva"]);
+        assert_eq!((place("Laura@Mail.Chen.example"), place("sam@gmail.com"), place("nobody")), (Some("chen.example".into()), None, None));
+        assert_eq!(search("chen.example"), "with:chen.example");
+    }
+
+    #[test]
+    fn knows_what_is_only_decoration() {
+        assert!(["image001.png", "Outlook-1a2b.png", "logo.png", "invite.ics", "smime.p7s", "LinkedIn.png"].iter().filter(|name| is_decoration(name)).count() >= 5);
+        assert!(["Menu.pdf", "image of the shop.jpg", "logo-final.pdf", "Plan 001.png", "Offer.docx"].iter().all(|name| !is_decoration(name)));
+    }
+}

@@ -1,0 +1,490 @@
+//! Everything with one client on one page: what is open between them and the person, the meetings, the people there and the files that went back and forth. The list beside it has
+//! their mail. Before one is chosen the page lists all clients. `engine::firms` works out who they are, and nothing here needs an agent.
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use agenda::{Event, Wish, day};
+use dispatch2::DispatchQueue;
+use engine::firms::{self, Firm};
+use engine::index::Row;
+use engine::place::Folder;
+use engine::when;
+use objc2::MainThreadOnly;
+use objc2_core_foundation::CGRect;
+use objc2_core_graphics::CGColor;
+
+use crate::button::{Button, Pick, Style};
+use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
+use crate::forms::{Form, Page};
+use crate::mails::Told;
+use crate::stead::{self, What};
+use crate::{card, claude, composer, faces, grouped, icons, panes, plan, planner, settings, toast, week, with_mails, with_window};
+
+const SIDE: f64 = 28.0;
+const WIDEST: f64 = 680.0;
+const CARD: f64 = 64.0;
+const LINE: f64 = 46.0;
+const FACE: f64 = 32.0;
+const BUTTON: f64 = 30.0;
+/// So many of each are on the page of one client, and so many clients on the page of all.
+const OPEN: usize = 8;
+const PEOPLE: usize = 8;
+const FILES: usize = 8;
+const COMING: usize = 3;
+const MOST: usize = 80;
+/// Between them and the person, and between the person and them.
+const YOURS: u32 = 0xe8_8a_1c;
+const THEIRS: u32 = 0x3f_7f_e8;
+
+#[derive(Default)]
+struct State {
+    all: Arc<Vec<Firm>>,
+    known: bool,
+    asked: bool,
+    /// What waits for the person, and what they wait for.
+    needs: Vec<Row>,
+    waits: Vec<Row>,
+    /// The client on the page, all mails with them, and the files among these.
+    place: String,
+    mails: HashSet<u32>,
+    files: Vec<(u32, u32, String, String)>,
+}
+
+thread_local! {
+    /// Where the page would lie over the list: the client whose mail the person wants to see instead.
+    static MAIL_OF: RefCell<Option<String>> = const { RefCell::new(None) };
+    static STATE: RefCell<State> = RefCell::default();
+}
+
+/// The place that the search in the toolbar asks for.
+pub fn chosen() -> Option<String> {
+    let mut typed = String::new();
+    with_window(|w| typed = w.header.typed());
+    typed.trim().strip_prefix("with:").filter(|place| !place.is_empty() && !place.contains(char::is_whitespace)).map(str::to_string)
+}
+
+/// Whether there is anything to show.
+pub fn has_words() -> bool {
+    STATE.with_borrow(|state| state.known && !state.all.is_empty())
+}
+
+/// Opens the page of this client.
+pub fn open(place: &str) {
+    let text = firms::search(place);
+    with_window(|w| {
+        if w.place().folder != Folder::Clients {
+            w.places.choose(crate::mails::Place { account: None, folder: Folder::Clients });
+        }
+        w.reader.close(None);
+        w.header.search(&text);
+    });
+    stead::renew();
+}
+
+/// Asks the engine what there is now. The page changes only when that is something else than before.
+pub fn want() {
+    if STATE.with_borrow_mut(|state| std::mem::replace(&mut state.asked, true)) {
+        return;
+    }
+    with_mails(|mails| {
+        mails.owed(|needs, waits| DispatchQueue::main().exec_async(move || {
+            let key = |rows: &[Row]| rows.iter().map(|row| (row.mail, row.count)).collect::<Vec<_>>();
+            let is_new = STATE.with_borrow_mut(|state| {
+                let is_new = key(&state.needs) != key(&needs) || key(&state.waits) != key(&waits);
+                (state.needs, state.waits) = (needs, waits);
+                is_new
+            });
+            if is_new {
+                stead::renew();
+            }
+        }));
+        mails.clients(|all| DispatchQueue::main().exec_async(move || {
+            let is_new = STATE.with_borrow_mut(|state| {
+                state.asked = false;
+                let is_new = !state.known || state.all != all;
+                (state.all, state.known) = (all, true);
+                is_new
+            });
+            if is_new {
+                stead::renew();
+            }
+        }));
+    });
+    let Some(place) = chosen() else { return };
+    with_mails(|mails| mails.look(&firms::search(&place), None, move |found| DispatchQueue::main().exec_async(move || {
+        let found_set: HashSet<u32> = found.iter().copied().collect();
+        if STATE.with_borrow(|state| state.place == place && state.mails == found_set) {
+            return;
+        }
+        let mut files = vec![];
+        with_mails(|mails| files = mails.files_among(&found, FILES));
+        STATE.with_borrow_mut(|state| (state.place, state.mails, state.files) = (place, found_set, files));
+        stead::renew();
+    })));
+}
+
+/// The clients whom the person wants to see first come first.
+fn in_order(all: &[Firm]) -> Vec<Firm> {
+    let first = settings::with(|settings| settings.clients_first.clone());
+    let mut all = all.to_vec();
+    all.sort_by_key(|firm| !first.contains(&firm.place));
+    all
+}
+
+fn is_with(event: &Event, place: &str) -> bool {
+    event.others().any(|guest| firms::place(&guest.address).as_deref() == Some(place)) || firms::place(&event.host).as_deref() == Some(place)
+}
+
+/// The meetings with this client: those that come, and the last one that was.
+fn meetings(place: &str) -> (Vec<Event>, Option<Event>) {
+    let (book, now) = (planner::book(), when::now());
+    let mut all: Vec<Event> = book.events.iter().filter(|event| !event.is_veiled && event.said != agenda::Answer::No && is_with(event, place)).cloned().collect();
+    all.sort_by_key(|event| event.start);
+    all.dedup_by(|a, b| a.uid == b.uid && !a.uid.is_empty() && a.start == b.start);
+    let last = all.iter().rev().find(|event| event.end <= now).cloned();
+    (all.into_iter().filter(|event| event.end > now).take(COMING).collect(), last)
+}
+
+/// Puts it all on the page.
+pub fn fill(page: &Page) {
+    let form = Form::new(page);
+    let room = (page.frame().size.width - 2.0 * SIDE).clamp(200.0, WIDEST);
+    let x = ((page.frame().size.width - room) / 2.0).max(SIDE);
+    let end = match chosen() {
+        Some(place) => one(&form, &place, x, room),
+        None => everybody(&form, x, room),
+    };
+    page.end(end + 24.0);
+}
+
+fn text(form: &Form, area: CGRect, words: &str, paint: impl Fn(&Pen, &Theme, CGRect, &str) + 'static) {
+    form.known(words, area);
+    let words = words.to_string();
+    form.paint(area, move |pen, t, area| paint(pen, t, area, &words));
+}
+
+fn grey(form: &Form, area: CGRect, words: &str) {
+    text(form, area, words, |pen, t, area, words| _ = pen.text(&t.note, &t.grey, words, area.origin.x, area.origin.y, area.size.height, area.size.width));
+}
+
+fn centre(pen: &Pen, font: &Font, color: &CGColor, words: &str, area: CGRect) {
+    pen.text(font, color, words, area.origin.x + (area.size.width - font.width(words)) / 2.0, area.origin.y, area.size.height, area.size.width);
+}
+
+/// The logo of a company, or its first letter.
+fn logo(form: &Form, firm: &Firm, area: CGRect) {
+    let (address, name) = (firm.people.first().map(|one| one.address.clone()).unwrap_or_default(), firm.name.clone());
+    form.paint(area, move |pen, t, area| match faces::firm(&address) {
+        Some(face) => pen.face(&face, area, &t.line),
+        None => {
+            let (letter, colors) = engine::names::picture(&name, &address);
+            pen.gradient(area, colors.0, (colors.1, 1.0), true, false, 1.0);
+            centre(pen, if area.size.width > 40.0 { &t.subject } else { &t.initial }, &t.on_accent, &letter, area);
+        }
+    });
+}
+
+fn plural(n: usize, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{} {one}s", grouped(n as u64)) }
+}
+
+fn everybody(form: &Form, x: f64, room: f64) -> f64 {
+    let (all, needs, waits) = STATE.with_borrow(|state| (state.all.clone(), state.needs.clone(), state.waits.clone()));
+    let all = in_order(&all);
+    let mut y = 30.0;
+    text(form, rect(x, y, room, 28.0), "Clients", |pen, t, area, words| _ = pen.text(&t.subject, &t.text, words, area.origin.x, area.origin.y, 28.0, area.size.width));
+    grey(form, rect(x, y + 32.0, room, 18.0), "The companies that you write with, the closest first.");
+    y += 68.0;
+    // Which company each open conversation is with.
+    let places = |rows: &[Row]| -> Vec<String> {
+        let mut all = vec![];
+        with_mails(|mails| all.extend(rows.iter().filter_map(|row| firms::place(&mails.told(*row)?.address))));
+        all
+    };
+    let (needs, waits) = (places(&needs), places(&waits));
+    let first = settings::with(|settings| settings.clients_first.clone());
+    for firm in all.iter().take(MOST) {
+        let count = |all: &[String]| all.iter().filter(|place| **place == firm.place).count();
+        let (yours, theirs, is_first) = (count(&needs), count(&waits), first.contains(&firm.place));
+        let next = meetings(&firm.place).0.into_iter().next();
+        let mut about = vec![];
+        if let Some(event) = &next {
+            about.push(format!("Next: {}", when::in_mail(event.start, when::now())));
+        }
+        about.push(format!("Last mail {}", when::in_list(firm.last, when::now())));
+        let about = about.join(" \u{b7} ");
+        form.paint(rect(x, y, room, CARD), |pen, t, area| pen.round(area, 14.0, &t.field));
+        logo(form, firm, rect(x + 14.0, y + (CARD - 38.0) / 2.0, 38.0, 38.0));
+        let mut end = x + room - 34.0;
+        for (n, words, color) in [(theirs, "theirs", THEIRS), (yours, "yours", YOURS)] {
+            if n > 0 {
+                end = pill(form, end, y + CARD / 2.0, &format!("{n} {words}"), color) - 6.0;
+            }
+        }
+        let left = x + 66.0;
+        text(form, rect(left, y + 12.0, end - left - 8.0, 20.0), &firm.name, move |pen, t, area, words| {
+            let used = pen.text(&t.strong, &t.text, words, area.origin.x, area.origin.y, 20.0, area.size.width - 20.0);
+            if is_first {
+                pen.icon(&t.icons.star_full, area.origin.x + used + 6.0, area.origin.y + 3.0, 13.0, &rgb(0xf0_b4_1c));
+            }
+        });
+        grey(form, rect(left, y + 32.0, end - left - 8.0, 18.0), &about);
+        form.paint(rect(x + room - 28.0, y + CARD / 2.0 - 7.0, 14.0, 14.0), |pen, t, area| pen.icon(&t.icons.next, area.origin.x, area.origin.y, 14.0, &t.grey));
+        let place = firm.place.clone();
+        form.hit(rect(x, y, room, CARD), 14.0, move || later({ let place = place.clone(); move || open(&place) }));
+        y += CARD + 8.0;
+    }
+    y
+}
+
+/// What a click does may take the page away on which it was.
+fn later(act: impl FnOnce() + Send + 'static) {
+    DispatchQueue::main().exec_async(act);
+}
+
+/// A few words on their own colour. Gives where they begin.
+fn pill(form: &Form, right: f64, middle: f64, words: &str, color: u32) -> f64 {
+    let wide = themed(|t| t.tag.width(words)).ceil() + 18.0;
+    text(form, rect(right - wide, middle - 10.0, wide, 20.0), words, move |pen, t, area, words| {
+        pen.round(area, 10.0, &rgba(color, if t.dark { 0.32 } else { 0.15 }));
+        centre(pen, &t.tag, &rgb(if t.dark { 0xff_ff_ff } else { color }), words, area);
+    });
+    right - wide
+}
+
+fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
+    text(form, rect(x, y, room, 20.0), words, |pen, t, area, words| _ = pen.text(&t.strong, &t.text, words, area.origin.x, area.origin.y, 20.0, area.size.width));
+    y + 28.0
+}
+
+/// The ground under lines that belong together, with a thin line between them.
+fn ground(form: &Form, x: f64, y: f64, room: f64, count: usize) {
+    form.paint(rect(x, y, room, count as f64 * LINE), move |pen, t, area| {
+        pen.round(area, 14.0, &t.field);
+        for n in 1..count {
+            pen.fill(rect(area.origin.x + 14.0, area.origin.y + n as f64 * LINE, area.size.width - 28.0, 1.0), &t.line);
+        }
+    });
+}
+
+fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
+    let now = when::now();
+    let (all, needs, waits, mails, files) = STATE.with_borrow(|state| {
+        let is_it = state.place == place;
+        (state.all.clone(), state.needs.clone(), state.waits.clone(), if is_it { state.mails.clone() } else { HashSet::new() }, if is_it { state.files.clone() } else { vec![] })
+    });
+    let firm = all.iter().find(|firm| firm.place == place).cloned().unwrap_or_else(|| Firm { place: place.into(), name: firms::name(place), ..Firm::default() });
+    let mut y = 18.0;
+
+    // Back to all of them.
+    let back = rect(x - 8.0, y, 84.0, 26.0);
+    text(form, back, "Clients", |pen, t, area, words| {
+        pen.icon(&t.icons.back, area.origin.x + 4.0, area.origin.y + 6.0, 14.0, &t.accent);
+        pen.text(&t.side, &t.accent, words, area.origin.x + 21.0, area.origin.y, 26.0, area.size.width);
+    });
+    form.hit(back, 8.0, || later(|| with_window(|w| w.header.search(""))));
+    y += 38.0;
+
+    logo(form, &firm, rect(x, y, 56.0, 56.0));
+    text(form, rect(x + 70.0, y + 4.0, room - 120.0, 28.0), &firm.name, |pen, t, area, words| _ = pen.text(&t.subject, &t.text, words, area.origin.x, area.origin.y, 28.0, area.size.width));
+    let sums = if firm.last == 0 { firm.place.clone() } else { format!("{} \u{b7} {} from them, {} from you", firm.place, grouped(u64::from(firm.received)), grouped(u64::from(firm.sent))) };
+    grey(form, rect(x + 70.0, y + 32.0, room - 120.0, 18.0), &sums);
+    let is_first = settings::with(|settings| settings.clients_first.contains(&firm.place));
+    let star = rect(x + room - 34.0, y + 11.0, 34.0, 34.0);
+    text(form, star, if is_first { "Is at the top of your clients" } else { "Keep at the top of your clients" }, move |pen, t, area, _| {
+        if is_first {
+            pen.icon(&t.icons.star_full, area.origin.x + 8.0, area.origin.y + 8.0, 18.0, &rgb(0xf0_b4_1c));
+        } else {
+            pen.icon(&t.icons.star, area.origin.x + 8.0, area.origin.y + 8.0, 18.0, &t.grey);
+        }
+    });
+    let own = firm.place.clone();
+    form.hit(star, 17.0, move || {
+        settings::change(|settings| if is_first { settings.clients_first.retain(|one| *one != own) } else { settings.clients_first.push(own.clone()) });
+        stead::renew();
+    });
+    y += 74.0;
+
+    // Whoever is closest gets a new mail, and everybody who is around gets the invitation.
+    let to = firm.people.first().map(|one| one.address.clone()).unwrap_or_default();
+    let guests: Vec<(String, String)> = firm.people.iter().take(2).map(|one| (one.name.clone(), one.address.clone())).collect();
+    let mut at = x;
+    if !to.is_empty() {
+        at = button(form, at, y, |i| &i.pencil, "New Message", move || composer::write_for("", &to, "", ""));
+        if planner::book().calendars.iter().any(|one| one.may_write) {
+            at = button(form, at, y, |i| &i.today, "Invite", move || plan::begin(Wish { guests: guests.iter().map(|(name, address)| engine::compose::person(name, address)).collect(), meets: true, ..Wish::default() }));
+        }
+    }
+    if panes::kind() == panes::Kind::Off {
+        let own = firm.place.clone();
+        at = button(form, at, y, |i| &i.inboxes, "Show Mail", move || { MAIL_OF.set(Some(own.clone())); stead::renew(); });
+    }
+    let about = format!(
+        "Where do things stand with {}? Look at the mail with them ({}) and tell me in a few lines what they want from me, what I wait for from them, what was agreed last and what comes next.",
+        firm.name, firms::search(&firm.place)
+    );
+    button(form, at, y, |i| &i.spark, "Ask Claude", move || claude::ask_about(about.clone()));
+    y += BUTTON + 26.0;
+
+    // What is open, with whoever waits for the person first.
+    let mut open: Vec<(bool, Told)> = vec![];
+    let is_theirs = |row: &&Row| mails.contains(&row.mail);
+    with_mails(|all| {
+        open.extend(needs.iter().filter(is_theirs).filter_map(|row| Some((true, all.told(*row)?))));
+        open.extend(waits.iter().filter(is_theirs).filter_map(|row| Some((false, all.told(*row)?))));
+    });
+    let more = open.len().saturating_sub(OPEN);
+    open.truncate(OPEN);
+    y = heading(form, x, y, room, "Open between you");
+    if open.is_empty() {
+        grey(form, rect(x, y, room, 18.0), "Nothing. Nobody waits for an answer.");
+        y += 34.0;
+    } else {
+        ground(form, x, y, room, open.len());
+        for (is_yours, one) in open {
+            let area = rect(x, y, room, LINE);
+            face(form, &one.name, &one.address, one.trusted, rect(x + 14.0, y + 7.0, FACE, FACE));
+            let from = pill(form, x + room - 14.0, y + LINE / 2.0, if is_yours { "yours" } else { "theirs" }, if is_yours { YOURS } else { THEIRS });
+            let space = from - x - 58.0 - 10.0;
+            text(form, rect(x + 58.0, y + 5.0, space, 19.0), &one.name, |pen, t, area, words| _ = pen.text(&t.chosen, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width));
+            grey(form, rect(x + 58.0, y + 23.0, space, 17.0), &format!("{} \u{b7} {}", when::in_list(one.date, now), one.words));
+            let mail = one.mail;
+            form.hit(area, 12.0, move || later(move || claude::go_to(mail)));
+            y += LINE;
+        }
+        if more > 0 {
+            grey(form, rect(x + 14.0, y + 6.0, room, 18.0), &format!("and {} more", more));
+            y += 20.0;
+        }
+        y += 24.0;
+    }
+
+    if week::is_connected() {
+        let (coming, last) = meetings(&firm.place);
+        y = heading(form, x, y, room, "Meetings");
+        let count = coming.len() + usize::from(last.is_some());
+        if count == 0 {
+            grey(form, rect(x, y, room, 18.0), "None in the calendar.");
+            y += 34.0;
+        } else {
+            ground(form, x, y, room, count);
+            for (event, is_over) in coming.iter().map(|event| (event, false)).chain(last.iter().map(|event| (event, true))) {
+                let color = planner::book().calendars.iter().find(|one| one.is(event)).map_or(THEIRS, |one| one.color);
+                form.paint(rect(x + 14.0, y + 9.0, 4.0, LINE - 18.0), move |pen, _, area| pen.round(area, 2.0, &rgba(color, if is_over { 0.4 } else { 1.0 })));
+                let from = pill(form, x + room - 14.0, y + LINE / 2.0, &if is_over { "Last one".into() } else { day::away(now, event) }, if is_over { 0x7a_80_8c } else { THEIRS });
+                let space = from - x - 30.0 - 10.0;
+                text(form, rect(x + 30.0, y + 5.0, space, 19.0), &event.title, |pen, t, area, words| _ = pen.text(&t.chosen, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width));
+                grey(form, rect(x + 30.0, y + 23.0, space, 17.0), &card::time(event));
+                let start = event.start;
+                form.hit(rect(x, y, room, LINE), 12.0, move || later(move || { week::open(); week::go(start); }));
+                y += LINE;
+            }
+            y += 24.0;
+        }
+    }
+
+    if !firm.people.is_empty() {
+        let shown = firm.people.len().min(PEOPLE);
+        y = heading(form, x, y, room, &if firm.people.len() > shown { format!("People, the {shown} closest of {}", firm.people.len()) } else { "People".to_string() });
+        ground(form, x, y, room, shown);
+        for person in firm.people.iter().take(shown) {
+            let name = if person.name.is_empty() { person.address.clone() } else { person.name.clone() };
+            face(form, &person.name, &person.address, true, rect(x + 14.0, y + 7.0, FACE, FACE));
+            let date = when::in_list(person.last, now);
+            let wide = themed(|t| t.time.width(&date)).ceil();
+            text(form, rect(x + room - 14.0 - wide, y, wide, LINE), &date, |pen, t, area, words| _ = pen.text(&t.time, &t.grey, words, area.origin.x, area.origin.y, LINE, area.size.width + 2.0));
+            let space = room - 58.0 - 24.0 - wide;
+            text(form, rect(x + 58.0, y + 5.0, space, 19.0), &name, |pen, t, area, words| _ = pen.text(&t.chosen, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width));
+            grey(form, rect(x + 58.0, y + 23.0, space, 17.0), &if person.name.is_empty() { plural(person.received as usize, "mail") } else { person.address.clone() });
+            let to = person.address.clone();
+            form.hit(rect(x, y, room, LINE), 12.0, move || { let to = to.clone(); later(move || composer::write_for("", &to, "", "")) });
+            y += LINE;
+        }
+        y += 24.0;
+    }
+
+    if !files.is_empty() {
+        y = heading(form, x, y, room, "Files");
+        ground(form, x, y, room, files.len());
+        for (mail, date, from, name) in files {
+            let (icon, color, _) = icons::of_file(&name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase()).unwrap_or_default());
+            form.paint(rect(x + 20.0, y + 13.0, 20.0, 20.0), move |pen, t, area| pen.icon(icon(&t.icons), area.origin.x, area.origin.y, 20.0, &rgb(color)));
+            text(form, rect(x + 58.0, y + 5.0, room - 72.0, 19.0), &name, |pen, t, area, words| pen.middle(&t.chosen, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width));
+            grey(form, rect(x + 58.0, y + 23.0, room - 72.0, 17.0), &format!("{from} \u{b7} {}", when::in_list(date, now)));
+            form.hit(rect(x, y, room, LINE), 12.0, move || later(move || claude::go_to(mail)));
+            y += LINE;
+        }
+        y += 24.0;
+    }
+
+    let (place, name) = (firm.place.clone(), firm.name.clone());
+    let words = "This Is Not a Client";
+    let area = rect(x - 8.0, y, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
+    text(form, area, words, |pen, t, area, words| _ = pen.text(&t.side, &t.grey, words, area.origin.x + 8.0, area.origin.y, 26.0, area.size.width));
+    form.hit(area, 8.0, move || { let (place, name) = (place.clone(), name.clone()); later(move || leave_out(place, name)) });
+    y + 40.0
+}
+
+/// This company is no client from now on. Its mail stays as it is.
+fn leave_out(place: String, name: String) {
+    settings::change(|settings| settings.no_clients.push(place.clone()));
+    with_window(|w| w.header.search(""));
+    crate::relist();
+    want();
+    toast::show(&format!("{name} is no client any more"), Some(("Undo", Box::new(move || {
+        settings::change(|settings| settings.no_clients.retain(|one| *one != place));
+        crate::relist();
+        want();
+    }))), 6.0);
+}
+
+fn face(form: &Form, name: &str, address: &str, trusted: bool, area: CGRect) {
+    let (name, address) = (name.to_string(), address.to_string());
+    form.paint(area, move |pen, t, area| match faces::guest(&address).filter(|_| trusted) {
+        Some(face) => pen.face(&face, area, &t.line),
+        None => {
+            let (letter, colors) = engine::names::picture(&name, &address);
+            pen.gradient(area, colors.0, (colors.1, 1.0), true, false, 1.0);
+            centre(pen, &t.answer, &t.on_accent, &letter, area);
+        }
+    });
+}
+
+/// A button with a picture. Gives where the next one begins.
+fn button(form: &Form, x: f64, y: f64, icon: Pick, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
+    let wide = themed(|t| t.side.width(words)).ceil() + 52.0;
+    let button = Button::new(form.page.mtm(), rect(x, y, wide, BUTTON), Some((icon, 15.0)), words, "", Style::Framed, false, move || later(act.clone()));
+    form.known(words, rect(x, y, wide, BUTTON));
+    form.add(&button);
+    x + wide + 8.0
+}
+
+/// Whether the page of a client or of all of them belongs beside the list now.
+pub fn is_wanted() -> bool {
+    let mut typed = String::new();
+    with_window(|w| typed = w.header.typed());
+    let place = chosen();
+    let is_aside = place.is_some() && MAIL_OF.with_borrow(|of| *of == place);
+    if !is_aside {
+        MAIL_OF.take();
+    }
+    has_words() && (typed.trim().is_empty() || place.is_some()) && !(is_aside && panes::kind() == panes::Kind::Off)
+}
+
+/// Pictures of people came.
+pub fn faced() {
+    if stead::is(What::Client) {
+        stead::renew();
+    }
+}
+
+/// Trial only: whether the files of the client on the page are there.
+pub fn has_files() -> bool {
+    STATE.with_borrow(|state| !state.files.is_empty())
+}
+
+/// Trial only: how many clients there are.
+pub fn told() -> usize {
+    STATE.with_borrow(|state| state.all.len())
+}

@@ -10,7 +10,7 @@ entity: agent/src/lib.rs
 
 # The assistant’s access to Postie
 
-Reviewed: fe2bb0d26731e8de
+Reviewed: ca72a35f8e1c4c64
 Sources: `agent/src/lib.rs`, `agent/src/tools.rs`, `agent/src/desk.rs`
 
 The `App` trait describes the operations Postie offers. `Reach` narrows the tools available in an individual session.
@@ -34,7 +34,7 @@ The [MCP path](../processes/assistant-call.md) passes requests to Postie. [Mail]
 
 ## Surfaces
 
-The panel, external MCP callers, the optional morning job, the [clearing of Needs You](../../../mac/src/claude.rs#L355) that the person starts and the optional [preparation of a meeting](../../../mac/src/claude.rs#L413) use the protocol. In the panel [Helper](../../../agent/src/lib.rs#L74) chooses between Claude Code and Codex. These three jobs are Claude Code alone. [A rule without an agent](../../../agent/src/rest.rs#L92) decides what stays out of Needs You. Brief gets one meeting from [App::meeting](../../../agent/src/lib.rs#L165) and writes one [note about it](../../../agent/src/brief.rs#L42). No other caller gets a title or a guest list. Codex has powers of its own that are [taken away separately](../lessons/codex-tools.md). [Needs You and Follow Up](../../../agent/src/needs.rs#L215) and [style notes](../../../agent/src/style.rs#L25) also have local readers.
+The panel, external MCP callers, the optional morning job, the [clearing of Needs You](../../../mac/src/claude.rs#L364) that the person starts and the optional [preparation of a meeting](../../../mac/src/claude.rs#L422) use the protocol. In the panel [Helper](../../../agent/src/lib.rs#L74) chooses between Claude Code and Codex. These three jobs are Claude Code alone. [A rule without an agent](../../../agent/src/rest.rs#L92) decides what stays out of Needs You. Brief gets one meeting from [App::meeting](../../../agent/src/lib.rs#L165) and writes one [note about it](../../../agent/src/brief.rs#L42). No other caller gets a title or a guest list. Codex has powers of its own that are [taken away separately](../lessons/codex-tools.md). [Needs You and Follow Up](../../../agent/src/needs.rs#L215) and [style notes](../../../agent/src/style.rs#L25) also have local readers.
 
 ## See
 

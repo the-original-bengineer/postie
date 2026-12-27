@@ -47,7 +47,7 @@ fn all() -> Value {
         ),
         tool(
             "search_mail", "Search mail",
-            "Searches all mail on this Mac, newest first. Words must all be there; also understands \"exact phrase\", or, brackets, from:, to:, subject:, in:, before:2026-12-01, since:2026-11-01, is:unread, is:flagged and has:attachment. \
+            "Searches all mail on this Mac, newest first. Words must all be there; also understands \"exact phrase\", or, brackets, from:, to:, with: for either side, such as with:example.com, subject:, in:, before:2026-12-01, since:2026-11-01, is:unread, is:flagged and has:attachment. \
              Of old mail only the first words are on this Mac, so if nothing is found try fewer or other words, or the names of people.",
             json!({ "query": { "type": "string" }, "account": account, "limit": limit }),
             &["query"], true,

@@ -292,7 +292,7 @@ fn now() -> i64 {
 pub fn run(port: u16, accounts: u64, mails: u32, kind: &str) {
     let shown = !kind.is_empty();
     let server = Arc::new(Mutex::new(match kind {
-        "album" => crate::album::server(now()),
+        "album" | "postie" => crate::album::server(now(), kind == "postie"),
         "shown" => Server::shown(accounts, mails, now()),
         _ => Server::new(accounts, mails, now()),
     }));

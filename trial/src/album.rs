@@ -83,6 +83,28 @@ const LINES: &[Line] = &[
         "<p>Hi Ana,</p><p>the window is 2.10 m wide and 1.40 m high, measured this morning. White letters would be best, because the street is dark in the afternoon.</p><p>Ines</p>"),
 ];
 
+/// What Postie adds to the pictures: a few weeks with clients, with everything that asks for nothing, what Ana has promised, and times that she has offered.
+const MORE: &[Line] = &[
+    (0, 9 * DAY, "cover", SENT, "Laura Chen <laura@chenandmoss.example>", "Two covers for the catalog", "<p>Hi Laura,</p><p>here are two covers. I like the second one more, because the title has room to breathe.</p><p>Ana</p>"),
+    (0, 8 * DAY + HOUR, "cover", CLIENT, "Laura Chen <laura@chenandmoss.example>", "Re: Two covers for the catalog", "<p>Thanks Ana, the second one is lovely!</p><p>Laura</p>"),
+    (0, 6 * DAY, "paper", SENT, "Tomas Lindqvist <tomas@chenandmoss.example>", "Paper for the inside pages", "<p>Hi Tomas,</p><p>which weight do you want for the inside pages, 120 or 140 grams? The printer orders on Monday.</p><p>Ana</p>"),
+    (0, 26 * HOUR, "samples", SENT, "Hannah Whitlock <hannah@chenandmoss.example>", "Samples for the review", "<p>Hi Hannah,</p><p>I will bring the label samples on Thursday, and I'll send you the last page of the catalog by tomorrow.</p><p>Ana</p>"),
+    (0, 12 * DAY, "gift", SENT, "Priya Raghunathan <priya@casaoliva.example>", "Gift bottles", "<p>Hi Priya,</p><p>the gift bottles look good with the small label. I have put two of them in the window.</p><p>Ana</p>"),
+    (0, 11 * DAY, "gift", CLIENT, "Priya Raghunathan <priya@casaoliva.example>", "Re: Gift bottles", "<p>That makes me so happy. My mother says hello.</p><p>Priya</p>"),
+    (2, 14 * DAY, "menus", SENT, "Bram de Wit <bram@cafedewit.example>", "The winter cards are printed", "<p>Hello Bram,</p><p>the winter cards are printed and leave us today.</p><p>Ana</p>"),
+    (0, 5 * HOUR, "tasting", SENT, "Bram de Wit <bram@cafedewit.example>", "Times for the tasting", "<p>Hello Bram,</p><p>would Tuesday at 10:00, Wednesday at 14:00 or Thursday at 9:30 suit you for the tasting? An hour is enough.</p><p>Ana</p>"),
+    (0, 20 * DAY, "fair", SENT, "Jonas Weber <jonas@weber-messebau.example>", "Our stand at the fair", "<p>Hi Jonas,</p><p>the plan for the stand is fine. Please build it as it is drawn.</p><p>Ana</p>"),
+    (0, 19 * DAY, "fair", CLIENT, "Jonas Weber <jonas@weber-messebau.example>", "Re: Our stand at the fair", "<p>Will do. The wood comes on Monday.</p><p>Jonas</p>"),
+    (0, 16 * DAY, "window", SENT, "Ines Duarte <ines@livrariaduarte.example>", "The window", "<p>Hi Ines,</p><p>could you measure the window for me?</p><p>Ana</p>"),
+    (0, 7 * HOUR, "called-off", READ, "Laura Chen <laura@chenandmoss.example>", "Canceled event: Paper samples", "<p>This event has been canceled.</p>"),
+    (0, 28 * HOUR, "comes", READ, "Tomas Lindqvist <tomas@chenandmoss.example>", "Accepted: Spring catalog review", "<p>Tomas Lindqvist has accepted this invitation.</p>"),
+    (0, 3 * DAY + HOUR, "off", READ, "Laura Chen <laura@chenandmoss.example>", "Canceled event: Studio visit", "<p>This event has been canceled.</p>"),
+    (2, 2 * DAY + 5 * HOUR, "receipt", READ, "Paper House <receipts@paperhouse.example>", "Your receipt 4471", "<p>Thank you for your order of 500 sheets, 120 grams.</p>"),
+    (2, 7 * DAY, "delivery", READ, "Paper House <delivery@paperhouse.example>", "Your sheets arrive tomorrow", "<p>The driver comes between nine and twelve.</p>"),
+    (0, 4 * DAY + HOUR, "leads", READ, "Max Gold <max@goldleads.example>", "Fifty new clients for your studio", "<p>Hi Ana,</p><p>do you have fifteen minutes this week? We fill the calendars of studios like yours.</p><p>Max</p><p><a href=\"https://goldleads.example/\">Unsubscribe</a></p>"),
+    (0, 5 * DAY + 2 * HOUR, "opened", READ, "Ines Duarte <ines@livrariaduarte.example>", "The shop after the holidays", "<p>Hi Ana,</p><p>a little news from the shop: the shelves in the back room are up, the reading corner has two new chairs, and the children's books have moved to the front, where the light is better. We open again on the fourth of January, an hour earlier than before, and close at seven as always. The cat has settled in well.</p><p>Ines</p>"),
+];
+
 /// Newsletters, each with the days since its issues and their subjects.
 const LISTS: &[(&str, &str, &[(i64, &str)])] = &[
     ("The Sunday Table <letter@sundaytable.example>", "easy", &[(7, "A soup that waits for you"), (14, "Bread without kneading"), (21, "Three ways with one pumpkin"), (28, "The case for late breakfast")]),
@@ -135,8 +157,8 @@ fn letter() -> String {
         photo(COVER, 300, 544), dish(DISHES[0].0, DISHES[0].1, DISHES[0].2), dish(DISHES[1].0, DISHES[1].1, DISHES[1].2), dish(DISHES[2].0, DISHES[2].1, DISHES[2].2), dish(DISHES[3].0, DISHES[3].1, DISHES[3].2))
 }
 
-/// Everything that the pictures need, as it stands at this moment.
-pub fn server(now: i64) -> Server {
+/// Everything that the pictures need, as it stands at this moment. `more` brings what only Postie shows.
+pub fn server(now: i64, more: bool) -> Server {
     let mut all: Vec<Gmail> = ACCOUNTS.iter().enumerate().map(|(n, address)| {
         let mut gmail = Gmail::honest(Random(n as u64 + 1), now, address);
         gmail.own = [("Label_1", "Clients"), ("Label_2", "Invoices"), ("Label_3", "Family")].map(|(id, name)| (id.into(), name.into())).into();
@@ -144,13 +166,21 @@ pub fn server(now: i64) -> Server {
     }).collect();
     // Every mail with its age, so that they can come in the order of their time.
     let mut mails: Vec<(i64, usize, String, Vec<&str>, Letter, String)> = vec![];
-    for &(account, ago, talk, labels, who, subject, html) in LINES {
+    for &(account, ago, talk, labels, who, subject, html) in LINES.iter().chain(MORE.iter().filter(|_| more)) {
         let mine = labels == SENT;
         let (from, to) = if mine { (ANA[account], who) } else { (who, ANA[account]) };
         mails.push((ago, account, talk.into(), labels.to_vec(), Letter { from: from.into(), to: to.into(), subject: subject.into(), html: html.into(), ..Letter::default() }, String::new()));
     }
     let plain = |from: &str, account: usize, subject: &str, html: &str| Letter { from: from.into(), to: ANA[account].into(), subject: subject.into(), html: html.into(), ..Letter::default() };
     let one_click = |page: &str| format!("List-Unsubscribe: <{PAGES}/{page}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n");
+
+    if more {
+        let cover = page(&["Spring catalog", "", "Cover, second version"]);
+        let laura = "Laura Chen <laura@chenandmoss.example>";
+        mails.push((7 * DAY, 0, "files".into(), CLIENT.to_vec(), Letter { files: vec![file("Text for the catalog.pdf", &cover)], ..plain(laura, 0, "The text for the catalog", "<p>Hi Ana,</p><p>all texts are in this file. The prices are the ones for spring.</p><p>Laura</p>") }, String::new()));
+        mails.push((3 * DAY + 5 * HOUR, 0, "boxes".into(), READ.to_vec(), Letter { from: laura.into(), to: "Tomas Lindqvist <tomas@chenandmoss.example>".into(), cc: ANA[0].into(), subject: "Boxes for the fair".into(), html: "<p>Tomas, can you count the boxes before Friday?</p><p>Laura</p>".into(), ..Letter::default() }, String::new()));
+        mails.push((4 * DAY, 0, "covers".into(), SENT.to_vec(), Letter { from: ANA[0].into(), to: laura.into(), subject: "Cover, second version".into(), files: vec![file("Cover, second version.pdf", &cover)], html: "<p>Hi Laura,</p><p>here is the cover with the wider title.</p><p>Ana</p>".into(), ..Letter::default() }, String::new()));
+    }
 
     mails.push((48, 1, "letter".into(), READ.to_vec(), plain("The Sunday Table <letter@sundaytable.example>", 1, "Four things to cook before the year is over", &letter()), one_click("easy")));
     for (n, &(from, page, issues)) in LISTS.iter().enumerate() {
@@ -226,7 +256,10 @@ mod tests {
     /// The pictures look for their mails by these words, and the ones at the top are opened without a search.
     #[test]
     fn has_what_the_pictures_look_for() {
-        let server = server(1_800_000_000_000);
+        let server = server(1_800_000_000_000, false);
+        let more = super::server(1_800_000_000_000, true);
+        let count = |server: &Server| server.accounts.iter().map(|account| account.gmail.told()["mails"].as_array().unwrap().len()).sum::<usize>();
+        assert_eq!(count(&more), count(&server) + MORE.len() + 3);
         let all: Vec<String> = server.accounts.iter().flat_map(|account| account.gmail.told()["mails"].as_array().unwrap().clone()).map(|mail| mail["subject"].as_str().unwrap().to_string()).collect();
         let words = ["Thursday's call", "Four things", "winter menu", "Harbor Bank", "Messestand", "front door", "Invitation", "Forty more", "olive oil", "limited", "bank details", "sow in January", "marina", "Notes from Monday"];
         for words in words {

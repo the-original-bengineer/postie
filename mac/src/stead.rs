@@ -11,11 +11,12 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::draw::{Pen, themed};
 use crate::forms::Page;
-use crate::{Window, clear, panes, subs, with_window};
+use crate::{Window, clear, client, panes, subs, with_window};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Clear,
+    Client,
 }
 
 #[derive(Default)]
@@ -28,6 +29,8 @@ thread_local! {
     static NOW: RefCell<Option<(What, Retained<Stead>)>> = const { RefCell::new(None) };
     /// The person has asked for the page of Needs You. Where a page would lie over the list, it comes only then.
     static ASKED: Cell<bool> = const { Cell::new(false) };
+    /// Which client was on the page when it was laid out.
+    static OF: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -87,8 +90,12 @@ impl Stead {
 /// What belongs in the place of the mail now.
 fn wanted(w: &Window) -> Option<What> {
     let over = panes::kind() == panes::Kind::Off;
-    let is_free = w.reader.is_free() && w.header.typed().trim().is_empty();
-    (is_free && w.place().folder == Folder::Needs && (!over || ASKED.get()) && clear::has_words()).then_some(What::Clear)
+    match w.place().folder {
+        _ if !w.reader.is_free() => None,
+        Folder::Needs => (w.header.typed().trim().is_empty() && (!over || ASKED.get()) && clear::has_words()).then_some(What::Clear),
+        Folder::Clients => client::is_wanted().then_some(What::Client),
+        _ => None,
+    }
 }
 
 /// Opens Needs You with its page.
@@ -109,15 +116,21 @@ pub fn settle() {
     subs::settle();
     let mut now = None;
     with_window(|w| {
-        if w.place().folder != Folder::Needs {
-            ASKED.set(false);
-        } else {
-            clear::want();
+        let folder = w.place().folder;
+        ASKED.set(ASKED.get() && folder == Folder::Needs);
+        match folder {
+            Folder::Needs => clear::want(),
+            Folder::Clients => client::want(),
+            _ => {}
         }
         now = Some((wanted(w), w.reader.scroll.clone()));
     });
     let Some((what, under)) = now else { return };
     if NOW.with_borrow(|now| now.as_ref().map(|now| now.0)) == what {
+        if what == Some(What::Client) && OF.with_borrow(|of| *of != client::chosen()) {
+            lay();
+            NOW.with_borrow(Clone::clone).and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())).inspect(|page| _ = page.scrollPoint(NSPoint::new(0.0, 0.0)));
+        }
         return;
     }
     if let Some((_, old)) = NOW.take() {
@@ -149,6 +162,10 @@ fn lay() {
     page.setFrameSize(NSSize::new(wide, 10.0));
     match what {
         What::Clear => clear::fill(page),
+        What::Client => {
+            OF.set(client::chosen());
+            client::fill(page);
+        }
     }
     page.scrollPoint(NSPoint::new(0.0, at));
     page.setNeedsDisplay(true);

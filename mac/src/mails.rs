@@ -19,7 +19,7 @@ use engine::google::{Code, Door, Google};
 use engine::imap::find::{MICROSOFT, Why as WhyNot};
 use engine::microsoft::{Microsoft, Way, is_company};
 use engine::heights::{Heights, LINED, PLAIN, Sizes};
-use engine::index::{BACK, DRAFT, GONE, INBOX, Mail, PINNED, Row, SENT, SPAM, TRASH, UNREAD, place_of};
+use engine::index::{BACK, DRAFT, FILES, GONE, INBOX, Mail, PINNED, Row, SENT, SPAM, TRASH, UNREAD, place_of};
 use engine::leave::{self, Leave, Stage};
 use engine::line::{Line, line};
 use engine::logo::{Logos, Print};
@@ -31,6 +31,7 @@ use engine::invite::{self, Guest, Invite, Said, Wants};
 use engine::people::{People, addresses, groups};
 use engine::place::{Folder, first as put_first};
 use engine::query::{self, Context, Hits, Sure, search};
+use engine::firms::{self, Clients, Firm};
 use engine::store::{Account, Head, PATIENCE, Store};
 use engine::{Haste, haste, text, when};
 use engine::words::Words;
@@ -76,6 +77,8 @@ pub enum Ask {
     /// What needs the person and what they wait for in all accounts, for the brief.
     Owed(Box<dyn FnOnce(Vec<Row>, Vec<Row>) + Send>),
     Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
+    /// The companies that the person works with.
+    Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// Everything unread in a place was read.
@@ -706,6 +709,31 @@ impl Mails {
         self.send(Ask::Rests(Box::new(give)));
     }
 
+    /// The companies that the person works with, the closest first.
+    pub fn clients(&self, give: impl FnOnce(Arc<Vec<Firm>>) + Send + 'static) {
+        self.send(Ask::Clients(Box::new(give)));
+    }
+
+    /// The files in these mails that somebody has sent on purpose, the newest first and each name once: the mail, its date, who sent it, and the name.
+    pub fn files_among(&self, found: &[u32], most: usize) -> Vec<(u32, u32, String, String)> {
+        let mut mails: Vec<Mail> = found.iter().filter_map(|mail| self.store.mail(*mail).ok()).filter(|mail| mail.flags & FILES != 0 && mail.flags & DRAFT == 0).collect();
+        mails.sort_by_key(|mail| std::cmp::Reverse(mail.date));
+        let (mut all, mut seen): (Vec<_>, HashSet<String>) = (vec![], HashSet::new());
+        for mail in mails {
+            let Ok(head) = self.store.head(mail.id) else { continue };
+            for name in head.files.lines().filter(|name| !name.is_empty() && !firms::is_decoration(name)) {
+                if all.len() < most && seen.insert(name.to_lowercase()) {
+                    let from = if mail.flags & SENT != 0 { "You".into() } else { self.brief(mail.id).map(|one| one.0).unwrap_or_default() };
+                    all.push((mail.id, mail.date, from, name.to_string()));
+                }
+            }
+            if all.len() >= most {
+                break;
+            }
+        }
+        all
+    }
+
     /// One of those lines, as the brief says it.
     pub fn told(&self, row: Row) -> Option<Told> {
         let mails = self.around(row.mail);
@@ -1169,6 +1197,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
     let mut top = vec![];
     let mut watched = None;
     let mut needed = Needs::default();
+    let mut clients = Clients::default();
     // Conversations that were read while the list was open.
     let mut read = HashSet::new();
     // And the ones among them that stood at the top, because they had been put off.
@@ -1233,6 +1262,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let unread = rows.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
                     give(rows, needed.rests(&store, &mut index, &notes, None, now)?, unread);
                 }
+                Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {
                         citing = (marks, VecDeque::new());
@@ -1292,6 +1322,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let threads = match place.folder {
                         Folder::Needs => needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
                         Folder::Waits => needed.waits(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
+                        Folder::Clients => clients.rows(&store, &mut index, place.account, when::now())?,
                         folder => index.place(&folder.filter(place.account, when::midnight(when::now(), 0))),
                     };
                     let mut unread = vec![];
@@ -1349,6 +1380,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Some(hits) => hits,
                 None if place.folder == Folder::Needs => Hits { rows: needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Waits => Hits { rows: needed.waits(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
+                None if place.folder == Folder::Clients => Hits { rows: clients.rows(&store, &mut index, place.account, when::now())?, ..Hits::default() },
                 None => Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() },
             };
             // As in Edison, a mail that was just read stays among the unread ones until the person leaves the list.

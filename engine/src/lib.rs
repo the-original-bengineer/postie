@@ -12,6 +12,7 @@ pub mod compose;
 pub mod doubt;
 pub mod draft;
 pub mod face;
+pub mod firms;
 pub mod first;
 pub mod google;
 mod hash;

@@ -107,6 +107,9 @@ pub struct Settings {
     pub muted: Vec<String>,
     /// Addresses whose mail from a list comes in as read.
     pub quiet: Vec<String>,
+    /// Clients that stand before the others, and companies that are none, by their place.
+    pub clients_first: Vec<String>,
+    pub no_clients: Vec<String>,
     pub rules: Vec<Rule>,
     /// Who was asked to take the person off their list: their address, the own address that got their mail, and when.
     pub left: Vec<(String, String, u32)>,
@@ -251,6 +254,8 @@ impl Default for Settings {
             blocked: vec![],
             muted: vec![],
             quiet: vec![],
+            clients_first: vec![],
+            no_clients: vec![],
             rules: vec![],
             left: vec![],
             trusted: vec![],
@@ -414,6 +419,7 @@ fn tell(settings: &Settings) {
     LOOKS.store(u16::from(settings.lines()) | on, Relaxed);
     let order = match settings.date_format.as_str() { "mdy" => 1, "ymd" => 2, _ => 0 };
     engine::when::write_as(order, settings.hours_24);
+    engine::firms::hide(&settings.no_clients);
 }
 
 /// A file that cannot be read counts as none, so a damaged one never keeps the app from starting.

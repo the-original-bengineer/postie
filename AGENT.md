@@ -52,6 +52,19 @@ While no mail is open, the page beside the list says how many conversations wait
 
 Ask Claude *Who hasn't replied?* and it sorts out what is settled and writes a short nudge as a draft where one makes sense.
 
+## Clients
+
+`G` then `L`, or **Clients** in the sidebar. It lists the companies that you write with by itself: everybody at one place whom you have written to at least twice in the last two years and who wrote back. Your own company, addresses at Gmail and the like, and machines are not among them. It is worked out on your Mac, without an agent.
+
+Choose one, and the page shows:
+
+- **Open between you**: what waits for you from Needs You, and what you wait for from Follow Up.
+- **Meetings**: the next three and the last one, from the calendars that you see here.
+- **People**: who is there, the closest first. A click starts a mail to them.
+- **Files**: what went back and forth lately, without pictures from signatures.
+
+The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
+
 ## How you write
 
 Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Settings, General, Agent**. Claude, or ChatGPT if you ask there, reads up to 40 mails that you have sent and makes notes: how you greet and close, how long and how formal you are, and what you never do. It looks at them before every draft.

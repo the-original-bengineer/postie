@@ -239,6 +239,15 @@ pub fn learn() {
     });
 }
 
+/// Opens the panel and asks this, because the person has pressed a button that says so. Where nobody is let at the mail yet, the panel says how that is done.
+pub fn ask_about(words: String) {
+    crate::bring();
+    if !is_open() {
+        toggle();
+    }
+    with_panel(|panel| if is_let_in(panel.ivars().helper.get()) && !panel.is_busy() { panel.ask(&words) });
+}
+
 /// The person has pressed one of the usual questions.
 pub fn ask_usual(n: usize) {
     if USUAL[n].needs_open && agents::before().open.is_none() {

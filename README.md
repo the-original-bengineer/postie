@@ -18,6 +18,7 @@
 | --- | --- |
 | **Ask Claude or ChatGPT** | A panel beside your mail that knows which conversation is open. It says which model and which account answers. |
 | **Needs You** | A list of what waits for your answer, with the reason once Claude has sorted it. Cancelled invitations, receipts and thank-yous stay out, and a page beside it clears the rest out of your Inbox in batches. |
+| **Clients** | One page for each company that you work with: what is open, the next meeting, the people and the files. |
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
 | **Calendar** | Your day beside your mail and your week at Google, drawn by the app: your colleagues in a list to tick, events typed in one line, invites with guests and Google Meet, answers, reminders. |

@@ -456,7 +456,7 @@ impl Places {
             Folder::Trash => Drop::Do(Action::Trash),
             Folder::Snoozed => Drop::Snooze,
             Folder::Label(label) => Drop::Do(Action::Move(label, from)),
-            Folder::Today | Folder::Drafts | Folder::Sent | Folder::Subscriptions | Folder::Needs | Folder::Waits | Folder::Calendar => return None,
+            Folder::Today | Folder::Drafts | Folder::Sent | Folder::Subscriptions | Folder::Needs | Folder::Waits | Folder::Clients | Folder::Calendar => return None,
         };
         Some((mails, n, drop))
     }
@@ -722,6 +722,7 @@ impl Look {
                         Folder::Subscriptions => &i.lists,
                         Folder::Needs => &i.needs,
                         Folder::Waits => &i.waits,
+                        Folder::Clients => &i.clients,
                         Folder::Today | Folder::Calendar => &i.today,
                         Folder::Unread => &i.unread,
                         Folder::Flagged => &i.flag,

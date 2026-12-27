@@ -1,5 +1,5 @@
 //! Reads what a person types into the search field, with the words Edison knows: `from:` `to:` `subject:` `in:` `is:` `has:` `before:`
-//! `since:` (or `after:`), AND, OR, brackets and quotes. As there, OR binds more tightly than AND, and a word also finds longer ones.
+//! `since:` (or `after:`) and one of our own, `with:` for whoever is on a mail, AND, OR, brackets and quotes. As there, OR binds more tightly than AND, and a word also finds longer ones.
 //!
 //! The word index tells which mails have a word, and not where. So a phrase takes the mails that have all of its words from there, and their texts
 //! tell in which of them the words stand together. That goes from the newest mail to the oldest and stops when its time is over: the list shows what is
@@ -168,7 +168,7 @@ impl Parser<'_> {
             Token::Text { text, quoted } => {
                 self.tokens = rest;
                 if let ([Token::Colon, after @ ..], false) = (rest, quoted) {
-                    let known = ["from", "to", "subject", "in", "is", "has", "before", "since", "after"];
+                    let known = ["from", "to", "with", "subject", "in", "is", "has", "before", "since", "after"];
                     if let Some(key) = known.iter().find(|k| text.eq_ignore_ascii_case(k)) {
                         if let Some(Token::Open) = after.first() {
                             self.tokens = after;
@@ -194,6 +194,8 @@ impl Parser<'_> {
         match key {
             "from" => words(text, words::FROM, false),
             "to" => words(text, words::TO, false),
+            // Whoever is on it, on either side.
+            "with" => words(text, words::FROM | words::TO, false),
             // Edison finds only whole words in a subject that is asked for by name.
             "subject" => words(text, words::SUBJECT, true),
             "in" => Some(Query::In(text.into())),
@@ -593,6 +595,7 @@ mod tests {
             ("a and (b or c)", "(a* & (b* | c*))"),
             ("from:budi@mail.example", "\"budi mail example\"*@1"),
             ("FROM: budi to:\"Shop Book\"", "(budi*@1 & \"shop book\"*@2)"),
+            ("with:chen.example", "\"chen example\"*@3"),
             ("subject:stock", "stock@4"),
             ("is:unread has:attachment is:unstarred", "(+1 & +4 & -2)"),
             ("in:\"Kerja Besar\" x", "(in Kerja Besar & x*)"),
