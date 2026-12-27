@@ -924,11 +924,7 @@ impl Sheet {
     }
 
     fn people(&self) -> &People {
-        self.people.get_or_init(|| {
-            let mut people = People::default();
-            with_mails(|mails| people = mails.people());
-            people
-        })
+        self.people.get_or_init(crate::planner::people)
     }
 
     /// Whom the typed letters can mean, without those who are on the mail already.

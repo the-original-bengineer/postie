@@ -12,7 +12,7 @@ test: a_logo_in_a_quote_is_no_file
 
 # Let the text decide what is an attachment
 
-Reviewed: a30c144fe04e6304
+Reviewed: 9e9cc26aab8cf263
 Sources: `engine/src/message.rs`, `engine/src/store.rs`, `trial/src/serve.rs`
 
 ## Mistake

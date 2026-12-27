@@ -10,12 +10,14 @@ use engine::when;
 use engine::worker::{Done, Request};
 use serde_json::{Value, json};
 
+use crate::staff::{self, Mate};
 use crate::{Answer, Calendar, Event, Guest, Repeat, Wish, clock};
 
 /// To see and change events, to know which calendars there are, and to see when somebody is busy. Not to delete a calendar or to share one.
 pub const SCOPES: [&str; 3] =
     ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events.freebusy"];
 const HOME: &str = "https://www.googleapis.com/calendar/v3";
+const PEOPLE: &str = "https://people.googleapis.com/v1";
 const BUSY: u32 = 0x8a_8f_98;
 /// Google asks for patience when it is asked too much.
 const TRIES: u32 = 4;
@@ -27,8 +29,10 @@ pub enum Trouble {
     Away,
     /// The person has to sign in again with this address.
     SignIn(String),
-    /// The project of the key does not have the Calendar API yet.
+    /// The project of the key does not have the API for this yet.
     Off,
+    /// The person has not allowed this on Google's page.
+    Closed,
     /// The calendar or the event is not there, or not for this person.
     Gone,
     /// Somebody else has changed it since.
@@ -42,6 +46,7 @@ impl std::fmt::Display for Trouble {
             Self::Away => write!(out, "Google Calendar could not be reached. Look at the internet connection of this Mac."),
             Self::SignIn(address) => write!(out, "Google wants you to connect the calendar of {address} again."),
             Self::Off => write!(out, "The Google Calendar API is not turned on in your Google project yet. Turn it on there, wait a minute, and try again."),
+            Self::Closed => write!(out, "You have not allowed this on Google\u{2019}s page yet."),
             Self::Gone => write!(out, "It is not there any more, or it is not shared with you."),
             Self::Changed => write!(out, "Somebody has changed this event in the meantime. What you changed is filled in again, so look at it and save once more."),
             Self::Other(why) => write!(out, "Google said no: {why}"),
@@ -54,6 +59,8 @@ type Result<T> = std::result::Result<T, Trouble>;
 pub struct Line {
     pub google: Google,
     pub home: String,
+    /// Where the directory of a company is.
+    people: String,
     /// How the time zone of this Mac is called, such as Australia/Melbourne.
     pub zone: String,
     send: Box<dyn Fn(Request, Done)>,
@@ -207,8 +214,8 @@ pub fn body(wish: &Wish, zone: &str, random: &str) -> Value {
 impl Line {
     pub fn new(google: Google, zone: String, keys: BTreeMap<String, String>, send: impl Fn(Request, Done) + 'static) -> Self {
         // A trial brings a Google of its own.
-        let home = if google.api_uri == "https://gmail.googleapis.com" { HOME.into() } else { format!("{}/calendar/v3", google.api_uri) };
-        Self { google, home, zone, send: Box::new(send), keys, tokens: HashMap::new() }
+        let (home, people) = if google.api_uri == "https://gmail.googleapis.com" { (HOME.into(), PEOPLE.into()) } else { (format!("{}/calendar/v3", google.api_uri), format!("{}/people/v1", google.api_uri)) };
+        Self { google, home, people, zone, send: Box::new(send), keys, tokens: HashMap::new() }
     }
 
     fn carry(&self, request: Request) -> Reply {
@@ -258,10 +265,14 @@ impl Line {
     }
 
     fn ask(&mut self, account: &str, method: Method, path: &str, body: Option<&Value>, more: Vec<(&'static str, String)>) -> Result<Value> {
+        self.call(account, method, &format!("{}{path}", self.home), body, more)
+    }
+
+    fn call(&mut self, account: &str, method: Method, url: &str, body: Option<&Value>, more: Vec<(&'static str, String)>) -> Result<Value> {
         let mut is_new = false;
         for n in 0..TRIES {
             let token = self.token(account)?;
-            let request = Request { method, url: format!("{}{path}", self.home), token, kind: "application/json", body: body.map(|body| body.to_string().into_bytes()), more: more.clone() };
+            let request = Request { method, url: url.into(), token, kind: "application/json", body: body.map(|body| body.to_string().into_bytes()), more: more.clone() };
             let (code, said) = match self.carry(request) {
                 Reply::Answer(code, said) => (code, said),
                 Reply::Unsent => return Err(Trouble::Away),
@@ -278,6 +289,7 @@ impl Line {
                 }
                 401 => return Err(Trouble::SignIn(account.into())),
                 403 if reason().contains("accessNotConfigured") || reason().contains("SERVICE_DISABLED") => return Err(Trouble::Off),
+                403 if reason().contains("SCOPE_INSUFFICIENT") || reason().contains("insufficientPermissions") => return Err(Trouble::Closed),
                 403 | 429 if code == 429 || reason().contains("ateLimitExceeded") => std::thread::sleep(Duration::from_millis(400 << n)),
                 404 | 410 => return Err(Trouble::Gone),
                 412 => return Err(Trouble::Changed),
@@ -307,6 +319,22 @@ impl Line {
             }
         }
         all.sort_by_key(|one| (!one.is_main, !one.may_write, one.name.to_lowercase()));
+        Ok(all)
+    }
+
+    /// Everybody whom the directory at the company of this address lists.
+    pub fn directory(&mut self, account: &str) -> Result<Vec<Mate>> {
+        let (mut all, mut page) = (vec![], String::new());
+        // That is 20,000 people. Nobody looks through more of them.
+        for _ in 0..20 {
+            let url = format!("{}/people:listDirectoryPeople?readMask=names,emailAddresses,organizations,photos&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&pageSize=1000{page}", self.people);
+            let said = self.call(account, Method::Get, &url, None, vec![])?;
+            all.extend(said["people"].as_array().into_iter().flatten().filter_map(staff::mate));
+            match said["nextPageToken"].as_str() {
+                Some(next) => page = format!("&pageToken={}", escape(next)),
+                None => break,
+            }
+        }
         Ok(all)
     }
 

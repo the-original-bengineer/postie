@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use agenda::book::Book;
 use agenda::line::{Line, SCOPES, Trouble};
+use agenda::staff::{self, Staff, Why};
 use agenda::work::{Ask, Tell, Work};
 use agenda::{Answer, Event, Repeat, Wish, clock};
 use engine::google::Google;
@@ -26,6 +27,9 @@ struct Cloud {
     is_off: bool,
     refuses: bool,
     expired: bool,
+    /// What the person has allowed besides the calendars, and what is turned on for it.
+    shows_staff: bool,
+    has_people: bool,
 }
 
 const ME: &str = "ben@northlane.example";
@@ -57,7 +61,18 @@ impl Cloud {
             if self.refuses {
                 return Reply::Answer(400, br#"{"error":"invalid_grant"}"#.to_vec());
             }
-            return ok(json!({ "access_token": "hour", "expires_in": 3600, "refresh_token": if form.contains("authorization_code") { "stays" } else { "" }, "scope": SCOPES.join(" ") }));
+            return ok(json!({ "access_token": "hour", "expires_in": 3600, "refresh_token": if form.contains("authorization_code") { "stays" } else { "" }, "scope": format!("{} {}", SCOPES.join(" "), if self.shows_staff { staff::SCOPE } else { "" }) }));
+        }
+        if let Some(query) = request.url.strip_prefix("https://cloud.example/people/v1/people:listDirectoryPeople?") {
+            assert!(request.token == "hour" && request.method == Method::Get && body.is_empty() && query.contains("DOMAIN_PROFILE"));
+            // This one says no in another way than the calendar.
+            let no = |reason: &str| Reply::Answer(403, json!({ "error": { "code": 403, "message": "No.", "status": "PERMISSION_DENIED", "details": [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason }] } }).to_string().into_bytes());
+            return match (self.shows_staff, self.has_people, query.contains("&pageToken=two%2B")) {
+                (false, ..) => no("ACCESS_TOKEN_SCOPE_INSUFFICIENT"),
+                (_, false, _) => no("SERVICE_DISABLED"),
+                (.., false) => ok(json!({ "people": [{ "names": [{ "displayName": "Laura Stone" }], "emailAddresses": [{ "value": LAURA }], "organizations": [{ "title": "Designer" }] }], "nextPageToken": "two+" })),
+                (.., true) => ok(json!({ "people": [{ "names": [{ "displayName": "Ben" }], "emailAddresses": [{ "value": ME }] }, { "names": [{ "displayName": "Room" }] }] })),
+            };
         }
         let path = request.url.strip_prefix("https://cloud.example/calendar/v3").expect("nothing goes anywhere else");
         let body: Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -158,16 +173,21 @@ impl Trial {
         let (sky, words) = (cloud.clone(), told.clone());
         let line = Line::new(google, "Australia/Melbourne".into(), BTreeMap::new(), move |request, done| done(sky.lock().unwrap().answer(&request)));
         let tell: Box<dyn Fn(Tell)> = Box::new(move |tell| words.lock().unwrap().push(match tell {
-            Tell::Book(_) | Tell::Busy(_) => return,
+            Tell::Book(_) | Tell::Busy(_) | Tell::Staff(_, None) => return,
+            Tell::Staff(staff, Some(account)) => format!("staff {account} {}", staff.of(&account).map_or(0, |list| list.mates.len())),
             Tell::Done(words) => words,
             Tell::Key(account, key) => format!("key {account} {key}"),
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
             Tell::Unsaved(wish, why) => format!("unsaved {} at {} {why}", wish.title, wish.start),
         }));
-        Self { cloud, told, work: Work { line, book: Book::open(&dir), dir, tell } }
+        Self { cloud, told, work: Work { line, book: Book::open(&dir), staff: Staff::open(&dir), dir, tell } }
     }
 
     fn connect(&mut self) {
+        self.enter(false);
+    }
+
+    fn enter(&mut self, everyone: bool) {
         let door = self.work.line.google.door_to(ME, &SCOPES, &[7; 48], |_| [0; 32]).unwrap();
         assert!(door.page.contains("calendar.events%20https") && door.page.contains("login_hint=ben%40northlane.example") && !door.page.contains("gmail"), "{}", door.page);
         let of = |name: &str| door.page.split('&').find_map(|part| part.strip_prefix(name)).unwrap().to_string();
@@ -179,7 +199,7 @@ impl Trial {
         });
         let code = door.wait().unwrap().unwrap();
         browser.join().unwrap();
-        self.work.do_it(Ask::Enter(code));
+        self.work.do_it(Ask::Enter { code, everyone });
     }
 
     fn told(&self) -> Vec<String> {
@@ -228,10 +248,17 @@ fn connects_and_shows_the_week() {
     assert!(trial.asked().iter().all(|one| !one.1.contains("/calendars/team/")));
 
     // A colleague who shows only when they are busy, and somebody who shows nothing.
-    trial.work.do_it(Ask::Add { account: ME.into(), address: " Laura@Northlane.example ".into() });
+    trial.work.do_it(Ask::Add { account: ME.into(), address: " Laura@Northlane.example ".into(), name: "Laura".into() });
     assert!(trial.told().is_empty() && trial.work.book.events.iter().any(|one| one.calendar == LAURA && one.is_veiled && one.title == "Busy"));
-    trial.work.do_it(Ask::Add { account: ME.into(), address: "nobody@else.example".into() });
-    assert_eq!(trial.told(), ["trouble true nobody@else.example: This calendar is not shared with you."]);
+    trial.work.do_it(Ask::Add { account: ME.into(), address: "nobody@else.example".into(), name: String::new() });
+    let guests = |book: &Book| book.calendars.iter().filter(|one| one.is_guest).map(|one| (one.name.clone(), one.color, one.trouble.is_empty())).collect::<Vec<_>>();
+    let both = guests(&trial.work.book);
+    assert!(trial.told().is_empty() && both[0].0 == "Laura" && both[0].2 && both[1].0 == "nobody@else.example" && !both[1].2 && both[0].1 != both[1].1);
+    // Who shares nothing still says so, and everybody has their colour, when somebody goes and comes.
+    trial.work.do_it(Ask::Drop { account: ME.into(), address: LAURA.into() });
+    assert_eq!(guests(&trial.work.book), both[1..]);
+    trial.work.do_it(Ask::Add { account: ME.into(), address: LAURA.into(), name: String::new() });
+    assert_eq!(guests(&trial.work.book), [both[1].clone(), (LAURA.into(), both[0].1, true)]);
     trial.work.do_it(Ask::Drop { account: ME.into(), address: "nobody@else.example".into() });
     assert_eq!(trial.work.book.calendars.len(), 4);
     let (tell, told) = channel();
@@ -310,6 +337,36 @@ fn answers_an_invitation() {
     trial.work.do_it(Ask::Mailed { account: ME.into(), uid: "uid-one".into(), said: Answer::Maybe });
     assert!(trial.told().is_empty() && trial.asked().iter().any(|one| one.0 == "Patch" && one.1.ends_with("sendUpdates=none")));
     assert_eq!(trial.event("Series").said, Answer::Maybe);
+}
+
+#[test]
+fn shows_who_works_there() {
+    let mut trial = Trial::new("staff");
+    trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);
+    trial.connect();
+    trial.work.do_it(Ask::Add { account: ME.into(), address: LAURA.into(), name: String::new() });
+    trial.told();
+    // Nobody asks for the directory by themselves.
+    trial.work.do_it(Ask::Look);
+    assert!(trial.told().is_empty() && trial.work.staff.lists.is_empty());
+    // The person has left the box empty, or the project lacks the People API. The calendars go on in any case.
+    trial.enter(true);
+    assert_eq!(trial.told(), [format!("key {ME} stays"), format!("staff {ME} 0")]);
+    assert_eq!(trial.work.staff.of(ME).unwrap().why, Why::Closed);
+    trial.cloud.lock().unwrap().shows_staff = true;
+    trial.enter(true);
+    assert_eq!((trial.told().len(), &trial.work.staff.of(ME).unwrap().why, trial.work.book.locked.len()), (2, &Why::Off, 0));
+    trial.cloud.lock().unwrap().has_people = true;
+    trial.work.do_it(Ask::Everyone { account: ME.into(), waited: true });
+    assert_eq!(trial.told(), [format!("staff {ME} 2")]);
+    // Laura has her name in the calendar now too, and all of it is there after a restart.
+    assert!(trial.work.book.calendars.iter().any(|one| one.is_guest && one.name == "Laura Stone"));
+    assert_eq!(Staff::open(&trial.work.dir), trial.work.staff);
+    trial.cloud.lock().unwrap().is_away = true;
+    trial.work.do_it(Ask::Everyone { account: ME.into(), waited: true });
+    assert!(trial.told()[0].starts_with("trouble true") && trial.work.staff.is_whole(ME));
+    trial.work.do_it(Ask::Forget(ME.into()));
+    assert!(Staff::open(&trial.work.dir).lists.is_empty());
 }
 
 #[test]

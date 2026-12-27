@@ -1,7 +1,7 @@
 //! Whom does the person mean while typing a recipient? The ones they deal with most, as far as the letters fit.
 use crate::words::split;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Person {
     pub address: String,
     pub name: String,
@@ -12,7 +12,7 @@ pub struct Person {
 }
 
 /// Every address ever written to or heard from.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct People {
     list: Vec<Person>,
     /// The words of name and address, each after a space.
@@ -69,7 +69,7 @@ pub fn addresses(line: &str) -> Vec<(String, String)> {
 }
 
 /// Nobody writes to these.
-pub(crate) fn is_machine(address: &str) -> bool {
+pub fn is_machine(address: &str) -> bool {
     let name: String = address.split('@').next().unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     ["noreply", "donotreply", "mailerdaemon", "bounce", "unsubscribe"].iter().any(|machine| name.contains(machine))
 }
@@ -78,6 +78,10 @@ impl People {
     pub fn new(list: Vec<Person>) -> Self {
         let words = list.iter().map(|p| spaced(&format!("{} {}", p.name, p.address))).collect();
         Self { list, words }
+    }
+
+    pub fn list(&self) -> &[Person] {
+        &self.list
     }
 
     /// The best `count` people for what was typed so far, without the ones in `chosen`. Nothing typed gives the ones dealt with most.
@@ -94,13 +98,14 @@ impl People {
                     0.6
                 } else if word.len() > 2 && words.contains(&word[1..]) {
                     // In the middle of a word: below everybody whose name starts like this, however well known.
-                    1e-6
+                    1e-9
                 } else {
                     0.0
                 };
             }
             if fit > 0.0 && !is_machine(&person.address) && !chosen.contains(&person.address.as_str()) {
-                best.push((fit * closeness(person, now), person));
+                // Somebody without a mail so far still stands where their name puts them.
+                best.push((fit * closeness(person, now).max(1e-4), person));
             }
         }
         let first = |a: &(f64, &Person), b: &(f64, &Person)| b.0.total_cmp(&a.0).then_with(|| a.1.address.cmp(&b.1.address));
@@ -113,14 +118,15 @@ impl People {
     }
 }
 
-fn spaced(text: &str) -> String {
+/// The words of a text in small letters without accents, each behind a space.
+pub fn spaced(text: &str) -> String {
     let mut words = String::new();
     split(text, |word| words.extend([" ", word]));
     words
 }
 
 /// Writing to somebody says far more than hearing from them, which newsletters do daily. Half a year of silence halves the weight.
-fn closeness(person: &Person, now: u32) -> f64 {
+pub fn closeness(person: &Person, now: u32) -> f64 {
     let mails = if person.sent > 0 { f64::from(person.sent) * 5.0 + f64::from(person.received) } else { f64::from(person.received).sqrt() * 0.2 };
     let days = f64::from(now.saturating_sub(person.last)) / 86_400.0;
     mails / (1.0 + days / 180.0)

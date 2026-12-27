@@ -95,7 +95,7 @@ pub fn show(event: &Event, color: u32, area: CGRect, of: &NSView) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     close();
     let page = Page::new(mtm, WIDE);
-    let (book, now) = (planner::book(), when::now());
+    let (book, now, named) = (planner::book(), when::now(), planner::named(event));
     let calendar = book.calendars.iter().find(|one| one.is(event));
     let mut lines = Lines { form: Form::new(&page), y: 16.0 };
     lines.form.paint(rect(LEFT, 21.0, 11.0, 11.0), move |pen, t, area| pen.round(area, 3.5, &account(color, t.dark)));
@@ -103,7 +103,7 @@ pub fn show(event: &Event, color: u32, area: CGRect, of: &NSView) {
     lines.y += 4.0;
     lines.say(&time(event), |t| &t.note, false, 18.0, 3);
     let name = calendar.map(|one| one.name.as_str()).unwrap_or_default();
-    let host = if event.is_mine || event.host.is_empty() || event.is_veiled { String::new() } else { format!(", from {}", event.host) };
+    let host = if event.is_mine || event.host.is_empty() || event.is_veiled { String::new() } else { format!(", from {}", named.host) };
     lines.say(&format!("{name}{host}{}", if event.series.is_empty() { "" } else { ". Repeats" }), |t| &t.note, true, 18.0, 2);
     if !event.call.is_empty() && event.end > now.saturating_sub(3600) {
         lines.y += 12.0;
@@ -117,7 +117,7 @@ pub fn show(event: &Event, color: u32, area: CGRect, of: &NSView) {
         lines.y += 12.0;
         lines.plain(mtm, &event.place, 3);
     }
-    let people: Vec<_> = event.guests.iter().filter(|guest| !guest.is_room).collect();
+    let people: Vec<_> = named.guests.iter().filter(|guest| !guest.is_room).collect();
     if !people.is_empty() {
         lines.y += 12.0;
         let coming = people.iter().filter(|guest| guest.said == Answer::Yes).count();

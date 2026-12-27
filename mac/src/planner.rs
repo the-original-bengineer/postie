@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use agenda::book::Book;
 use agenda::line::{Line, SCOPES};
+use agenda::staff::{self, Staff, Why};
 use agenda::work::{Ask, Tell, Work};
 use agenda::{Answer, Event, Wish};
 use dispatch2::DispatchQueue;
 use engine::invite::Said;
+use engine::people::People;
 use engine::when;
 use objc2::msg_send;
 use objc2::rc::Retained;
@@ -22,10 +24,13 @@ use crate::{net, settings, toast, with_mails};
 
 thread_local! {
     static BOOK: RefCell<Arc<Book>> = RefCell::default();
+    static STAFF: RefCell<Arc<Staff>> = RefCell::default();
     static ASK: OnceCell<Sender<Ask>> = const { OnceCell::new() };
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// The person has just connected this account, and wants to see its calendar.
     static COMING: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The person has just allowed the directory of their company, and wants to see who is in it.
+    static WANTED: Cell<bool> = const { Cell::new(false) };
     /// Meetings that the person has heard of already.
     static REMINDED: RefCell<HashSet<(String, u32)>> = RefCell::default();
 }
@@ -35,6 +40,30 @@ pub const REMINDERS: [(u16, &str); 6] = [(0, "Not at all"), (1, "1 minute before
 
 pub fn book() -> Arc<Book> {
     BOOK.with_borrow(Arc::clone)
+}
+
+/// Who works at the companies of the person, as far as they have asked for it.
+pub fn staff() -> Arc<Staff> {
+    STAFF.with_borrow(Arc::clone)
+}
+
+/// Everybody whom a name can mean: those from the mail of the person, and their colleagues from the directory.
+pub fn people() -> People {
+    let mut mail = People::default();
+    with_mails(|mails| mail = mails.people());
+    staff().with(&mail)
+}
+
+/// The same event with the names of those whom Google gives by their address only, as the directory of the company or the mail of the person has them. It is only for the eye.
+pub fn named(event: &Event) -> Event {
+    let (mut event, staff) = (event.clone(), staff());
+    with_mails(|mails| for guest in event.guests.iter_mut().filter(|guest| guest.name.is_empty()) {
+        guest.name = staff.name(&guest.address).map(String::from).or_else(|| mails.called(&guest.address)).unwrap_or_default();
+    });
+    if let Some(host) = event.guests.iter().find(|guest| guest.address == event.host && !guest.name.is_empty()) {
+        event.host.clone_from(&host.name);
+    }
+    event
 }
 
 pub fn is_busy() -> bool {
@@ -91,7 +120,7 @@ fn begin(wants: bool) -> Option<Sender<Ask>> {
     std::thread::Builder::new().name("calendar".into()).spawn(move || {
         engine::haste(engine::Haste::Later);
         let tell = |tell: Tell| DispatchQueue::main().exec_async(move || heard(tell));
-        Work { line: Line::new(google, zone, keys, net::sender()), book: Book::open(&dir), dir, tell }.run(&asks);
+        Work { line: Line::new(google, zone, keys, net::sender()), book: Book::open(&dir), staff: Staff::open(&dir), dir, tell }.run(&asks);
     }).ok()?;
     ASK.with(|own| own.set(ask.clone()).ok());
     Some(ask)
@@ -120,6 +149,17 @@ pub fn end() {
 
 /// Opens Google's page in the browser, once for each account, and waits for what it brings back. Without a word from there nothing happens.
 pub fn connect(address: &str) {
+    // Who has allowed the directory before keeps it.
+    let everyone = staff().of(address).is_some_and(|list| list.why != Why::Closed);
+    go(address, everyone, None);
+}
+
+/// The same with the directory of this company, after which the person sees everybody who works there.
+pub fn everyone(address: &str, firm: &str) {
+    go(address, true, Some(firm));
+}
+
+fn go(address: &str, everyone: bool, firm: Option<&str>) {
     let trouble = |why: &str| crate::say("Your calendar is not connected yet", why, None);
     let mut google = None;
     let mut missing = String::new();
@@ -129,7 +169,8 @@ pub fn connect(address: &str) {
     });
     let Some(google) = google else { return trouble(&missing) };
     let Some(ask) = begin(true) else { return trouble("macOS has not unlocked the Keychain of this Mac yet. Unlock it and try again.") };
-    let door = random::<48>().ok_or("macOS could not make a safe key for this. Try again.".to_string()).and_then(|random| google.door_to(address, &SCOPES, &random, net::sha256).map_err(|trouble| trouble.to_string()));
+    let scopes: Vec<&str> = SCOPES.into_iter().chain(everyone.then_some(staff::SCOPE)).collect();
+    let door = random::<48>().ok_or("macOS could not make a safe key for this. Try again.".to_string()).and_then(|random| google.door_to(address, &scopes, &random, net::sha256).map_err(|trouble| trouble.to_string()));
     let door = match door {
         Ok(door) => door,
         Err(why) => return trouble(&why),
@@ -138,15 +179,21 @@ pub fn connect(address: &str) {
     if !opened {
         return trouble("Your browser did not open. Choose a default browser in System Settings and try again.");
     }
-    toast::show("Google asks you in your browser whether Mailwoot may see your calendars", None, 8.0);
-    let address = address.to_string();
+    let what = firm.map_or("your calendars".into(), |firm| format!("who works at {firm}"));
+    toast::show(&format!("Google asks you in your browser whether Mailwoot may see {what}"), None, 8.0);
+    let (address, wants) = (address.to_string(), firm.is_some());
     std::thread::spawn(move || {
         match door.wait() {
             Ok(Ok(code)) => {
-                DispatchQueue::main().exec_async(move || COMING.set(Some(address)));
-                _ = ask.send(Ask::Enter(code));
+                DispatchQueue::main().exec_async(move || {
+                    COMING.set(Some(address));
+                    WANTED.set(wants);
+                });
+                _ = ask.send(Ask::Enter { code, everyone: wants });
             }
-            Ok(Err(_)) => DispatchQueue::main().exec_async(|| toast::warn("Your calendar was not connected, because Google's page was closed or answered with no.")),
+            Ok(Err(_)) => DispatchQueue::main().exec_async(move || toast::warn(if wants { "Everything stays as it was, because Google's page was closed or answered with no." } else {
+                "Your calendar was not connected, because Google's page was closed or answered with no."
+            })),
             Err(_) => return,
         }
         crate::forward();
@@ -154,6 +201,8 @@ pub fn connect(address: &str) {
 }
 
 pub fn disconnect(address: &str) {
+    // The photos of the colleagues came with their directory, so they go with it.
+    staff().of(address).into_iter().flat_map(|list| &list.mates).filter(|mate| !mate.photo.is_empty()).for_each(|mate| crate::faces::forget(&mate.address));
     ask(Ask::Forget(address.into()));
 }
 
@@ -162,12 +211,21 @@ fn heard(tell: Tell) {
         Tell::Book(book) => {
             BOOK.set(book);
             crate::week::renew();
+            crate::mates::renew();
             crate::with_window(|w| w.places.setNeedsDisplay(true));
             crate::prefs::updated();
             if COMING.with_borrow(|coming| coming.as_ref().is_some_and(|address| is_connected(address))) {
                 COMING.set(None);
                 crate::bring();
                 crate::week::open();
+            }
+        }
+        Tell::Staff(staff, who) => {
+            STAFF.set(staff);
+            crate::mates::arrived();
+            if who.is_some() && WANTED.take() {
+                // The window comes back from behind the browser first.
+                crate::later(300, crate::mates::open);
             }
         }
         Tell::Busy(on) => {
@@ -180,6 +238,7 @@ fn heard(tell: Tell) {
         },
         Tell::Trouble(why, true) => {
             COMING.set(None);
+            WANTED.set(false);
             crate::say("Google Calendar", &why, None);
         }
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),

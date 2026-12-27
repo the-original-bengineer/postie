@@ -147,7 +147,10 @@ impl Day {
         let is_meeting = |event: &Event| !people(event).is_empty() || !event.call.is_empty();
         let left: Vec<&Event> = self.all.iter().filter(|event| event.end > self.now + 60).collect();
         let kind = |all: &[&Event]| match (all.iter().all(|event| is_meeting(event)), all.len()) { (true, 1) => "meeting", (true, _) => "meetings", (false, 1) => "event", (false, _) => "events" };
-        let with = |event: &Event| people(event).first().map_or(String::new(), |guest| format!(" with {}", first(guest.shown())));
+        let with = |event: &Event| {
+            let names: Vec<&str> = people(event).iter().map(|guest| first(guest.shown())).collect();
+            if names.is_empty() { String::new() } else { format!(" with {}", list(&names, 1)) }
+        };
         let ahead = match (&*left, self.all.len()) {
             _ if !self.is_known => String::new(),
             ([], 0) => "Nothing in your calendar today.".into(),

@@ -1063,6 +1063,11 @@ impl Mails {
         self.store.people().unwrap_or_default()
     }
 
+    /// How this address is called in the mail of the person.
+    pub fn called(&self, address: &str) -> Option<String> {
+        self.store.called(address).ok().flatten()
+    }
+
     /// When the person wants to hear that nobody answered the mail with this marker. 0 for not.
     pub fn reminds(&self, marker: &str) -> u32 {
         self.store.reminds(marker)

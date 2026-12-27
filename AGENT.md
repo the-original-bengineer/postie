@@ -56,7 +56,8 @@ The slider at the top of the sidebar goes from **Mail** to **Calendar** and back
 
 - **Look around.** The arrow keys go to the week before and after, `T` to today, `D` and `W` change between a day and a week. The small month in the sidebar goes to any day, and the list under it turns each of your calendars on and off.
 - **My Day.** Today, or any day with the arrows at its top, with your own calendars and without those of colleagues. It stays open or closed as you left it.
-- **Colleagues.** **Add a Colleague** under **People** takes their address and lays their week over yours. You see what they share with you, which can be only that they are busy.
+- **Colleagues.** **Add a Colleague** under **People** opens a list of the people at your company. Tick one and their week lies over yours at once, in the colour of the tick. Take the tick away and it goes. Type a name, a role or a whole address to find somebody, also at another company. The arrow keys and Return do the same. You see what they share with you, which can be only that they are busy.
+- **Everyone at your company.** At first the list has the colleagues that your mail and your meetings know. **Show Everyone** at its foot brings the rest, with roles and photos, from the directory of your Google Workspace. Google asks you once in your browser. It needs the People API from [Set it up](#set-it-up), and a company that lets apps see its directory. The list is looked up again once a day and stays in `staff.json` in the folder with the mail. No agent gets it. Disconnecting the calendar deletes it.
 - **New event.** Double click an hour, pull over several, press `N`, or `Shift+Cmd+E` from anywhere. Type it in one line, such as *Final sizes with Laura Webb, Tue 2pm for 45 min*. What the card has understood stands under the line, where you can change it. With guests it becomes an invite: the card shows when each of them is busy, and other times when everybody is free. **More Options** has the calendar, repeats, place and notes.
 - **Names in the line.** Somebody's whole name or address makes them a guest. A first name only offers the people who have it, and you press the right one, so nobody gets an invite because of a name in a title.
 - **From a mail.** `E` invites the people of the open conversation, with its subject as the title.
@@ -71,7 +72,7 @@ Only Google works so far. Invites from Microsoft and others still come and are a
 
 ## Your brief
 
-Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. Press `B` or Escape to go back to your mail.
+Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. The sky fills the window, and the sidebar, the toolbar and the sheet float on it. Press `B` or Escape to go back to your mail.
 
 - **The sun** stands where your day is now, on a way from your first hour to your last. Drag it, press a meeting, or use the arrow keys, and the page shows that hour: its light, its weather and the meeting that is next from there. `T` or **Back to now** brings it back.
 - **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, General, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.
@@ -140,7 +141,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
 
-2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the **Gmail API** and the **Google Calendar API**, and make an OAuth client of the type **Desktop app** under Google Auth platform, Clients. Press **Download JSON** when it is made, and put the file at
+2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the **Gmail API** and the **Google Calendar API**, and the **People API** if you want to pick from everyone at your company. Then make an OAuth client of the type **Desktop app** under Google Auth platform, Clients. Press **Download JSON** when it is made, and put the file at
 
    ```
    ~/Library/Application Support/local.bengineer.mailwoot/google.json

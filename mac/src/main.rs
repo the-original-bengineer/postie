@@ -37,6 +37,7 @@ mod measure;
 mod meeting;
 mod mails;
 mod marks;
+mod mates;
 mod moment;
 mod month;
 mod net;
@@ -583,6 +584,7 @@ pub fn faced(is: &dyn Fn(&str) -> bool) {
     reader::all().iter().for_each(|reader| reader.paper.faced(is));
     subs::faced();
     prefs::faced();
+    mates::faced();
 }
 
 pub fn is_offline() -> bool {
@@ -1678,6 +1680,7 @@ pub fn redraw() {
         w.list.redraw();
         w.places.fit();
     });
+    mates::dress();
     with_window(|w| {
         w.header.redress();
         w.panes.dress();

@@ -1,5 +1,5 @@
 //! What is known of the calendars, on this Mac too, so that the week is there at once and without a network.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub struct Book {
     pub wishes: BTreeSet<(String, String, bool)>,
     /// Colleagues whose calendars the person wants to see: by which account, and whose.
     pub colleagues: Vec<(String, String)>,
+    /// How they are called, by address.
+    pub names: BTreeMap<String, String>,
     /// These accounts have to be connected again.
     pub locked: BTreeSet<String>,
 }
@@ -61,12 +63,17 @@ impl Book {
     /// The calendars of one account as Google lists them now, with the colleagues that this account sees.
     pub fn list(&mut self, account: &str, listed: Vec<Calendar>) {
         let at = self.calendars.iter().position(|one| one.account == account).unwrap_or(self.calendars.len());
-        self.calendars.retain(|one| one.account != account);
+        let before: Vec<Calendar> = self.calendars.extract_if(.., |one| one.account == account).collect();
         let mut all = listed;
         let asked: Vec<&str> = self.colleagues.iter().filter(|one| one.0 == account).map(|one| &*one.1).collect();
-        for (n, one) in asked.iter().enumerate() {
+        for one in asked {
             if !all.iter().any(|other| other.id.eq_ignore_ascii_case(one)) {
-                all.push(crate::line::guest(account, one, COLORS[n % COLORS.len()]));
+                // Everybody keeps their colour when others come and go. A new one gets the colour that the fewest have.
+                let old = before.iter().find(|old| old.is_guest && old.id.eq_ignore_ascii_case(one));
+                let worn = |color: &u32| before.iter().chain(&all).filter(|other| other.is_guest && other.color == *color).count();
+                let color = old.map(|old| old.color).or_else(|| COLORS.into_iter().min_by_key(worn)).unwrap_or_default();
+                let name = self.names.get(one).filter(|name| !name.is_empty()).cloned().unwrap_or(one.into());
+                all.push(Calendar { name, trouble: old.map(|old| old.trouble.clone()).unwrap_or_default(), ..crate::line::guest(account, one, color) });
             }
         }
         all.iter_mut().for_each(|one| one.shown = self.shows(one));
@@ -93,6 +100,7 @@ impl Book {
         self.calendars.retain(|one| one.account != account);
         self.events.retain(|one| one.account != account);
         self.colleagues.retain(|one| one.0 != account);
+        self.names.retain(|address, _| self.colleagues.iter().any(|one| one.1 == *address));
         self.wishes.retain(|one| one.0 != account);
         self.locked.remove(account);
     }

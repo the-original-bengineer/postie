@@ -283,6 +283,8 @@ pub struct StripState {
     buttons: Vec<(bool, Retained<Button>)>,
     /// Goes on with the line between the list and the mail.
     line: Retained<CALayer>,
+    /// What macOS paints under the title bar, while something of ours lies there instead.
+    away: RefCell<Vec<Retained<NSView>>>,
 }
 
 define_class!(
@@ -317,6 +319,7 @@ define_class!(
         #[unsafe(method(moved:))]
         fn moved(&self, _note: &NSNotification) {
             self.place();
+            crate::brief::moved();
         }
 
         /// Another window is in front, or this one again.
@@ -381,7 +384,7 @@ impl Strip {
         };
         search.ivars().header.set(owner.clone()).ok();
         let line = CALayer::new();
-        let state = StripState { split: split.clone(), words, side, brief, weather, has_weather: Cell::new(false), back, list, mail, search, buttons, line };
+        let state = StripState { split: split.clone(), words, side, brief, weather, has_weather: Cell::new(false), back, list, mail, search, buttons, line, away: RefCell::default() };
         // SAFETY: as above.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: bar.bounds()] };
         this.setWantsLayer(true);
@@ -411,7 +414,7 @@ impl Strip {
     pub fn place(&self) {
         let (state, size) = (self.ivars(), self.bounds().size);
         let there = state.split.arrangedSubviews().to_vec();
-        let Some(list) = there.get(1).map(|list| list.frame().origin.x) else { return };
+        let Some(mut list) = there.get(1).map(|list| list.frame().origin.x) else { return };
         // The way to the brief stands behind the button for the sidebar, also when that is gone.
         let begins = FIRST + 2.0 * HIGH + 8.0;
         let (mut over, wide_list) = (false, state.list.frame().size.width - 2.0 * EDGE);
@@ -424,6 +427,11 @@ impl Strip {
             button.is_on(!calendar && crate::side::open() == Some(crate::side::Side::Day));
         });
         let brief = crate::brief::is_shown();
+        self.ground(!brief);
+        if brief {
+            // The sky begins under the sidebar, and what stands on it beside it.
+            crate::with_window(|w| list = list.max(w.panes.side_edge()));
+        }
         self.button(BRIEF).inspect(|button| button.is_on(brief));
         let beside = panes::kind() == panes::Kind::Right && !calendar && !brief;
         let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
@@ -484,6 +492,35 @@ impl Strip {
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));
         state.line.setHidden(!beside || there.len() < 3 || settings::is_paper());
         CATransaction::commit();
+    }
+
+    /// macOS paints a ground under the title bar. Where the sky lies there is none, so that it goes on to the top of the window and the buttons float on it.
+    fn ground(&self, shown: bool) {
+        /// Finds what paints it since macOS 26, which stays also in a window that asks for none.
+        fn painted(under: &NSView, found: &mut Vec<Retained<NSView>>) {
+            for view in under.subviews().to_vec() {
+                match view.class().name().to_bytes() {
+                    b"EmailStrip" => {}
+                    b"NSTitlebarBackgroundView" => found.push(view),
+                    _ => painted(&view, found),
+                }
+            }
+        }
+        if let Some(window) = self.window() && window.titlebarAppearsTransparent() == shown {
+            window.setTitlebarAppearsTransparent(!shown);
+        }
+        let away = &self.ivars().away;
+        if shown {
+            return away.take().into_iter().for_each(|view| view.setHidden(false));
+        }
+        // SAFETY: the bar and what holds it stay for as long as the window does.
+        let Some(whole) = (unsafe { self.superview().and_then(|bar| bar.superview()) }) else { return };
+        let mut found = vec![];
+        painted(&whole, &mut found);
+        for view in found.into_iter().filter(|view| !view.isHidden()) {
+            view.setHidden(true);
+            away.borrow_mut().push(view);
+        }
     }
 
     fn search(&self, area: NSRect) {

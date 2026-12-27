@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use agenda::Calendar;
 use agenda::work::Ask;
-use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSEvent, NSScrollView, NSScrollerStyle, NSView};
@@ -16,14 +15,12 @@ use crate::marks::{self, About, Is};
 use crate::month::{self, Month};
 use crate::touch::{Behind, Touch, glide, slide};
 use crate::week::{self, is_in};
-use crate::{panes, planner, switch, with_window};
+use crate::{mates, panes, planner, switch, with_window};
 
 const EDGE: f64 = 10.0;
 const LINE: f64 = 28.0;
 const HEADING: f64 = 24.0;
 const SLIDE: f64 = 0.24;
-
-const ABOUT_ADD: &str = "Type the email address of a colleague. You see what they share with you, which at most companies is at least when they are busy.";
 
 #[derive(Clone)]
 enum Hit {
@@ -197,17 +194,22 @@ pub fn turn(calendar: bool) {
     });
 }
 
-/// Asks for the address of a colleague, whose calendar the person wants to see beside their own.
-fn add() {
-    let Some(account) = planner::book().accounts().into_iter().next() else { return };
-    crate::prompt_with(ABOUT_ADD, "Add a colleague\u{2019}s calendar", "", "Add", move |address| {
-        if engine::compose::is_address(&address) {
-            planner::ask(Ask::Add { account: account.clone(), address });
-        } else {
-            let words = format!("{address} is no email address");
-            DispatchQueue::main().exec_async(move || crate::toast::warn(&words));
+/// Where the card with the people hangs: at the line that opens it, or at the edge of the window while nobody sees that line.
+pub fn place_to_add() -> Option<(Retained<NSView>, CGRect)> {
+    let mut place = None;
+    with_shelf(|_, shelf| {
+        let line = shelf.ivars().hits.borrow().iter().find(|one| matches!(one.2, Hit::Add)).map(|one| one.0);
+        if let Some(line) = line && !shelf.isHiddenOrHasHiddenAncestor() && shelf.window().is_some() {
+            shelf.scrollRectToVisible(line);
+            if shelf.visibleRect().size.width > line.size.width / 2.0 {
+                place = Some((shelf.retain().into_super(), line));
+            }
         }
     });
+    if place.is_none() {
+        with_window(|w| place = w.window.contentView().map(|all| { let high = all.bounds().size.height; (all, rect(0.0, high / 2.0, 8.0, 1.0)) }));
+    }
+    place
 }
 
 impl Shelf {
@@ -306,7 +308,7 @@ impl Shelf {
             Some(Hit::Show(one)) => planner::ask(Ask::Show { account: one.account, id: one.id, on: !one.shown }),
             Some(Hit::Drop(one)) => planner::ask(Ask::Drop { account: one.account, address: one.id }),
             Some(Hit::Connect(address)) => planner::connect(&address),
-            Some(Hit::Add) => add(),
+            Some(Hit::Add) => mates::open(),
             None => {}
         }
     }

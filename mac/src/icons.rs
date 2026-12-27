@@ -123,7 +123,7 @@ icons! {
     zip "attachment-other" "doc.zipper"  card "preference-accounts" "person.crop.rectangle"  pass "attachment-other" "wallet.pass"
     plain "attachment-other" "doc.plaintext"  source "code-block" "chevron.left.forwardslash.chevron.right"  book "attachment-other" "book.closed"
     font "attachment-other" "textformat"  setup "attachment-other" "shippingbox"
-    blocked "preference-blockedsenders" "hand.raised"  rules "preference-customizeactions" "line.3.horizontal.decrease.circle"  inboxes "inbox" "tray.2"  lists "email" "newspaper"  person "preference-accounts" "person.crop.circle"
+    blocked "preference-blockedsenders" "hand.raised"  rules "preference-customizeactions" "line.3.horizontal.decrease.circle"  inboxes "inbox" "tray.2"  lists "email" "newspaper"  person "preference-accounts" "person.crop.circle"  people "preference-accounts" "person.2"
     needs "reply" "checklist"  waits "snoozed" "hourglass"  spark "emoji" "sparkles"
     sun "today" "sun.max"  moon "snoozed" "moon.stars"  fair "today" "cloud.sun"  fair_night "snoozed" "cloud.moon"  cloud "today" "cloud"
     wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"

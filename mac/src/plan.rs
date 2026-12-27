@@ -598,11 +598,7 @@ impl Plan {
     }
 
     fn people(&self) -> &People {
-        self.people.get_or_init(|| {
-            let mut people = People::default();
-            with_mails(|mails| people = mails.people());
-            people
-        })
+        self.people.get_or_init(planner::people)
     }
 
     /// The line names these people. Who is meant for sure is a guest, and goes again when the line no longer says so. The others are only offered: nobody gets an invite because

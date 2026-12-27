@@ -47,7 +47,9 @@ const PAD: f64 = 34.0;
 const GAP: f64 = 68.0;
 const TWO: f64 = 820.0;
 /// The sun rises so far over the ends of its way in a window that is high enough, and at least so far.
-const HIGH: (f64, f64) = (118.0, 58.0);
+const HIGH: (f64, f64) = (210.0, 58.0);
+/// The first line stands beside the toolbar, and in a window without the sidebar under it, because the buttons are at the left then.
+const TOP: f64 = 26.0;
 /// Between the words and the highest place of the sun, and between the ends of its way and the sheet.
 const OVER: f64 = 40.0;
 const UNDER: f64 = 48.0;
@@ -172,6 +174,8 @@ pub struct State {
     day: RefCell<Day>,
     sky: Cell<Sky>,
     way: Cell<Way>,
+    /// What floats over the sky at the left and at the right takes so much of the page.
+    edges: Cell<(f64, f64)>,
     /// Where the greeting begins, and how wide the words may be.
     words: Cell<CGRect>,
     /// The moment that the person looks at, if that is not now.
@@ -398,15 +402,14 @@ fn show(w: &Window) {
     let keeper = BOARD.with(|board| {
         board.get_or_init(|| {
             let size = w.window.frame().size;
-            let board = Board::new(mtm, rect(0.0, 0.0, size.width.max(600.0) - 220.0, size.height));
+            let board = Board::new(mtm, rect(0.0, 0.0, size.width.max(600.0), size.height));
             let keeper = NSViewController::new(mtm);
             keeper.setView(&board);
             (keeper, board)
         }).0.clone()
     });
     SHOWN.set(true);
-    w.panes.cover(Some(keeper), &[]);
-    w.panes.unline();
+    w.panes.fill(keeper);
     w.header.place();
     with_board(|board| {
         board.ivars().seen.set(None);
@@ -449,6 +452,18 @@ pub fn hide(w: &Window) {
     w.window.makeFirstResponder(Some(&w.list));
 }
 
+/// The sidebar stands somewhere else now, or it has come or gone.
+pub fn moved() {
+    fn look() {
+        with_board(|board| if is_shown() && board.edges() != board.ivars().edges.get() { board.place() });
+    }
+    if is_shown() {
+        look();
+        // How much room is left macOS says only after this.
+        DispatchQueue::main().exec_async(look);
+    }
+}
+
 /// Something in the mail or in the calendars is another one now. While mail pours in that is so several times a second, and one look is enough.
 pub fn renew() {
     thread_local! { static SOON: Cell<bool> = const { Cell::new(false) } }
@@ -484,7 +499,6 @@ pub fn prepared() {
 
 pub fn dress() {
     if is_shown() {
-        with_window(|w| w.panes.unline());
         with_board(|board| {
             board.paint(0.0);
             board.fill(false);
@@ -558,7 +572,7 @@ pub fn dir() -> std::path::PathBuf {
 pub fn today() -> Day {
     let (now, book) = (when::now(), planner::book());
     let hours = settings::with(|settings| (settings.day_starts, settings.day_ends));
-    let events = book.next(when::midnight(now, 0), when::midnight(now, -2)).into_iter().cloned().collect();
+    let events = book.next(when::midnight(now, 0), when::midnight(now, -2)).into_iter().map(planner::named).collect();
     Day::new(now, hours, events, !book.calendars.is_empty())
 }
 
@@ -740,7 +754,7 @@ impl Lines<'_> {
         let (letter, address, ring) = (letter.to_string(), address.to_string(), if self.look.dark { (0x28264a, 0.9) } else { (0xffffff, 0.92) });
         self.form.paint(area, move |pen, t, area| {
             pen.disc(rect(area.origin.x - 2.0, area.origin.y - 2.0, area.size.width + 4.0, area.size.height + 4.0), &rgba(ring.0, ring.1));
-            match crate::faces::face(&address, trusted) {
+            match crate::faces::among(&address, trusted) {
                 Some(face) => pen.face(&face, area, &t.line),
                 None => with_fonts(|f| {
                     pen.gradient(area, colors.0, (colors.1, 1.0), true, false, 1.0);
@@ -952,6 +966,21 @@ impl Board {
         }
     }
 
+    /// How much of the page the sidebar covers at the left, and something else at the right. The sky goes on under them, and the words do not.
+    fn edges(&self) -> (f64, f64) {
+        let (safe, mut side) = (self.safeAreaInsets(), 0.0);
+        // While the sidebar moves its own place is ahead of what macOS says about the room.
+        with_window(|w| side = w.panes.side_edge());
+        let begins = self.convertRect_toView(self.bounds(), None).origin.x;
+        (safe.left.max(side - begins).max(0.0), safe.right.max(0.0))
+    }
+
+    /// The part of the page that nothing lies over.
+    fn free(&self) -> CGRect {
+        let (size, (left, right)) = (self.bounds().size, self.ivars().edges.get());
+        rect(left, 0.0, (size.width - left - right).max(1.0), size.height)
+    }
+
     /// Puts everything where it belongs in a page of this size.
     fn place(&self) {
         let (state, size) = (self.ivars(), self.bounds().size);
@@ -962,21 +991,26 @@ impl Board {
         let whole = rect(0.0, 0.0, size.width, size.height);
         heaven.setFrame(whole);
         over.setFrame(whole);
-        let top = self.safeAreaInsets().top.max(38.0) + 6.0;
-        let wide = (size.width - 2.0 * LEFT).min(700.0);
+        state.edges.set(self.edges());
+        let free = self.free();
+        let is_beside = self.convertRect_toView(free, None).origin.x > 1.0;
+        let top = if is_beside { TOP } else { self.safeAreaInsets().top.max(38.0) + 6.0 };
+        let wide = (free.size.width - 2.0 * LEFT).min(700.0);
         let day = state.day.borrow();
-        let hello = with_fonts(|f| f.hello(&day.hello(&own_name()), size).1);
+        let hello = with_fonts(|f| f.hello(&day.hello(&own_name()), free.size).1);
         let over_it = if size.height < LOW { NEARER } else { OVER };
         // The date, the greeting and two lines under it.
-        let words = rect(LEFT, top, wide, 18.0 + 8.0 + hello + 10.0 + 54.0);
+        let words = rect(free.origin.x + LEFT, top, wide, 18.0 + 8.0 + hello + 10.0 + 54.0);
         // The words come first, then the sheet, and what is left lets the sun rise higher.
-        let free = size.height - AROUND - NEEDS - (words.origin.y + words.size.height) - over_it - UNDER;
-        let high = free.clamp(HIGH.1, HIGH.0);
+        let rest = size.height - AROUND - NEEDS - (words.origin.y + words.size.height) - over_it - UNDER;
+        let high = rest.clamp(HIGH.1, HIGH.0);
+        // In a tall window some of what is still left goes to the sky, and not all of it to empty glass.
+        let over_it = over_it + ((rest - HIGH.0).max(0.0) * 0.3).min(60.0);
         let foot = words.origin.y + words.size.height + over_it + high;
         let from = (foot + UNDER).round();
-        let area = rect(AROUND, from, size.width - 2.0 * AROUND, (size.height - from - AROUND).max(120.0));
+        let area = rect(free.origin.x + AROUND, from, free.size.width - 2.0 * AROUND, (size.height - from - AROUND).max(120.0));
         state.words.set(words);
-        state.way.set(Way { from: day.from, till: day.till, left: LEFT, wide: (size.width - LEFT - RIGHT).max(1.0), foot, high });
+        state.way.set(Way { from: day.from, till: day.till, left: free.origin.x + LEFT, wide: (free.size.width - LEFT - RIGHT).max(1.0), foot, high });
         drop(day);
         heaven.lay(Shape { wide: size.width, high: size.height, foot, sheet: area, words });
         let is_new = sheet.glass.frame().size != area.size;
@@ -1011,10 +1045,10 @@ impl Board {
             back.is_there(state.seen.get().is_some() && state.held.get().is_none_or(|held| !held.drags));
             // It stands behind the hour that the greeting has become.
             let (_, hello, _) = self.head();
-            let (words, size) = (state.words.get(), self.bounds().size);
+            let (words, size) = (state.words.get(), self.free().size);
             let room = size.width - 2.0 * LEFT;
             let (long, high) = with_fonts(|f| { let (font, high) = f.hello(&hello, size); (font.width(&hello), high) });
-            back.setFrameOrigin(NSPoint::new((LEFT + long + 20.0).min(LEFT + room - 116.0).round(), (words.origin.y + words.size.height - 64.0 - high / 2.0 - 15.0).round()));
+            back.setFrameOrigin(NSPoint::new((words.origin.x + long + 20.0).min(words.origin.x + room - 116.0).round(), (words.origin.y + words.size.height - 64.0 - high / 2.0 - 15.0).round()));
         }
         // Another meeting may be the next one from here.
         let about = state.day.borrow().about(time).map(|event| meeting_of(event).key).unwrap_or_default();
@@ -1112,7 +1146,7 @@ impl Board {
             let wide = with_fonts(|f| f.stop.width(&event.title).max(f.time.width(&day::span(event.start, event.end)))).min(170.0);
             (way.at(event.start).0, wide.ceil() + 26.0)
         }).collect();
-        let places = sky::places(&widths, day.next(time), LEFT - 14.0, way.left + way.wide + RIGHT - 14.0);
+        let places = sky::places(&widths, day.next(time), way.left - 14.0, way.left + way.wide + RIGHT - 14.0);
         day.all.iter().zip(widths).zip(places).enumerate().filter_map(|(n, ((event, (_, wide)), left))| {
             let (x, y) = way.at(event.start);
             // The words get out of the way of the sun: under it, or over it where the sheet is near.
@@ -1133,9 +1167,9 @@ impl Board {
         let (soft, said) = if sky.is_pale { (0.82, 0.94) } else { (0.76, 0.88) };
         let (date, hello, under) = self.head();
         with_fonts(|f| {
-            let (x, y, wide) = (words.origin.x, words.origin.y, self.bounds().size.width - 2.0 * LEFT);
+            let (x, y, wide) = (words.origin.x, words.origin.y, self.free().size.width - 2.0 * LEFT);
             pen.text(&f.date, &ink(soft), &date, x, y, 18.0, wide);
-            let (font, high) = f.hello(&hello, self.bounds().size);
+            let (font, high) = f.hello(&hello, self.free().size);
             // A smaller greeting stands on the same line.
             let below = y + words.size.height - 64.0;
             pen.text(font, &ink(1.0), &hello, x, below - high, high, wide);

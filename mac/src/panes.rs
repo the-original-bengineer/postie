@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSClipView, NSColor, NSLayoutAttribute, NSLayoutConstraint, NSScrollView, NSScrollerStyle, NSSplitView, NSSplitViewController, NSSplitViewDividerStyle, NSSplitViewItem, NSTitlebarSeparatorStyle,
     NSScreen, NSView, NSViewController, NSViewFrameDidChangeNotification, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
@@ -148,6 +148,8 @@ pub struct Panes {
     mail: (Retained<NSViewController>, Retained<Root>),
     /// What stands in the place of the list and the mail, while it does.
     over: RefCell<Option<Retained<NSViewController>>>,
+    /// That goes on under the toolbar and under the sidebar.
+    spreads: Cell<bool>,
     /// What stands at the right of everything, while it does.
     aside: RefCell<Option<Retained<NSViewController>>>,
     /// Counts how often that came and went, so that the end of an older way out takes nothing away.
@@ -170,6 +172,15 @@ fn item(kind: fn(&NSViewController) -> Retained<NSSplitViewItem>, view: &NSViewC
     }
     item.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Line);
     item
+}
+
+/// Lets a pane go on under what floats over it: under the toolbar without a line, and under the sidebar where macOS lays it over the window, which it does since 26.
+fn spread(item: &NSSplitViewItem) {
+    item.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    // SAFETY: every object answers this.
+    if unsafe { msg_send![item, respondsToSelector: sel!(setAutomaticallyAdjustsSafeAreaInsets:)] } {
+        item.setAutomaticallyAdjustsSafeAreaInsets(true);
+    }
 }
 
 fn content(view: &NSViewController) -> Retained<NSSplitViewItem> {
@@ -195,7 +206,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), spreads: Cell::new(false), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), leaf: OnceCell::new(), lined: Cell::new(!settings::is_paper()), trial };
         this.arrange(kind());
         this
     }
@@ -224,7 +235,11 @@ impl Panes {
         }
         let (list, mail) = (&self.list.0, &self.mail.0);
         if let Some(over) = &*self.over.borrow() {
-            outer.addSplitViewItem(&item(content, over, grown(REST), None));
+            let item = item(content, over, grown(REST), None);
+            if self.spreads.get() {
+                spread(&item);
+            }
+            outer.addSplitViewItem(&item);
         }
         match kind {
             _ if self.is_covered() => {}
@@ -252,7 +267,17 @@ impl Panes {
 
     /// Puts something in the place of the list and the mail, or brings those back. They stay as they are meanwhile. Without it all is as if there had never been anything.
     pub fn cover(&self, view: Option<Retained<NSViewController>>, of_mail: &[&NSView]) {
+        self.cover_with(view, false, of_mail);
+    }
+
+    /// The same with something that fills the whole window, so that the toolbar and the sidebar float over it.
+    pub fn fill(&self, view: Retained<NSViewController>) {
+        self.cover_with(Some(view), true, &[]);
+    }
+
+    fn cover_with(&self, view: Option<Retained<NSViewController>>, spreads: bool, of_mail: &[&NSView]) {
         self.split().setAutosaveName(None);
+        self.spreads.set(spreads);
         *self.over.borrow_mut() = view;
         self.arrange(self.now.get());
         self.split().layoutSubtreeIfNeeded();
@@ -263,11 +288,9 @@ impl Panes {
         self.dress();
     }
 
-    /// What covers the list and the mail goes on under the toolbar without a line.
-    pub fn unline(&self) {
-        if self.is_covered() && let Some(item) = self.outer.splitViewItems().to_vec().get(1) {
-            item.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
-        }
+    /// Where the sidebar ends in the window, as far as it is to be seen by now.
+    pub fn side_edge(&self) -> f64 {
+        self.split().arrangedSubviews().firstObject().filter(|side| !side.isHidden()).map_or(0.0, |side| { let area = side.frame(); area.origin.x + area.size.width }).max(0.0)
     }
 
     /// Puts something at the right of everything, or takes it away again, and lets it slide. Without it all is as if there had never been anything.
@@ -315,7 +338,7 @@ impl Panes {
     /// Under which names the widths of the panes are kept.
     fn names(&self) -> [&'static str; 2] {
         match self.now.get() {
-            _ if self.is_covered() => ["calendar", ""],
+            _ if self.is_covered() => [if self.spreads.get() { "brief" } else { "calendar" }, ""],
             Kind::Right => ["mail", ""],
             Kind::Bottom => ["mail wide", "mail under"],
             Kind::Off => ["mail wide", ""],
@@ -352,6 +375,9 @@ impl Panes {
         let line = if paper { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Line };
         let inner = self.inner.get().map(|inner| inner.splitViewItems().to_vec()).unwrap_or_default();
         self.outer.splitViewItems().to_vec().iter().skip(1).chain(&inner).for_each(|item| item.setTitlebarSeparatorStyle(line));
+        if self.is_covered() && self.spreads.get() && let Some(item) = self.outer.splitViewItems().to_vec().get(1) {
+            spread(item);
+        }
         if self.lined.replace(!paper) == paper {
             // The line between the panes takes room, or none.
             [Some(self.split()), self.inner.get().map(|inner| inner.splitView())].into_iter().flatten().for_each(|split| {

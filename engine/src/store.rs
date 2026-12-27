@@ -469,6 +469,12 @@ impl Store {
         Ok(out)
     }
 
+    /// How this address is called, if its mail ever said so.
+    pub fn called(&self, address: &str) -> Result<Option<String>> {
+        let mut name = self.0.prepare_cached("SELECT name FROM people WHERE address = ? AND name <> ''")?;
+        name.query_row([address.to_lowercase()], |row| row.get(0)).optional()
+    }
+
     pub fn people(&self) -> Result<People> {
         let mut all = self.0.prepare("SELECT address, name, sent, received, last FROM people")?;
         let people = all.query_map([], |row| Ok(Person { address: row.get(0)?, name: row.get(1)?, sent: row.get(2)?, received: row.get(3)?, last: row.get(4)? }))?;

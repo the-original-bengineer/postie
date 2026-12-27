@@ -10,7 +10,7 @@ entity: engine/src/store.rs
 
 # A message and its list row
 
-Reviewed: 8da101df7610058f
+Reviewed: b24dcb382e78a14b
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.
@@ -38,7 +38,7 @@ Engine transactions write messages. Mac and assistant readers query the stored d
 
 ## See
 
-[Store insertion](../../../engine/src/store.rs#L812) and [folder selection](../../../engine/src/index.rs#L315).
+[Store insertion](../../../engine/src/store.rs#L818) and [folder selection](../../../engine/src/index.rs#L315).
 
 ## Verification
 

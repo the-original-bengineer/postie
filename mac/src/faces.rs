@@ -51,7 +51,7 @@ enum Job {
     Logo(String),
     /// An address in Contacts.
     Person(String),
-    /// The address of an account, and where Google has its photo.
+    /// The address of an account or of a colleague, and where Google has their photo.
     Own(String, String),
 }
 
@@ -97,6 +97,42 @@ pub fn face(address: &str, trusted: bool) -> Option<Face> {
         let book = book.as_mut()?;
         book.see(&low, false, contacts).or_else(|| book.see(&face::place(&low)?, outside, false))
     })
+}
+
+/// The photo of this person, and never the logo of their company: among colleagues that would be the same picture for everybody.
+pub fn portrait(address: &str) -> Option<Face> {
+    let (wanted, contacts) = settings::with(|settings| (settings.profile_pictures, settings.contact_photos));
+    BOOK.with_borrow_mut(|book| book.as_mut().filter(|_| wanted)?.see(&address.to_lowercase(), false, contacts))
+}
+
+/// The picture of somebody among others. A colleague has the logo of the company of the person like everybody there, which says nothing about who it is. So only their own photo
+/// counts for them, and else their letter.
+pub fn among(address: &str, trusted: bool) -> Option<Face> {
+    let firm = face::place(address);
+    let mut is_mate = false;
+    crate::with_mails(|mails| is_mate = firm.is_some() && mails.accounts.borrow().iter().any(|own| face::place(&own.address) == firm));
+    if !is_mate {
+        return face(address, trusted);
+    }
+    if let Some(mate) = crate::planner::staff().find(address) && !mate.photo.is_empty() {
+        theirs(address, &mate.photo);
+    }
+    portrait(address).filter(|_| trusted)
+}
+
+/// The directory of a company said where the photo of this colleague is. It is fetched when they are in sight, once after each start at most.
+pub fn theirs(address: &str, at: &str) {
+    thread_local! { static ASKED: RefCell<HashSet<String>> = RefCell::default() }
+    let low = address.to_lowercase();
+    if crate::is_offline() || !settings::with(|settings| settings.profile_pictures) || !ASKED.with_borrow_mut(|asked| asked.insert(low.clone())) {
+        return;
+    }
+    BOOK.with_borrow_mut(|book| if let Some(book) = book
+        && let (known, _) = book.kept.find(&low, now())
+        && (known == Known::New || book.kept.age(&low, now()) > 7 * 24 * 3600)
+    {
+        book.want(Job::Own(low, at.into()));
+    });
 }
 
 /// Whether Google gives the photo of this account only after the person has allowed it.

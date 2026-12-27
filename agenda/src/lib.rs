@@ -12,6 +12,7 @@ pub mod grid;
 pub mod line;
 pub mod said;
 pub mod sky;
+pub mod staff;
 pub mod weather;
 pub mod work;
 

@@ -9,6 +9,7 @@ use engine::when;
 
 use crate::book::Book;
 use crate::line::{Line, Trouble};
+use crate::staff::Staff;
 use crate::{Answer, Calendar, Event, Wish};
 
 /// So often everything is looked at anew, and so far around the week that the person looks at.
@@ -17,15 +18,17 @@ const BACK: u32 = 14 * 86_400;
 const AHEAD: u32 = 42 * 86_400;
 
 pub enum Ask {
-    /// The browser brought this for an account.
-    Enter(Code),
+    /// The browser brought this for an account. The person may have wanted to see everybody at their company, and not only their calendar.
+    Enter { code: Code, everyone: bool },
+    /// Look who works at the company of this account. `waited` when the person should hear that it did not work.
+    Everyone { account: String, waited: bool },
     /// The person looks at this time.
     See(u32, u32),
     /// Look at everything now.
     Look,
     Show { account: String, id: String, on: bool },
     /// Somebody else's calendar, and away with it.
-    Add { account: String, address: String },
+    Add { account: String, address: String, name: String },
     Drop { account: String, address: String },
     Save { wish: Box<Wish>, random: String },
     Remove { event: Box<Event>, all: bool },
@@ -40,6 +43,8 @@ pub enum Ask {
 
 pub enum Tell {
     Book(Arc<Book>),
+    /// Who works at the companies of the person, and for which account they have just asked.
+    Staff(Arc<Staff>, Option<String>),
     /// It is looked after something, or that is over.
     Busy(bool),
     /// This was done, in words for the person.
@@ -55,6 +60,7 @@ pub enum Tell {
 pub struct Work<T: Fn(Tell)> {
     pub line: Line,
     pub book: Book,
+    pub staff: Staff,
     pub dir: PathBuf,
     pub tell: T,
 }
@@ -63,6 +69,7 @@ impl<T: Fn(Tell)> Work<T> {
     /// Goes on until the window ends it.
     pub fn run(mut self, asks: &Receiver<Ask>) {
         self.told();
+        (self.tell)(Tell::Staff(Arc::new(self.staff.clone()), None));
         let mut next = Instant::now();
         loop {
             match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -100,18 +107,21 @@ impl<T: Fn(Tell)> Work<T> {
 
     pub fn do_it(&mut self, ask: Ask) {
         match ask {
-            Ask::Enter(code) => match self.line.enter(&code) {
+            Ask::Enter { code, everyone } => match self.line.enter(&code) {
                 Ok(account) => {
                     let key = self.line.keys.get(&account).cloned().unwrap_or_default();
                     (self.tell)(Tell::Key(account.clone(), key));
                     self.book.locked.remove(&account);
                     self.look(true);
-                    if self.book.calendars.iter().any(|one| one.account == account) {
+                    if everyone {
+                        self.everyone(&account, true);
+                    } else if self.book.calendars.iter().any(|one| one.account == account) {
                         (self.tell)(Tell::Done(format!("The calendar of {account} is connected")));
                     }
                 }
                 Err(trouble) => self.trouble(&trouble, true),
             },
+            Ask::Everyone { account, waited } => self.everyone(&account, waited),
             Ask::See(from, till) => {
                 if from < self.book.from || till > self.book.till {
                     // Around where the person looks, and with what they saw before when that is near.
@@ -130,8 +140,11 @@ impl<T: Fn(Tell)> Work<T> {
                     self.kept();
                 }
             }
-            Ask::Add { account, address } => {
+            Ask::Add { account, address, name } => {
                 let address = address.trim().to_lowercase();
+                if !name.is_empty() {
+                    self.book.names.insert(address.clone(), name);
+                }
                 if !self.book.colleagues.iter().any(|one| one.0 == account && one.1 == address) {
                     self.book.colleagues.push((account.clone(), address.clone()));
                 }
@@ -140,15 +153,14 @@ impl<T: Fn(Tell)> Work<T> {
                 self.book.show(&account, &address, true);
                 self.kept();
                 if let Some(calendar) = self.book.calendars.iter().find(|one| one.account == account && one.id == address).cloned() {
+                    // Whoever shares nothing is said so in the list where they were picked.
                     self.fetch_one(&calendar, false);
                     self.kept();
-                    if let Some(why) = self.book.calendars.iter().find(|one| calendar.id == one.id && calendar.account == one.account).map(|one| one.trouble.clone()).filter(|why| !why.is_empty()) {
-                        (self.tell)(Tell::Trouble(format!("{address}: {why}"), true));
-                    }
                 }
             }
             Ask::Drop { account, address } => {
                 self.book.colleagues.retain(|one| (&one.0, &one.1) != (&account, &address));
+                self.book.names.remove(&address);
                 let listed = self.book.calendars.iter().filter(|one| one.account == account && !one.is_guest).cloned().collect();
                 self.book.list(&account, listed);
                 self.kept();
@@ -218,11 +230,38 @@ impl<T: Fn(Tell)> Work<T> {
             Ask::Forget(account) => {
                 self.line.keys.remove(&account);
                 self.book.forget(&account);
+                self.staff.forget(&account);
+                _ = self.staff.save(&self.dir);
+                (self.tell)(Tell::Staff(Arc::new(self.staff.clone()), None));
                 (self.tell)(Tell::Key(account, String::new()));
                 self.kept();
             }
             Ask::End => {}
         }
+    }
+
+    /// Asks who works at the company of this account. `waited` when the person did so.
+    fn everyone(&mut self, account: &str, waited: bool) {
+        match self.line.directory(account) {
+            Ok(mates) => {
+                self.staff.fill(account, mates, when::now());
+                // Whoever stands beside the calendar with an address only has a name now.
+                let bare: Vec<(String, String)> = self.book.colleagues.iter().filter(|one| one.0 == account && !self.book.names.contains_key(&one.1)).filter_map(|one| Some((one.1.clone(), self.staff.name(&one.1)?.to_string()))).collect();
+                if !bare.is_empty() {
+                    self.book.names.extend(bare);
+                    let listed = self.book.calendars.iter().filter(|one| one.account == account && !one.is_guest).cloned().collect();
+                    self.book.list(account, listed);
+                    self.kept();
+                }
+            }
+            Err(trouble @ (Trouble::Away | Trouble::SignIn(_))) if waited => {
+                self.trouble(&trouble, true);
+                return;
+            }
+            Err(trouble) => self.staff.miss(account, &trouble, when::now()),
+        }
+        _ = self.staff.save(&self.dir);
+        (self.tell)(Tell::Staff(Arc::new(self.staff.clone()), waited.then(|| account.into())));
     }
 
     /// Asks Google for everything.
@@ -243,6 +282,8 @@ impl<T: Fn(Tell)> Work<T> {
             }
         }
         self.fetch(waited);
+        let due: Vec<String> = self.staff.lists.iter().map(|list| list.account.clone()).filter(|account| self.staff.is_due(account, when::now())).collect();
+        due.iter().for_each(|account| self.everyone(account, false));
         (self.tell)(Tell::Busy(false));
     }
 
