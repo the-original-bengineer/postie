@@ -149,6 +149,10 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
             crate::seek(&agent::brief::with(&all.iter().map(String::as_str).collect::<Vec<_>>()));
         });
         let one = own();
+        if event.start <= now && !event.is_veiled && crate::recap::is_connected() {
+            menu.add("Write Recap from Granola\u{2026}", "text.badge.checkmark", move || crate::recap::write(&one, vec![], String::new()));
+        }
+        let one = own();
         menu.add("Continue in Claude", "sparkles", move || brief::to_claude(&brief::meeting_of(&planner::named(&one)), None));
     }
     if may_write && event.may_change {

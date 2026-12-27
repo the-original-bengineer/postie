@@ -124,7 +124,7 @@ pub fn accounts() -> Vec<String> {
 }
 
 /// Random letters, which nobody can guess.
-fn random<const N: usize>() -> Option<[u8; N]> {
+pub fn random<const N: usize>() -> Option<[u8; N]> {
     let mut random = [0; N];
     // SAFETY: the system fills as many bytes as it is told.
     (unsafe { libc::getentropy(random.as_mut_ptr().cast(), N) } == 0).then_some(random)
@@ -532,6 +532,7 @@ fn tick() {
     crate::week::tick();
     crate::brief::tick();
     crate::meeting::tick();
+    crate::recap::tick();
     crate::holds::look();
     crate::chase::look();
     crate::later(30_000, tick);

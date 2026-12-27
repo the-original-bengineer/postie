@@ -26,7 +26,7 @@ use crate::forms::{Form, Page};
 use crate::icons::outline;
 use crate::marks::{self, About, Is};
 use crate::touch::glide;
-use crate::{claude, composer, settings, with_mails};
+use crate::{claude, settings, with_mails};
 
 const WIDE: f64 = 416.0;
 /// The part with the sky.
@@ -379,6 +379,11 @@ pub fn show(event: &Event) {
     glide(0.3, move || panel.animator().setAlphaValue(1.0), || {});
 }
 
+/// Whether the card of this meeting is there, folded or not.
+pub fn is_of(event: &Event) -> bool {
+    with_card(|card| card.event.id == event.id && card.event.start == event.start) == Some(true)
+}
+
 pub fn close() {
     if let Some(card) = CARD.take() {
         let panel = card.panel;
@@ -594,15 +599,13 @@ fn check(pen: &Pen, area: CGRect, done: bool) {
     CGContext::restore_g_state(to);
 }
 
-/// Opens a mail to the others with what was settled and what the person wrote down. They read it, change it and send it themselves.
+/// Opens a mail to the others with what was settled, what the person wrote down, and what Granola noted if it is connected. They read it, change it and send it themselves.
 fn write() {
-    let Some((account, to, title, text)) = with_card(|card| {
-        let names: Vec<&str> = card.one.guests.iter().map(|(name, address)| if name.is_empty() { address.as_str() } else { name.as_str() }).collect();
-        let settled: Vec<&str> = card.points.iter().filter(|point| point.done).map(|point| point.words.as_str()).collect();
-        let to: Vec<String> = card.one.guests.iter().map(|(name, address)| engine::compose::person(name, address)).collect();
-        (card.event.account.clone(), to.join(", "), card.event.title.clone(), notes::follow_up(&names, &settled, &card.note.stringValue().to_string(), ""))
+    let Some((event, settled, note)) = with_card(|card| {
+        let settled: Vec<String> = card.points.iter().filter(|point| point.done).map(|point| point.words.clone()).collect();
+        (card.event.clone(), settled, card.note.stringValue().to_string())
     }) else { return };
-    composer::write_for(&account, &to, &format!("{title}: follow-up"), &text);
+    crate::recap::write(&event, settled, note);
     fold(true);
 }
 

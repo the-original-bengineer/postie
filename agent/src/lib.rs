@@ -21,10 +21,12 @@ pub mod codex;
 pub mod desk;
 pub mod door;
 pub mod free;
+pub mod granola;
 pub mod holds;
 pub mod morning;
 pub mod needs;
 pub mod promises;
+pub mod recap;
 pub mod rest;
 pub mod style;
 pub mod talk;
@@ -55,13 +57,15 @@ pub enum Reach {
     Brief,
     /// Looks at mail, and notes what the person and one client have agreed.
     Agreed,
+    /// Gets the notes of one meeting and how the person writes, and hands back the mail that goes out after it. It sees no mail.
+    Recap,
 }
 
 /// Before the number of the mail, as `Reach::Chase` is called.
 const CHASE: &str = "chase-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 6] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed")];
+    pub const NAMED: [(Self, &str); 7] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Recap, "recap")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -91,7 +95,7 @@ impl Reach {
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Recap => 0,
             Self::Chase(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -106,11 +110,14 @@ impl Reach {
         if self == Self::Agreed {
             return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed");
         }
+        if self == Self::Recap {
+            return matches!(tool, "read_meeting_notes" | "writing_style" | "save_recap");
+        }
         if matches!(self, Self::Chase(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
-            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" => false,
+            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "read_meeting_notes" | "save_recap" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
@@ -226,4 +233,10 @@ pub trait App: Send + Sync {
 
     /// Something was noted about that client.
     fn agreed(&self);
+
+    /// The meeting after which the person wants to write to the others, with its notes. An error says that there is none now.
+    fn call(&self) -> Option<Result<recap::Call, String>>;
+
+    /// The text of that mail, for the meeting with this key. It is only shown to the person.
+    fn recapped(&self, key: &str, body: String) -> Option<Result<(), String>>;
 }

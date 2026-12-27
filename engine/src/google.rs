@@ -164,6 +164,21 @@ fn last_page(title: &str, words: &str) -> String {
 }
 
 impl Door {
+    /// For a service that wants to know this address before it says what its page is. `lead` gives the page then.
+    pub fn ajar(random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Self> {
+        Self::open("127.0.0.1", "", &[], random, sha256)
+    }
+
+    pub fn address(&self) -> &str {
+        &self.door
+    }
+
+    /// From now on this is the page to show, and what it is asked besides.
+    pub fn lead(&mut self, page: &str, asked: &[(&str, &str)]) {
+        let own = self.page.split_once('?').map_or("", |(_, own)| own);
+        self.page = format!("{page}{}{}&{own}", if page.contains('?') { '&' } else { '?' }, form(asked));
+    }
+
     /// `here` is how the service calls this computer.
     pub(crate) fn open(here: &str, page: &str, asked: &[(&str, &str)], random: &[u8; 48], sha256: impl Fn(&[u8]) -> [u8; 32]) -> io::Result<Self> {
         let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

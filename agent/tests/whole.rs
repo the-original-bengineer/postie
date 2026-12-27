@@ -14,6 +14,7 @@ use agent::promises::{self, Promise, Promises};
 use agent::free::Calendar;
 use agent::agreed;
 use agent::brief::{self, Meeting};
+use agent::recap::{Call, Notes};
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
@@ -42,6 +43,8 @@ struct Fake {
     wishes: Mutex<Vec<agenda::Wish>>,
     meeting: Mutex<Option<Meeting>>,
     client: Mutex<Option<agreed::Client>>,
+    call: Mutex<Option<Call>>,
+    recaps: Mutex<Vec<(String, String)>>,
 }
 
 fn now() -> i64 {
@@ -151,6 +154,15 @@ impl App for Fake {
     fn agreed(&self) {
         self.sorted.fetch_add(1_000, Ordering::Relaxed);
     }
+
+    fn call(&self) -> Option<Result<Call, String>> {
+        Some(self.call.lock().unwrap().clone().ok_or("The person writes about no meeting now.".into()))
+    }
+
+    fn recapped(&self, key: &str, body: String) -> Option<Result<(), String>> {
+        self.recaps.lock().unwrap().push((key.into(), body));
+        Some(Ok(()))
+    }
 }
 
 struct Trial {
@@ -167,7 +179,7 @@ impl Trial {
         let _ = std::fs::remove_dir_all(&dir);
         sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default(), client: Mutex::default() });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default(), client: Mutex::default(), call: Mutex::default(), recaps: Mutex::default() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -818,6 +830,47 @@ fn prepares_one_meeting_and_nothing_else() {
     assert!(trial.app.drafts.lock().unwrap().is_empty() && brief::of(&trial.app.dir, "b@1").is_none());
     let log = std::fs::read_to_string(trial.app.dir.join("agent.log")).unwrap();
     assert!(!log.contains("Sizes") && !log.contains("Priya"), "{log}");
+}
+
+#[test]
+fn writes_after_one_meeting_and_does_nothing_else() {
+    let trial = Trial::new("recap");
+    let say = |calls: &[(&str, Value)]| {
+        let asked: String = calls.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Recap, Cursor::new(format!("{{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"tools/list\"}}\n{asked}")), &mut said).unwrap();
+        let mut all: Vec<Value> = String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let tools: Vec<String> = all.remove(0)["result"]["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap().into()).collect();
+        (tools, all.iter().map(|one| (one["result"]["isError"] == false, one["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string())).collect::<Vec<_>>())
+    };
+    let call = Call {
+        meeting: Meeting { key: "a@1".into(), title: "Sizes".into(), guests: vec![("Priya Nair".into(), "priya@post.example".into())], ..Meeting::default() },
+        settled: vec!["Say yes to the panel".into()], note: "Van on the 8th".into(), notes: Notes { source: "Granola".into(), title: "Sizes".into(), text: "The panel is 3.2 m wide.".into() },
+    };
+    // The panel and every other agent on this Mac get no notes, also while a mail is written from them.
+    *trial.app.call.lock().unwrap() = Some(call);
+    for reach in [Reach::All, Reach::Sort, Reach::Write, Reach::Brief, Reach::Agreed, Reach::Chase(1)] {
+        assert!(!reach.has("read_meeting_notes") && !reach.has("save_recap"), "{reach:?}");
+    }
+    assert_eq!((Reach::read("recap"), Reach::Recap.name().as_deref()), (Some(Reach::Recap), Some("recap")));
+    let mail = trial.with(INBOX, DRAFT | SENT | TRASH)[0];
+    let (tools, said) = say(&[
+        ("read_meeting_notes", json!({})), ("writing_style", json!({})), ("search_mail", json!({ "query": "panel" })), ("read_conversation", json!({ "mail": mail })), ("write_draft", json!({ "reply_to": mail, "body": "x" })),
+        ("save_recap", json!({ "meeting": "b@1", "body": "Hi" })), ("save_recap", json!({ "meeting": "a@1", "body": " " })), ("save_recap", json!({ "meeting": "a@1", "body": "Hi Priya,\n\nThanks for today." })),
+    ]);
+    assert_eq!(tools, ["read_meeting_notes", "save_recap", "writing_style"]);
+    assert_eq!(said.iter().map(|one| one.0).collect::<Vec<_>>(), [true, true, false, false, false, false, false, true], "{said:?}");
+    assert!(["3.2 m wide", "Say yes to the panel", "Van on the 8th", "priya@post.example"].iter().all(|part| said[0].1.contains(part)));
+    assert_eq!(*trial.app.recaps.lock().unwrap(), [("a@1".to_string(), "Hi Priya,\n\nThanks for today.".to_string())]);
+    // Whoever turns agents off in the middle of it is heard at once.
+    trial.app.open.store(false, Ordering::Relaxed);
+    assert!(say(&[("read_meeting_notes", json!({}))]).1.iter().all(|one| !one.0));
+    trial.app.open.store(true, Ordering::Relaxed);
+    *trial.app.call.lock().unwrap() = None;
+    assert!(!say(&[("read_meeting_notes", json!({}))]).1[0].0);
+    assert!(trial.app.drafts.lock().unwrap().is_empty());
+    let log = std::fs::read_to_string(trial.app.dir.join("agent.log")).unwrap();
+    assert!(!log.contains("Sizes") && !log.contains("riya") && !log.contains("panel"), "{log}");
 }
 
 #[test]

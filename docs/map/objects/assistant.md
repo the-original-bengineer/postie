@@ -10,7 +10,7 @@ entity: agent/src/lib.rs
 
 # The assistant’s access to Postie
 
-Reviewed: 2bde148c6c641e90
+Reviewed: e5e049cb7c9028e9
 Sources: `agent/src/lib.rs`, `agent/src/tools.rs`, `agent/src/desk.rs`
 
 The `App` trait describes the operations Postie offers. `Reach` narrows the tools available in an individual session.
@@ -21,7 +21,7 @@ The interactive panel, the unattended morning sort and the preparation of a meet
 
 ## Shape
 
-[Reach::has](../../../agent/src/lib.rs#L102-L118) distinguishes All, Sort, Nudge and Brief. [Tool discovery](../../../agent/src/tools.rs#L21) filters names. [Desk::call](../../../agent/src/desk.rs#L121-L157) rechecks access and dispatches each operation.
+[Reach::has](../../../agent/src/lib.rs#L106-L125) distinguishes All, Sort, Nudge, Brief and Recap. [Tool discovery](../../../agent/src/tools.rs#L21) filters names. [Desk::call](../../../agent/src/desk.rs#L121-L159) rechecks access and dispatches each operation.
 
 ## Connected to
 
@@ -34,12 +34,12 @@ The [MCP path](../processes/assistant-call.md) passes requests to Postie. [Mail]
 
 ## Surfaces
 
-The panel, external MCP callers, the optional morning job, the [clearing of Needs You](../../../mac/src/claude.rs#L442) that the person starts and the optional [preparation of a meeting](../../../mac/src/claude.rs#L500) use the protocol. In the panel [Helper](../../../agent/src/lib.rs#L123) chooses between Claude Code and Codex. These three jobs are Claude Code alone. [A rule without an agent](../../../agent/src/rest.rs#L103) decides what stays out of Needs You. Brief gets one meeting from [App::meeting](../../../agent/src/lib.rs#L219) and writes one [note about it](../../../agent/src/brief.rs#L42). No other caller gets a title or a guest list. Codex has powers of its own that are [taken away separately](../lessons/codex-tools.md). [Needs You and Follow Up](../../../agent/src/needs.rs#L216) and [style notes](../../../agent/src/style.rs#L25) also have local readers.
+The panel, external MCP callers, the optional morning job, the [clearing of Needs You](../../../mac/src/claude.rs#L442) that the person starts and the optional [preparation of a meeting](../../../mac/src/claude.rs#L500) use the protocol. In the panel [Helper](../../../agent/src/lib.rs#L130) chooses between Claude Code and Codex. These three jobs are Claude Code alone. [A rule without an agent](../../../agent/src/rest.rs#L103) decides what stays out of Needs You. Brief gets one meeting from [App::meeting](../../../agent/src/lib.rs#L226) and writes one [note about it](../../../agent/src/brief.rs#L42). Recap gets the notes of one meeting from [App::call](../../../agent/src/lib.rs#L238) while the person waits for [the mail after it](../../../mac/src/recap.rs), and hands back only a text. The notes come from [Granola](../../../agent/src/granola.rs), which the app asks by itself with two calls that read. `recap::Notes` does not depend on Granola, so another source can fill it. No other caller gets a title, a guest list or notes. Codex has powers of its own that are [taken away separately](../lessons/codex-tools.md). [Needs You and Follow Up](../../../agent/src/needs.rs#L216) and [style notes](../../../agent/src/style.rs#L25) also have local readers.
 
 ## See
 
-[App operations](../../../agent/src/lib.rs#L190-L223).
+[App operations](../../../agent/src/lib.rs#L197-L230).
 
 ## Verification
 
-Run `cargo test --locked -p agent`. Check [denial](../../../agent/tests/whole.rs#L286), [permitted reads](../../../agent/tests/whole.rs#L227) and [restricted calls](../lessons/restricted-tools.md).
+Run `cargo test --locked -p agent`. Check [denial](../../../agent/tests/whole.rs#L298), [permitted reads](../../../agent/tests/whole.rs#L239) and [restricted calls](../lessons/restricted-tools.md).

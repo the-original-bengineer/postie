@@ -68,6 +68,7 @@ mod preview;
 mod print;
 mod quick;
 mod quiet;
+mod recap;
 mod scenes;
 mod web;
 mod reader;

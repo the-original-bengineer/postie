@@ -25,6 +25,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
 | See when you are free, once you allow it, and when guests are | See what is in your calendar, but for one meeting at a time while it [prepares that](#your-brief), once you allow it |
 | Fill in an invite and open it for you | Send an invite, or put something into your calendar |
+| Write the mail after a meeting [from its notes](#your-brief), when you ask for that | See your notes in Granola at any other time |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
 - Whatever the agent changes in your mail shows in the app with an **Undo** button, except marking as read.
@@ -155,6 +156,14 @@ Press `B`, the sun beside the search field, or **View, Your Brief**. It greets y
 **The card over a meeting.** When a meeting with others begins, a small card comes to the top right of your screen and stays over other apps. It has what is to be settled, which you tick off, and a line for what you agreed. **Write the follow-up** makes a mail to the others from both and opens it. You read it, change it and send it. The card asks macOS to stay out of shared screens, but not every app that shares one keeps to that. Turn it off under **Settings, General, Brief**.
 
 **Claude can prepare it.** Turn on **Claude prepares your meetings** there, or press **Let Claude prepare this**. It is off at first. From 45 minutes before a meeting, and when you open the brief, Claude then gets the title, time, place, notes and guests of that one meeting, and reads your mail with them. It says where things stand, what they wait for, what you promised and what to settle, each with the mail that says so. That goes to Anthropic without you asking each time, and counts towards your Claude account. Claude can search and read mail for this, and all that it can write is that note, in `brief.json` in the folder with the mail. Turning it off deletes the file.
+
+**The recap from Granola.** If [Granola](https://granola.ai) notes down your meetings, press **Connect Granola** in **Settings, General, Meeting Notes** and sign in there in your browser, once. When a meeting with others is over, a word at the foot of the window offers **Write Recap**. The card over a meeting does the same with **Write the follow-up**, and so does **Write Recap from Granola** when you right click a meeting in the calendar that has begun.
+
+- **Nothing is read before you press it.** Then the app gets the list of your meetings of the day before to the day after from Granola, and the summary of this one. If you let agents in, Claude writes the mail from that summary, from what you ticked off and wrote on the card, and from the notes about how you write. That goes to Anthropic and counts towards your Claude account. If you do not, or if Claude does not answer, the summary stands in the mail as it is.
+- **The mail opens for you.** It is to everybody in the invite. You read it, change it and send it. Where something is unclear Claude leaves a gap in square brackets, and [the app asks](#before-a-mail-leaves) if one is still there when you press Send.
+- **The right notes.** They have to be from the time of the meeting and have its title or somebody from it. If the app is not sure it asks you which ones they are, so that nobody gets the notes of others.
+- **What stays in Granola.** Notes that you typed for yourself, and the transcript. The app cannot change, share or delete anything there. Claude gets no mail for this and no other meeting, and no other agent gets the notes.
+- The key to Granola is in the Keychain beside those of your accounts. **Disconnect** forgets it. The notes themselves are not kept here, but for the draft that you see. Claude Code keeps its record of the conversation [as always](#ask-claude).
 
 The forecast comes from [Open-Meteo.com](https://open-meteo.com/), free for personal use and under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It gets the name of your city, and its place rounded to about a kilometre, every half hour while the brief is open. It gets nothing about you or your mail. Whoever makes a product of this app needs a plan from them.
 

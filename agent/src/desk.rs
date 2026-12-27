@@ -24,7 +24,7 @@ use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::promises;
 use crate::rest::Rest;
-use crate::{App, agreed, chase, clock, style};
+use crate::{App, agreed, chase, clock, recap, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
 pub const ALLOWED: [&str; 11] =
@@ -144,6 +144,8 @@ impl Desk {
             "read_client" => self.client(),
             "note_agreed" => self.agree(given),
             "read_meeting" => self.meeting(),
+            "read_meeting_notes" => self.notes(),
+            "save_recap" => self.recap(given),
             "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
             "save_writing_style" => self.note_style(given),
@@ -532,6 +534,33 @@ impl Desk {
         self.note("save_meeting_brief");
         self.app.prepared();
         Ok(json!({ "done": "Saved. The person sees it in their brief." }))
+    }
+
+    /// The meeting that the person has just had, for the one who was asked to write after it.
+    fn notes(&self) -> Done<Value> {
+        let call = self.app.call().ok_or(SLOW)??;
+        let guests: Vec<Value> = call.meeting.guests.iter().map(|(name, address)| json!({ "name": name, "address": address })).collect();
+        let (notes, is_cut) = cut(&call.notes.text, recap::LONG);
+        self.note(&format!("read_meeting_notes: {} guests", guests.len()));
+        Ok(json!({
+            "meeting": call.meeting.key, "title": call.meeting.title, "start": clock::written(call.meeting.start), "guests": guests,
+            "notes": notes, "notes_go_on": is_cut, "from": call.notes.source, "settled": call.settled, "own_note": call.note,
+        }))
+    }
+
+    /// Hands the text of that mail to the person, and of no other.
+    fn recap(&self, given: &Map<String, Value>) -> Done<Value> {
+        let call = self.app.call().ok_or(SLOW)??;
+        if text(given, "meeting")? != call.meeting.key {
+            return Err("That is not the meeting that read_meeting_notes gives now. Call it again.".into());
+        }
+        let body = text(given, "body")?;
+        if let Some(why) = recap::refused(body) {
+            return Err(why);
+        }
+        self.app.recapped(&call.meeting.key, body.into()).ok_or(SLOW)??;
+        self.note("save_recap");
+        Ok(json!({ "done": "The person reads it now. Nothing was sent." }))
     }
 
     /// The client about whom the person asks what was agreed.

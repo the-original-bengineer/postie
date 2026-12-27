@@ -137,6 +137,8 @@ pub fn doing(tool: &str) -> &'static str {
         "sent_lately" => "Reading what you sent\u{2026}",
         "note_promises" => "Noting what you promised\u{2026}",
         "note_agreed" => "Noting what you agreed\u{2026}",
+        "read_meeting_notes" => "Reading the notes\u{2026}",
+        "save_recap" => "Writing the mail\u{2026}",
         "undo" => "Undoing\u{2026}",
         "writing_style" | "save_writing_style" => "Looking at how you write\u{2026}",
         "free_times" => "Looking at your calendar\u{2026}",

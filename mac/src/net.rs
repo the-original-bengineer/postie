@@ -113,6 +113,12 @@ pub fn outside(how: &NSURLSessionConfiguration) -> Retained<NSURLSession> {
 
 /// Carries the requests of all accounts. Nothing is kept on disk: no cookies, no cache.
 pub fn sender() -> impl Fn(Request, Done) {
+    let carry = courier();
+    move |request, done| carry(request, Box::new(move |reply, _| done(reply)))
+}
+
+/// The same for a server that speaks MCP, and that gives each conversation a name in the head of its answer.
+pub fn courier() -> impl Fn(Request, Box<dyn FnOnce(Reply, String) + Send>) {
     let how = NSURLSessionConfiguration::ephemeralSessionConfiguration();
     how.setURLCache(None);
     how.setHTTPCookieStorage(None);
@@ -122,7 +128,7 @@ pub fn sender() -> impl Fn(Request, Done) {
     how.setTimeoutIntervalForResource(900.0);
     let session = NSURLSession::sessionWithConfiguration(&how);
     move |request, done| {
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(&request.url)) else { return done(Reply::Unsent) };
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(&request.url)) else { return done(Reply::Unsent, String::new()) };
         let asked = NSMutableURLRequest::requestWithURL(&url);
         asked.setHTTPMethod(&NSString::from_str(match request.method {
             Method::Get => "GET",
@@ -152,14 +158,16 @@ pub fn sender() -> impl Fn(Request, Done) {
             }
             // SAFETY: the system hands over valid objects or nothing.
             let (data, response, error) = unsafe { (data.as_ref(), response.as_ref(), error.as_ref()) };
-            let reply = match (response.and_then(|response| response.downcast_ref::<NSHTTPURLResponse>()), error) {
+            let response = response.and_then(|response| response.downcast_ref::<NSHTTPURLResponse>());
+            let session = response.and_then(|response| response.valueForHTTPHeaderField(&NSString::from_str("Mcp-Session-Id"))).map(|name| name.to_string()).unwrap_or_default();
+            let reply = match (response, error) {
                 (Some(response), None) => Reply::Answer(response.statusCode() as u16, data.map(NSData::to_vec).unwrap_or_default()),
                 // No such host, no way to it, no network, or no safe connection: Gmail never saw it.
                 (_, Some(error)) if harmless || matches!(error.code(), -1003 | -1004 | -1006 | -1206..=-1200) => Reply::Unsent,
                 _ => Reply::Lost,
             };
             if let Some(done) = done.take() {
-                done(reply);
+                done(reply, session);
             }
         });
         // SAFETY: the block takes what the system hands over, and `Done` may run on any thread.
@@ -207,7 +215,7 @@ const NOT_THERE: i32 = -25300;
 /// each time it is read. So it is asked once: after that the entry is made anew and belongs to this signature. Without `asks` no question comes up,
 /// and `None` also means that the Mac is locked.
 pub fn keys(asks: bool) -> Option<Keys> {
-    all_keys(asks).map(|keys| keys.into_iter().filter(|(name, _)| !name.starts_with(CALENDAR)).collect())
+    all_keys(asks).map(|keys| keys.into_iter().filter(|(name, _)| !name.starts_with(CALENDAR) && name != GRANOLA).collect())
 }
 
 /// Before the address of a calendar's key. They stand beside the ones for mail, so that macOS asks for both at once, and mail never sees them.
@@ -221,6 +229,20 @@ pub fn calendars() -> Option<Keys> {
 
 pub fn keep_calendar(address: &str, key: &str) -> bool {
     keep(&Keys::from([(format!("{CALENDAR}{address}"), key.to_string())]))
+}
+
+/// The key of Granola, which stands beside the others in the same way.
+const GRANOLA: &str = "notes granola";
+
+/// It is empty where the person has not connected Granola. `None` while the Mac is locked.
+pub fn granola() -> Option<String> {
+    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    known.or_else(|| all_keys(false)).map(|mut keys| keys.remove(GRANOLA).unwrap_or_default())
+}
+
+/// An empty one is forgotten.
+pub fn keep_granola(key: &str) -> bool {
+    keep(&Keys::from([(GRANOLA.to_string(), key.to_string())]))
 }
 
 fn all_keys(asks: bool) -> Option<Keys> {

@@ -321,4 +321,13 @@ impl App for Mac {
     fn agreed(&self) {
         DispatchQueue::main().exec_async(crate::client::agreed);
     }
+
+    fn call(&self) -> Option<Result<agent::recap::Call, String>> {
+        there(SOON, |tell| _ = tell.send(crate::recap::call().ok_or("The person writes about no meeting now.".to_string())))
+    }
+
+    fn recapped(&self, key: &str, body: String) -> Option<Result<(), String>> {
+        let key = key.to_string();
+        there(SOON, move |tell| _ = tell.send(crate::recap::written(&key, body)))
+    }
 }

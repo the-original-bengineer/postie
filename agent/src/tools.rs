@@ -100,6 +100,16 @@ fn all() -> Value {
             }),
             &["client", "entries"], false,
         ),
+        tool("read_meeting_notes", "Read the notes of the meeting", "The one meeting that the person has just had: its title, time and guests, the notes of it, and what the person ticked off or wrote down there.", json!({}), &[], true),
+        tool(
+            "save_recap", "Hand over the mail after the meeting",
+            "Gives the person the text of the mail that goes to the others after this meeting. It opens for them to read, change and send. Nothing is sent, so never say that it was.",
+            json!({
+                "meeting": { "type": "string", "description": "The \"meeting\" that read_meeting_notes gave" },
+                "body": { "type": "string", "maxLength": crate::recap::MOST, "description": "Plain text, without subject and signature. An empty line starts a new paragraph." },
+            }),
+            &["meeting", "body"], false,
+        ),
         tool("what_is_open", "See what is open", "The conversation that the person has open in the app right now, with its text, and what is picked in the list. Start here when they say \"this\" or \"these\".", json!({}), &[], true),
         tool(
             "sort_needs", "Sort what needs the person",

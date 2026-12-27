@@ -1568,6 +1568,31 @@ fn calendar(form: &mut Form, now: &Settings) {
     form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
 }
 
+/// Where the notes of meetings come from.
+fn granola(form: &mut Form, now: &Settings) {
+    form.head("Meeting Notes");
+    form.row();
+    form.before("Granola");
+    let on = crate::recap::is_connected();
+    if on {
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Disconnect", || {
+            crate::ask("Disconnect Granola?", "Mailwoot forgets the key to your notes. In Granola everything stays as it is.", &["Disconnect".into()], |_| crate::recap::disconnect());
+        });
+    } else {
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Connect Granola", crate::recap::connect);
+    }
+    form.y += STEP;
+    form.row();
+    form.say(
+        match (on, now.agents) {
+            (false, _) => "After a meeting Mailwoot can then write the mail to the others from your notes in Granola. You sign in there in your browser.",
+            (true, true) => "Press Write Recap after a meeting, or right click it in the calendar. Only then Mailwoot gets the summary of that one meeting from Granola, and Claude writes the mail from it, so the summary goes to Anthropic. You read it, change it and send it. Notes that you typed for yourself in Granola are left out.",
+            (true, false) => "Press Write Recap after a meeting, or right click it in the calendar. Only then Mailwoot gets the summary of that one meeting from Granola and puts it into a mail as it is. To have Claude write it in your words, let agents work with your mail above.",
+        },
+        WIDE - 2.0 * LEFT,
+    );
+}
+
 thread_local! {
     /// Beside the field for the city: the one that was found.
     static CITY: RefCell<Option<Retained<NSTextField>>> = const { RefCell::new(None) };
@@ -1625,6 +1650,7 @@ fn general(form: &mut Form, now: &Settings) {
     agents(form, now);
     calendar(form, now);
     brief(form, now);
+    granola(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");
         form.row();
