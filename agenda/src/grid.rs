@@ -54,6 +54,22 @@ pub struct Block {
     pub spot: Spot,
 }
 
+/// The step in which a hand moves something.
+const QUARTER: u32 = 15;
+
+/// Where an event stands that is pulled so many minutes from its place: as long as before, at a full quarter, and within its day.
+pub fn pulled(from: u32, till: u32, by: i32) -> (u32, u32) {
+    let long = till.saturating_sub(from).min(1440);
+    let quarter = QUARTER as i32;
+    let start = ((from as i32 + by + quarter / 2).div_euclid(quarter) * quarter).clamp(0, (1440 - long) as i32) as u32;
+    (start, start + long)
+}
+
+/// Where an event ends whose lower edge is pulled to this minute. It is never shorter than a quarter.
+pub fn stretched(from: u32, to: u32) -> u32 {
+    ((to + QUARTER / 2) / QUARTER * QUARTER).max(from + QUARTER).min(1440)
+}
+
 /// What stands on the day that begins at `midnight`, of all these times.
 pub fn day(times: &[(u32, u32)], midnight: u32) -> Vec<Block> {
     let next = when::midnight(midnight, -1);
@@ -218,5 +234,14 @@ mod tests {
         // The third stands under the second, and the last has room to its right.
         assert_eq!(spots(&[(0, 120), (0, 60), (60, 120), (0, 30), (200, 300)]), [spot(0, 3, 1), spot(1, 3, 1), spot(1, 3, 2), spot(2, 3, 1), spot(0, 1, 1)]);
         assert!(spots(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_hand_moves_an_event_by_quarters() {
+        // From 10:00 to 11:00, half an hour down and a little more, and up again.
+        assert_eq!((pulled(600, 660, 34), pulled(600, 660, -40), pulled(600, 660, 5)), ((630, 690), (555, 615), (600, 660)));
+        // It stays as long as it is, also when it began at an odd minute or would leave the day.
+        assert_eq!((pulled(610, 635, 20), pulled(30, 90, -300), pulled(1380, 1440, 300)), ((630, 655), (0, 60), (1380, 1440)));
+        assert_eq!((stretched(600, 697), stretched(600, 610), stretched(600, 200), stretched(1400, 1500)), (690, 615, 615, 1440));
     }
 }

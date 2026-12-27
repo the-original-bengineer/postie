@@ -31,8 +31,19 @@ thread_local! {
     static COMING: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The person has just allowed the directory of their company, and wants to see who is in it.
     static WANTED: Cell<bool> = const { Cell::new(false) };
+    /// What Google has said last, while the window is ahead of it with something that the person has just moved.
+    static BEFORE: RefCell<Option<Arc<Book>>> = const { RefCell::new(None) };
+    /// How the last change is taken back.
+    static UNDO: RefCell<Option<Undo>> = const { RefCell::new(None) };
     /// Meetings that the person has heard of already.
     static REMINDED: RefCell<HashSet<(String, u32)>> = RefCell::default();
+}
+
+enum Undo {
+    /// It stood here before.
+    Move(Box<Event>),
+    /// It was not there: its title, and when it begins.
+    New(String, u32),
 }
 
 /// How long before a meeting the person can hear of it, in minutes.
@@ -209,6 +220,7 @@ pub fn disconnect(address: &str) {
 fn heard(tell: Tell) {
     match tell {
         Tell::Book(book) => {
+            BEFORE.set(None);
             BOOK.set(book);
             crate::week::renew();
             crate::mates::renew();
@@ -232,7 +244,10 @@ fn heard(tell: Tell) {
             BUSY.set(on);
             crate::week::renew();
         }
-        Tell::Done(words) => toast::show(&words, None, 5.0),
+        Tell::Done(words) => match UNDO.take() {
+            Some(undo) => toast::show(&words, Some(("Undo", Box::new(move || take_back(&undo)))), 10.0),
+            None => toast::show(&words, None, 5.0),
+        },
         Tell::Key(account, key) => if !net::keep_calendar(&account, &key) && !key.is_empty() {
             toast::warn("macOS did not keep the sign-in of your calendar. After the next start it has to be connected again.");
         },
@@ -243,6 +258,11 @@ fn heard(tell: Tell) {
         }
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),
         Tell::Unsaved(wish, why) => {
+            UNDO.set(None);
+            if let Some(before) = BEFORE.take() {
+                BOOK.set(before);
+                crate::week::renew();
+            }
             crate::plan::open_again(*wish);
             crate::ask("The event was not saved", &why, &[], |_| {});
         }
@@ -253,6 +273,70 @@ fn heard(tell: Tell) {
 pub fn save(wish: Wish) {
     let random = random::<16>().unwrap_or([7; 16]).iter().map(|byte| format!("{byte:02x}")).collect();
     ask(Ask::Save { wish: Box::new(wish), random });
+}
+
+/// Puts something without guests into the calendar, which one press takes out again.
+pub fn note(wish: Wish) {
+    UNDO.set(Some(Undo::New(wish.title.clone(), wish.start)));
+    save(wish);
+}
+
+/// Why the person cannot move this event, in words for them.
+pub fn is_fixed(event: &Event) -> Option<String> {
+    let book = book();
+    match book.calendars.iter().find(|one| one.is(event)) {
+        Some(one) if !one.may_write => Some(format!("You can look at the calendar {}, and not change it.", one.name)),
+        _ if event.may_change => None,
+        _ if event.is_mine || event.host.is_empty() => Some("Google does not let this event be moved.".into()),
+        _ => Some(format!("Only {} can move this event. Right click it to write to the guests.", named(event).host)),
+    }
+}
+
+/// Gives an event another time. Its guests hear of that from Google, so with some the person is asked before.
+pub fn shift(event: &Event, start: u32, end: u32) {
+    if (start, end) == (event.start, event.end) || end <= start {
+        return;
+    }
+    let guests = event.others().filter(|guest| !guest.is_room).count();
+    let (event, wish) = (event.clone(), Wish { start, end, ..Wish::of(event) });
+    if guests == 0 {
+        return go_ahead(event, wish);
+    }
+    let to = crate::card::time(&Event { start, end, ..event.clone() });
+    let who = if guests == 1 { "Its guest gets".to_string() } else { format!("Its {guests} guests get") };
+    let about = format!("{who} an email with the new time.{}", if event.series.is_empty() { "" } else { " Only this one moves. The others of its series stay where they are." });
+    let word = if guests == 1 { "Move and Tell Them" } else { "Move and Tell Everyone" };
+    crate::ask(&format!("Move \u{201c}{}\u{201d} to {to}?", event.title), &about, &[word.into()], move |_| go_ahead(event.clone(), wish.clone()));
+}
+
+/// Shows the event at its new time at once, while Google hears of it.
+fn go_ahead(old: Event, wish: Wish) {
+    let now = book();
+    BEFORE.with_borrow_mut(|before| _ = before.get_or_insert_with(|| now.clone()));
+    let mut ahead = (*now).clone();
+    ahead.events.iter_mut().filter(|one| is_same(one, &old)).for_each(|one| (one.start, one.end) = (wish.start, wish.end));
+    BOOK.set(Arc::new(ahead));
+    crate::week::renew();
+    // To take back what others have been told would only be another mail to them.
+    let is_alone = old.others().all(|guest| guest.is_room);
+    UNDO.set(is_alone.then(|| Undo::Move(Box::new(old))));
+    save(wish);
+}
+
+fn is_same(one: &Event, other: &Event) -> bool {
+    (&one.account, &one.calendar, &one.id) == (&other.account, &other.calendar, &other.id)
+}
+
+fn take_back(undo: &Undo) {
+    let book = book();
+    match undo {
+        Undo::Move(old) => if let Some(now) = book.events.iter().find(|one| is_same(one, old)) {
+            go_ahead(now.clone(), Wish { start: old.start, end: old.end, ..Wish::of(now) });
+        },
+        Undo::New(title, start) => if let Some(new) = book.events.iter().find(|one| one.is_mine && one.start == *start && one.title == *title && one.others().next().is_none()) {
+            ask(Ask::Remove { event: Box::new(new.clone()), all: false });
+        },
+    }
 }
 
 /// Finds out when these are busy, and says so on this thread.

@@ -151,6 +151,16 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
             card::close();
             plan::open(Wish::of(&one));
         });
+        if !event.whole_day && event.end > now {
+            let one = own();
+            menu.add("Start 30 Minutes Later", "clock.arrow.circlepath", move || planner::shift(&one, one.start + 1_800, one.end + 1_800));
+            let one = own();
+            menu.add("Move to the Next Day", "arrow.right.to.line", move || {
+                // The same hour by the clock, also in the night in which the clocks change.
+                let start = when::by_clock(when::midnight(one.start, -1), when::minute(one.start));
+                planner::shift(&one, start, start + (one.end - one.start));
+            });
+        }
         let one = own();
         // Its guests are asked only when the person saves it.
         menu.add("Duplicate\u{2026}", "plus.square.on.square", move || {
@@ -186,7 +196,7 @@ pub fn hour(mtm: MainThreadMarker, midnight: u32, from: u32, make: impl Fn() + '
         menu.add(&format!("Block {} \u{2013} {} for Focus", when::at(start), when::at(end)), "moon", move || {
             // It has no guests, so nobody hears of it, and it goes again with Delete.
             if let Some(wish) = plan::housed(Wish { title: "Focus time".into(), start, end, ..Wish::default() }) {
-                planner::save(wish);
+                planner::note(wish);
             }
         });
     }

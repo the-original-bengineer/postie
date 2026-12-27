@@ -10,7 +10,7 @@ use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSEvent, NSMenu, NSScrollView, NSScrollerStyle, NSView, NSViewController};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSCursor, NSEvent, NSMenu, NSScrollView, NSScrollerStyle, NSView, NSViewController};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 
@@ -166,6 +166,23 @@ define_class!(
     }
 );
 
+/// An event in the hand of the person: moved as a whole, or pulled at its lower edge.
+struct Pull {
+    event: Event,
+    color: u32,
+    /// Its day and its minutes, and where the hand took it.
+    day: usize,
+    from: u32,
+    till: u32,
+    at: (usize, u32),
+    stretches: bool,
+    /// Where it stands now, once it has moved at all.
+    now: Option<(usize, u32, u32)>,
+}
+
+/// The lower edge of an event, by which it is pulled longer or shorter, is so high.
+const EDGE: f64 = 7.0;
+
 #[derive(Default)]
 pub struct GridState {
     seen: RefCell<Rc<Seen>>,
@@ -174,6 +191,7 @@ pub struct GridState {
     making: Cell<Option<(usize, u32, u32)>>,
     /// Where the press began that this may become.
     began: Cell<Option<(usize, u32)>>,
+    pull: RefCell<Option<Pull>>,
 }
 
 define_class!(
@@ -220,6 +238,7 @@ define_class!(
             self.ivars().touch.down(self, hit);
             self.ivars().making.set(None);
             self.ivars().began.set(None);
+            self.ivars().pull.replace(hit.and_then(|n| self.take(n, event)));
             if hit.is_none() && let Some((day, minute)) = self.time(event) {
                 if event.clickCount() == 2 {
                     let from = minute / 30 * 30;
@@ -238,6 +257,9 @@ define_class!(
         #[unsafe(method(mouseDragged:))]
         fn dragged(&self, event: &NSEvent) {
             let state = self.ivars();
+            if state.pull.borrow().is_some() {
+                return self.pull(event);
+            }
             state.touch.drag(self, self.hit(event));
             if let (Some((day, began)), Some((_, minute))) = (state.began.get(), self.time(event)) && (state.making.get().is_some() || minute.abs_diff(began) >= 8) {
                 let (from, till) = (began.min(minute) / 15 * 15, began.max(minute).next_multiple_of(15));
@@ -250,7 +272,12 @@ define_class!(
         fn up(&self, event: &NSEvent) {
             let state = self.ivars();
             state.began.set(None);
-            if let Some((day, from, till)) = state.making.take() {
+            if let Some(Pull { event, now: Some(now), from, till, day, stretches, .. }) = state.pull.take() {
+                self.setNeedsDisplay(true);
+                if now != (day, from, till) {
+                    self.put(&event, now, stretches);
+                }
+            } else if let Some((day, from, till)) = state.making.take() {
                 self.setNeedsDisplay(true);
                 self.make(day, from, till);
             } else if let Some(n) = state.touch.up(self, self.hit(event)) {
@@ -258,8 +285,26 @@ define_class!(
             }
         }
 
+        /// Over the lower edge of an event that can be moved the pointer says that it can be pulled.
+        #[unsafe(method(resetCursorRects))]
+        fn cursors(&self) {
+            // The one that takes its place came with macOS 15.
+            #[expect(deprecated)]
+            let edge = NSCursor::resizeUpDownCursor();
+            let seen = self.ivars().seen.borrow().clone();
+            for (area, n) in self.areas(&seen) {
+                if area.size.height > 3.0 * EDGE && !seen.events[n].0.is_veiled && planner::is_fixed(&seen.events[n].0).is_none() {
+                    self.addCursorRect_cursor(rect(area.origin.x, area.origin.y + area.size.height - EDGE, area.size.width, EDGE), &edge);
+                }
+            }
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            // Escape puts back what is in the hand.
+            if event.keyCode() == 53 && self.ivars().pull.take().is_some() {
+                return self.setNeedsDisplay(true);
+            }
             if !key(event) {
                 // SAFETY: hands a key we do not use to the class above.
                 let () = unsafe { msg_send![super(self), keyDown: event] };
@@ -512,6 +557,27 @@ pub fn bar(pen: &Pen, t: &Theme, event: &Event, color: u32, area: CGRect, over: 
 /// Whether there is any calendar here.
 pub fn is_connected() -> bool {
     !planner::book().calendars.is_empty()
+}
+
+/// An event among the hours, with its title and as much else as there is room for.
+fn block(pen: &Pen, t: &Theme, event: &Event, color: u32, area: CGRect, over: bool, now: u32) {
+    ground(pen, t, event, color, area, over);
+    let (x, y, wide, high) = (area.origin.x + 9.0, area.origin.y, area.size.width - 13.0, area.size.height);
+    let ink = if event.said == Answer::No || event.end < now { rgba(ink(color, t.dark), 0.65) } else { rgb(ink(color, t.dark)) };
+    let time = format!("{} \u{2013} {}", when::at(event.start), when::at(event.end));
+    if high < 34.0 {
+        let title = pen.text(&t.tag, &ink, &event.title, x, y, high.min(20.0), wide);
+        if wide - title > 50.0 {
+            pen.text(&t.tag, &t.grey, &when::at(event.start), x + title + 6.0, y, high.min(20.0), wide - title - 6.0);
+        }
+    } else {
+        let lines = Pen::lines(&t.tag, &event.title, wide).clamp(1, (((high - 20.0) / 14.0) as usize).max(1));
+        pen.paragraph(&t.tag, &ink, &event.title, x, y + 3.0, 14.0, wide, lines);
+        pen.text(&t.tag, &t.grey, &time, x, y + 4.0 + 14.0 * lines as f64, 14.0, wide);
+        if !event.place.is_empty() && high > 38.0 + 14.0 * lines as f64 {
+            pen.text(&t.tag, &t.grey, &event.place, x, y + 18.0 + 14.0 * lines as f64, 14.0, wide);
+        }
+    }
 }
 
 /// The ground of an event, with the bar at its left, by whether the person comes.
@@ -790,6 +856,58 @@ impl Grid {
     pub fn see(&self, seen: Rc<Seen>) {
         self.ivars().seen.replace(seen);
         self.setNeedsDisplay(true);
+        self.window().inspect(|window| window.invalidateCursorRectsForView(self));
+    }
+
+    /// Takes the event with this number into the hand. One that goes over midnight has no single place in a day, so it stays, and so does what a colleague does.
+    fn take(&self, n: usize, event: &NSEvent) -> Option<Pull> {
+        let (seen, at) = (self.ivars().seen.borrow().clone(), self.time(event)?);
+        let (area, n) = *self.areas(&seen).get(n)?;
+        let (own, color) = seen.events[n].clone();
+        let block = *seen.blocks.get(at.0)?.iter().find(|block| block.n == n)?;
+        let midnight = *seen.days.get(at.0)?;
+        let is_whole = own.start >= midnight && own.end <= when::midnight(midnight, -1);
+        let y = self.convertPoint_fromView(event.locationInWindow(), None).y;
+        (is_whole && !own.is_veiled).then(|| Pull {
+            event: own, color, day: at.0, from: block.from, till: block.till, at, now: None,
+            stretches: area.size.height > 3.0 * EDGE && y > area.origin.y + area.size.height - EDGE,
+        })
+    }
+
+    /// The hand has moved on.
+    fn pull(&self, event: &NSEvent) {
+        let state = self.ivars();
+        let Some((day, minute)) = self.time(event) else { return };
+        let mut fixed = None;
+        if let Some(pull) = &mut *state.pull.borrow_mut() {
+            // A hand that only presses shakes a little.
+            if pull.now.is_none() && day == pull.at.0 && minute.abs_diff(pull.at.1) < 5 {
+                return;
+            }
+            if pull.now.is_none() {
+                state.touch.rest();
+                fixed = planner::is_fixed(&pull.event);
+            }
+            pull.now = Some(if pull.stretches {
+                (pull.day, pull.from, grid::stretched(pull.from, minute))
+            } else {
+                let (from, till) = grid::pulled(pull.from, pull.till, minute as i32 - pull.at.1 as i32);
+                (day, from, till)
+            });
+        }
+        if let Some(why) = fixed {
+            state.pull.replace(None);
+            crate::toast::warn(&why);
+        }
+        self.autoscroll(event);
+        self.setNeedsDisplay(true);
+    }
+
+    /// The hand has let go of an event here.
+    fn put(&self, event: &Event, (day, from, till): (usize, u32, u32), stretches: bool) {
+        let Some(midnight) = self.ivars().seen.borrow().days.get(day).copied() else { return };
+        let start = if stretches { event.start } else { when::by_clock(midnight, from) };
+        planner::shift(event, start, if stretches { when::by_clock(midnight, till) } else { start + (event.end - event.start) });
     }
 
     pub fn stretch(&self, wide: f64) {
@@ -882,23 +1000,22 @@ impl Grid {
                 continue;
             }
             let (event, color) = &seen.events[event];
-            ground(pen, t, event, *color, area, state.touch.behind(n) != crate::touch::Behind::Nothing);
-            let (x, y, wide, high) = (area.origin.x + 9.0, area.origin.y, area.size.width - 13.0, area.size.height);
-            let ink = if event.said == Answer::No || event.end < now { rgba(ink(*color, t.dark), 0.65) } else { rgb(ink(*color, t.dark)) };
-            let time = format!("{} \u{2013} {}", when::at(event.start), when::at(event.end));
-            if high < 34.0 {
-                let title = pen.text(&t.tag, &ink, &event.title, x, y, high.min(20.0), wide);
-                if wide - title > 50.0 {
-                    pen.text(&t.tag, &t.grey, &when::at(event.start), x + title + 6.0, y, high.min(20.0), wide - title - 6.0);
-                }
-            } else {
-                let lines = Pen::lines(&t.tag, &event.title, wide).clamp(1, (((high - 20.0) / 14.0) as usize).max(1));
-                pen.paragraph(&t.tag, &ink, &event.title, x, y + 3.0, 14.0, wide, lines);
-                pen.text(&t.tag, &t.grey, &time, x, y + 4.0 + 14.0 * lines as f64, 14.0, wide);
-                if !event.place.is_empty() && high > 38.0 + 14.0 * lines as f64 {
-                    pen.text(&t.tag, &t.grey, &event.place, x, y + 18.0 + 14.0 * lines as f64, 14.0, wide);
-                }
+            if state.pull.borrow().as_ref().is_some_and(|pull| pull.now.is_some() && (&pull.event.id, &pull.event.calendar) == (&event.id, &event.calendar)) {
+                // Its place stays marked until the hand lets go.
+                pen.round(area, 5.0, &rgba(*color, 0.1));
+                continue;
             }
+            block(pen, t, event, *color, area, state.touch.behind(n) != crate::touch::Behind::Nothing, now);
+        }
+        if let Some(Pull { event, color, now: Some((day, from, till)), stretches, .. }) = &*state.pull.borrow() {
+            let midnight = seen.days.get(*day).copied().unwrap_or(now);
+            let area = rect(GUTTER + *day as f64 * column + 1.0, f64::from(*from) / 60.0 * HOUR + 1.0, column - 10.0, f64::from(till - from) / 60.0 * HOUR - 2.0);
+            let start = if *stretches { event.start } else { when::by_clock(midnight, *from) };
+            // It says the time that it would have here.
+            let there = Event { start, end: if *stretches { when::by_clock(midnight, *till) } else { start + (event.end - event.start) }, ..event.clone() };
+            pen.shadowed(4.0, 14.0, &t.shade, || pen.round(area, 5.0, &t.white));
+            block(pen, t, &there, *color, area, true, now);
+            pen.border(area, 5.0, &account(*color, t.dark));
         }
         if let Some((day, from, till)) = state.making.get() {
             let area = rect(GUTTER + day as f64 * column + 1.0, f64::from(from) / 60.0 * HOUR + 1.0, column - 10.0, f64::from(till - from) / 60.0 * HOUR - 2.0);

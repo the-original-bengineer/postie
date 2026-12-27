@@ -522,4 +522,17 @@ mod tests {
         assert_eq!(body(&Wish { whole_day: true, ..same }, "Z", "r")["start"], json!({ "date": "2026-12-28", "dateTime": null }));
         assert!(Wish { guests: vec!["Laura".into()], ..wish.clone() }.lacks().unwrap().contains("Laura") && Wish { end: wish.start, ..wish }.lacks().is_some());
     }
+
+    #[test]
+    fn a_move_says_only_when() {
+        let guest = |address: &str, is_me| Guest { address: address.into(), said: Answer::Yes, is_me, ..Guest::default() };
+        let event = Event {
+            title: "Boats".into(), start: 1_800_000_000, end: 1_800_003_600, about: "Bring the plan".into(), place: "Room 2".into(), call: "https://meet.google.com/abc".into(), series: "s".into(), is_mine: true,
+            guests: vec![guest("me@home.example", true), guest("laura@boats.example", false)], ..Event::default()
+        };
+        let moved = body(&Wish { start: event.start + 1_800, end: event.end + 1_800, ..Wish::of(&event) }, "Australia/Melbourne", "x");
+        let said: Vec<&String> = moved.as_object().unwrap().keys().collect();
+        assert_eq!(said, ["end", "start", "summary"], "nobody loses what they have answered, and nothing else is written anew");
+        assert_eq!(moved["start"]["dateTime"], format!("{}:00", clock::written(1_800_001_800)));
+    }
 }
