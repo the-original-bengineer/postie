@@ -330,6 +330,16 @@ pub fn show(event: &Event, color: u32, area: CGRect, of: &NSView) {
     OPEN.set(Some(popover));
 }
 
+/// Trial only: a click on these words of the open card.
+pub fn choose(words: &str) {
+    let page = OPEN.with_borrow(|open| open.as_ref().and_then(|open| open.contentViewController())).map(|keeper| keeper.view());
+    page.and_then(|page| page.downcast::<Page>().ok()).inspect(|page| page.choose(words));
+}
+
+pub fn is_open() -> bool {
+    OPEN.with_borrow(|open| open.as_ref().is_some_and(|open| open.isShown()))
+}
+
 /// Pictures of people came.
 pub fn faced() {
     OPEN.with_borrow(|open| if let Some(page) = open.as_ref().filter(|open| open.isShown()).and_then(|open| open.contentViewController()) { page.view().setNeedsDisplay(true) });

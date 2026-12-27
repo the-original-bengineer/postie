@@ -334,6 +334,17 @@ pub fn is_shown() -> bool {
     SHOWN.get()
 }
 
+/// Trial only: a click on the event whose title begins like this.
+pub fn choose(title: &str) {
+    with_board(|board| if let Some(grid) = board.ivars().grid.get() {
+        let seen = grid.ivars().seen.borrow().clone();
+        let found = grid.areas(&seen).iter().position(|(_, n)| seen.events[*n].0.title.starts_with(title));
+        if let Some(n) = found {
+            grid.press(n);
+        }
+    });
+}
+
 fn with_board(f: impl FnOnce(&Board)) {
     let board = BOARD.with(|board| board.get().map(|(_, board)| board.clone()));
     if let Some(board) = board {

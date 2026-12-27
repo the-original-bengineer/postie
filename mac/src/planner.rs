@@ -53,6 +53,14 @@ pub fn book() -> Arc<Book> {
     BOOK.with_borrow(Arc::clone)
 }
 
+/// Trial only: these are the calendars and the colleagues, and nothing asks Google.
+pub fn pretend(book: Book, staff: Staff) {
+    BOOK.set(Arc::new(book));
+    STAFF.set(Arc::new(staff));
+    crate::week::renew();
+    crate::brief::renew();
+}
+
 /// Who works at the companies of the person, as far as they have asked for it.
 pub fn staff() -> Arc<Staff> {
     STAFF.with_borrow(Arc::clone)

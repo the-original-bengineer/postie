@@ -17,6 +17,10 @@
 2. After fetching, run `./postie fork:status`. Add `--paths` to see which files each side added, changed or deleted. The comparison reads local commits and defaults to `upstream/main`. Without that ref it uses the recorded import for orientation. Check `git log --oneline HEAD..upstream/main` and the reported overlaps. Renames, behaviour changes and new dependencies can still conflict across different files.
 3. For an authorised integration, work on a clean topic branch. Inspect the proposed merge before committing. Preserve the fork guide, credits, bundle identity, assistant limits, calendar wiring, Cargo membership and the local map setup. Review changed card sources and generated files against the merged result. Keep a sync separate from new features.
 
+### Pictures from a Mac
+
+A push to `agent` that changes more than words starts the workflow `.github/workflows/mac.yml`. A Mac at GitHub builds the app with [look.sh](mac/look.sh), lets it go through [these steps](../mac/src/tour/postie.rs) with invented mail, calendar and company, and runs the tests of the app itself. The pictures, `tour.json` and the notes of the app are the artifact `pictures` of that run. A new view gets a step there. The same script runs on your own Mac: `tools/mac/look.sh <folder>`.
+
 ## Outputs
 
 A review identifies the common base, both sets of changes, conflicts and untested assumptions. For an update include the resolution and the evidence for both upstream and fork paths.

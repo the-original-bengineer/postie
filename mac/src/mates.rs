@@ -181,6 +181,16 @@ fn with_open(f: impl FnOnce(&NSPopover, &Mates)) {
     }
 }
 
+/// Trial only: types this into the search, and says how many lines there are.
+pub fn told(typed: Option<&str>) -> usize {
+    let mut lines = 0;
+    with_open(|_, mates| {
+        typed.inspect(|typed| mates.look(typed));
+        lines = mates.ivars().rows.borrow().len();
+    });
+    lines
+}
+
 /// Something in the calendars is another one now.
 pub fn renew() {
     with_open(|_, mates| {
@@ -212,7 +222,7 @@ pub fn dress() {
     with_open(|_, mates| mates.dress());
 }
 
-fn close() {
+pub fn close() {
     if let Some((popover, mates)) = OPEN.take() {
         popover.close();
         drop(GONE.replace(Some((popover, mates))));

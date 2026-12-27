@@ -286,6 +286,14 @@ impl Page {
         self.ivars().words.borrow().iter().map(|(words, _)| words.to_lowercase() + "\n").collect()
     }
 
+    /// Trial only: a click where these words stand.
+    pub fn choose(&self, words: &str) {
+        let place = self.ivars().words.borrow().iter().find(|(one, _)| one.starts_with(words)).map(|(_, area)| NSPoint::new(area.origin.x + area.size.width / 2.0, area.origin.y + area.size.height / 2.0));
+        let Some(at) = place else { return };
+        let act = self.ivars().hits.borrow().iter().find(|hit| crate::week::is_in(&hit.0, at)).map(|hit| hit.2.clone());
+        act.inspect(|act| act());
+    }
+
     /// The page is as long as what stands on it, and at least fills the window.
     pub fn end(&self, y: f64) {
         self.ivars().ends.set(y.max(self.ivars().ends.get()));

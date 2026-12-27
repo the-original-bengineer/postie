@@ -27,6 +27,7 @@ use crate::sidebar::first;
 use crate::{brief, measure, reader, settings, weather, with_window};
 
 mod album;
+mod postie;
 
 #[derive(Clone, Copy)]
 enum Good {
@@ -48,9 +49,11 @@ enum Of {
     Front,
     /// The sheet together with the window that it hangs on.
     Both,
+    /// The window with the cards that hang on it.
+    Cards,
     Nothing,
 }
-use Of::{Both, Front, Main, Nothing};
+use Of::{Both, Cards, Front, Main, Nothing};
 
 const PAGES: [(&str, Tab); 13] = [
     ("general", Tab::General), ("notifications", Tab::Notifications), ("labels", Tab::Labels), ("accounts", Tab::Accounts), ("appearance", Tab::Appearance), ("actions", Tab::Actions),
@@ -878,7 +881,7 @@ fn picture(of: Of, path: String) {
         let mut main = None;
         with_window(|w| main = Some(w.window.clone()));
         let window = match of {
-            Main => main,
+            Main | Cards => main,
             Front => sheet().or_else(front).or(main),
             Both => sheet().and_then(|sheet| sheet.sheetParent()).or(main),
             Nothing => None,
@@ -896,6 +899,12 @@ fn picture(of: Of, path: String) {
             let (under, over) = (window.frame(), sheet.frame());
             println!("sheet of {}: {} {} {} {}", path.rsplit('/').next().unwrap_or_default(), over.origin.x - under.origin.x, under.origin.y + under.size.height - over.origin.y - over.size.height, over.size.width, over.size.height);
             return measure::shoot(&sheet, &path.replace(".png", ".sheet.png"));
+        }
+        if let (Cards, Some(window)) = (of, &window) {
+            // The one that came last lies on top.
+            let mut cards: Vec<isize> = window.childWindows().iter().flat_map(|all| all.to_vec()).filter(|one| one.isVisible()).map(|one| one.windowNumber()).collect();
+            cards.reverse();
+            return measure::shoot_all(window, &cards, &path);
         }
         window.inspect(|window| measure::shoot(window, &path));
     });
@@ -925,7 +934,7 @@ pub fn start(folder: String) {
         });
         let album = crate::option("--album").is_some();
         let mut before = Value::Null;
-        for (n, (name, act, good, of)) in if album { album::steps() } else { STEPS.to_vec() }.into_iter().enumerate() {
+        for (n, (name, act, good, of)) in match crate::option("--album").as_deref() { Some("postie") => postie::steps(), Some(_) => album::steps(), None => STEPS.to_vec() }.into_iter().enumerate() {
             // Another app can come to the front in the middle of a tour. Then keys and new windows do not come here, and the notes say so.
             let behind = there(|| !app().isActive());
             if behind {
