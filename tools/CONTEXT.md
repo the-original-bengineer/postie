@@ -19,7 +19,7 @@
 
 ### Pictures from a Mac
 
-A push to `agent` that changes more than words starts the workflow `.github/workflows/mac.yml`. Macs at GitHub, two with an M-series chip and an older one that is easier to get, build the app with [look.sh](mac/look.sh), let it go through [these steps](../mac/src/tour/postie.rs) with invented mail, calendar and company, and run the tests of the app itself. The pictures, `tour.json` and the notes of the app are the artifacts `pictures-…` of that run. A new view gets a step there. The same script runs on your own Mac: `tools/mac/look.sh <folder>`.
+Run `tools/mac/look.sh <folder>` on your own Mac, with an M-series chip. [The script](mac/look.sh) builds the app and lets it go through [these steps](../mac/src/tour/postie.rs) with invented mail, calendar and company. It has an identity and a folder of its own, so an installed Postie and its mail are never touched. The folder then has the pictures, `tour.json` and the notes of the app. A new view gets a step there. The tests of the app itself run with `cargo test --release -p email-mac`. Nothing is built at GitHub, because Macs with an M-series chip are rarely free there.
 
 ## Outputs
 

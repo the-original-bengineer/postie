@@ -1,7 +1,6 @@
 #!/bin/sh
 # Builds the app on this Mac, lets it press its own controls with invented mail, an invented calendar and an invented company, and keeps pictures of its own
-# windows. GitHub runs it after a change (.github/workflows/mac.yml). It has an identity and a folder of its own, so an installed Postie, its mail and its
-# keys are never touched. usage: tools/mac/look.sh [folder for the pictures]
+# windows. It has an identity and a folder of its own, so an installed Postie, its mail and its keys are never touched. usage: tools/mac/look.sh [folder for the pictures]
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 stop() { echo "$1" >&2; exit 1; }
