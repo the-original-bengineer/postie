@@ -528,6 +528,21 @@ impl Pen {
         CGContext::restore_g_state(Some(&self.0));
     }
 
+    /// Runs `draw` so that only so much of it is seen.
+    pub fn faint(&self, much: f64, draw: impl FnOnce()) {
+        if much >= 1.0 {
+            return draw();
+        }
+        CGContext::save_g_state(Some(&self.0));
+        CGContext::set_alpha(Some(&self.0), much.max(0.0));
+        // Taken together, or what lies on something else would show through it.
+        // SAFETY: nothing more is said about the layer, which is allowed.
+        unsafe { CGContext::begin_transparency_layer(Some(&self.0), None) };
+        draw();
+        CGContext::end_transparency_layer(Some(&self.0));
+        CGContext::restore_g_state(Some(&self.0));
+    }
+
     /// Runs `draw` with a soft shadow under everything it draws. Core Graphics counts the offset upwards, and both in points of light.
     pub fn shadowed(&self, down: f64, blur: f64, color: &CGColor, draw: impl FnOnce()) {
         CGContext::save_g_state(Some(&self.0));

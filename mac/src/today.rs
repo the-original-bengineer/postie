@@ -147,6 +147,11 @@ pub fn renew() {
     with_panel(Panel::fill);
 }
 
+/// The event that is being put together stands somewhere else now.
+pub fn ghosted() {
+    PANEL.with(|panel| if let Some(grid) = panel.get().and_then(|(_, panel)| panel.ivars().grid.get()) { crate::touch::fade(grid) });
+}
+
 pub fn tick() {
     with_panel(|panel| {
         let state = panel.ivars();

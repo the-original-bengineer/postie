@@ -20,8 +20,8 @@ use crate::draw::{Pen, Theme, account, rect, rgb, rgba, themed};
 use crate::keys::What;
 use crate::mails::{Place, START};
 use crate::marks::{self, About, Is};
-use crate::touch::Touch;
-use crate::{Window, card, plan, planner, quick, settings, with_window};
+use crate::touch::{Touch, fade};
+use crate::{Window, card, plan, planner, quick, settings, today, with_window};
 
 /// The line with the buttons, the one with the days, and an event over whole days, of which so many rows are shown at most.
 const BAR: f64 = 52.0;
@@ -357,6 +357,33 @@ thread_local! {
 
 pub fn is_shown() -> bool {
     SHOWN.get()
+}
+
+/// An event that the person is putting together right now: when it begins and ends, and what it is called.
+pub type Ghost = (u32, u32, String);
+
+thread_local! {
+    static GHOST: RefCell<Option<Ghost>> = const { RefCell::new(None) };
+}
+
+/// Shows where this event would stand, or no longer does.
+pub fn ghost(now: Option<Ghost>) {
+    if GHOST.with_borrow(|old| *old == now) {
+        return;
+    }
+    GHOST.set(now);
+    with_board(|board| if let Some(grid) = board.ivars().grid.get() { fade(grid) });
+    today::ghosted();
+}
+
+/// Trial only: the event that stands there only for now.
+pub fn haunted() -> String {
+    GHOST.with_borrow(|ghost| ghost.as_ref().map(|ghost| ghost.2.clone()).unwrap_or_default())
+}
+
+/// Trial only: a double click on free hours of a day of the week that is shown.
+pub fn draw(day: usize, from: u32, till: u32) {
+    with_board(|board| _ = board.ivars().grid.get().inspect(|grid| grid.make(day, from, till)));
 }
 
 /// Trial only: a click on the event whose title begins like this.
@@ -1106,6 +1133,26 @@ impl Grid {
             pen.shadowed(4.0, 14.0, &t.shade, || pen.round(area, 5.0, &t.white));
             block(pen, t, &there, *color, area, true, now);
             pen.border(area, 5.0, &account(*color, t.dark));
+        }
+        if let Some((start, end, title)) = GHOST.with_borrow(Clone::clone) {
+            // It may go over midnight, and then it stands on two days.
+            for (day, midnight) in seen.days.iter().enumerate().take(count) {
+                let next = when::midnight(*midnight, -1);
+                if end <= *midnight || start >= next {
+                    continue;
+                }
+                let from = if start <= *midnight { 0.0 } else { f64::from(when::minute(start)) };
+                let till = if end >= next { 1440.0 } else { f64::from(when::minute(end)) };
+                let area = rect(GUTTER + day as f64 * column + 1.0, from / 60.0 * HOUR + 1.0, column - 10.0, ((till - from) / 60.0 * HOUR - 2.0).max(14.0));
+                pen.round(area, 6.0, &rgba(t.accent_hex, if t.dark { 0.3 } else { 0.16 }));
+                pen.border(area, 6.0, &rgba(t.accent_hex, 0.55));
+                pen.round(rect(area.origin.x, area.origin.y, 3.0, area.size.height), 1.5, &t.accent);
+                let (name, wide) = (if title.trim().is_empty() { "New event" } else { title.trim() }, area.size.width - 16.0);
+                pen.text(&t.tag, &t.accent, name, area.origin.x + 9.0, area.origin.y + if area.size.height < 34.0 { 0.0 } else { 2.0 }, area.size.height.min(18.0), wide);
+                if area.size.height >= 34.0 {
+                    pen.text(&t.tag, &t.accent, &format!("{} \u{2013} {}", when::at(start), when::at(end)), area.origin.x + 9.0, area.origin.y + 18.0, 14.0, wide);
+                }
+            }
         }
         if let Some((day, from, till)) = state.making.get() {
             let area = rect(GUTTER + day as f64 * column + 1.0, f64::from(from) / 60.0 * HOUR + 1.0, column - 10.0, f64::from(till - from) / 60.0 * HOUR - 2.0);

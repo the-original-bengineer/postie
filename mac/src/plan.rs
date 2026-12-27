@@ -375,6 +375,30 @@ pub fn open(wish: Wish) {
     show(wish, false, None);
 }
 
+/// Shows in the calendar where the event of the card in front would stand.
+fn haunt() {
+    let plan = OPEN.with_borrow(|open| open.last().cloned());
+    week::ghost(plan.filter(|plan| !plan.time().2).map(|plan| {
+        let (start, end, _) = plan.time();
+        (start, end, plan.wish.borrow().title.clone())
+    }));
+}
+
+/// Trial only: types this into the line of the card in front.
+pub fn type_in(words: &str) {
+    let plan = OPEN.with_borrow(|open| open.last().cloned());
+    if let Some(plan) = plan {
+        plan.line.setStringValue(&NSString::from_str(words));
+        plan.typed();
+    }
+}
+
+/// Trial only: closes the card in front, whatever stands on it.
+pub fn shut() {
+    let plan = OPEN.with_borrow(|open| open.last().cloned());
+    plan.inspect(|plan| plan.close());
+}
+
 /// The same for one that could not be saved. It is not thrown away without a word, although nothing on the card has changed since.
 pub fn open_again(wish: Wish) {
     show(wish, false, None);
@@ -593,7 +617,8 @@ impl Plan {
     fn typed(&self) {
         let text = self.line.stringValue().to_string();
         if self.first.old.is_some() {
-            return self.wish.borrow_mut().title = text;
+            self.wish.borrow_mut().title = text;
+            return haunt();
         }
         self.is_typed.set(true);
         let now = when::now();
@@ -893,6 +918,7 @@ impl Plan {
         }
         self.also(&times);
         self.lay();
+        haunt();
     }
 
     fn rows(&self, all: &[(String, String, Option<Busy>)], (start, end, whole): Time) {
@@ -1083,6 +1109,7 @@ impl Plan {
         let gone = OPEN.with_borrow_mut(|open| open.iter().position(|plan| plan.id == self.id).map(|n| open.remove(n)));
         let before = GONE.replace(gone);
         drop(before);
+        haunt();
     }
 
     /// The person wants to go without saving. What they have typed is not thrown away without a word.

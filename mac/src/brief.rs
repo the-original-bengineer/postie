@@ -5,7 +5,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use agenda::Event;
 use agenda::day::{self, Day, Done, Waits};
@@ -198,6 +198,8 @@ pub struct State {
     last: RefCell<HashMap<String, Option<Last>>>,
     /// The draft that is unfolded, by the mail that it answers.
     unfolded: Cell<Option<u32>>,
+    /// What was ticked off just now and still stands there with its tick, and since when.
+    ticked: RefCell<Vec<((u32, usize), Instant)>>,
     glints: Cell<bool>,
 }
 
@@ -369,6 +371,11 @@ pub fn pretend(is_evening: bool) {
     renew();
 }
 
+/// Trial only: a click on these words of the sheet.
+pub fn press(words: &str) {
+    with_board(|board| _ = board.ivars().sheet.get().inspect(|sheet| sheet.page.choose(words)));
+}
+
 pub fn is_shown() -> bool {
     SHOWN.get()
 }
@@ -530,28 +537,53 @@ pub fn dress() {
     }
 }
 
+/// The ring fills and gets its tick in so many seconds, and the row stays for a moment longer before it goes.
+const TICK: f64 = 0.24;
+const STAYS: u64 = 430;
+
 /// The person has done what they promised.
 fn keep(one: &Promise) {
+    let key = (one.mail, one.n);
+    let mut is_ticked = false;
+    with_board(|board| is_ticked = board.ivars().ticked.borrow().iter().any(|one| one.0 == key));
+    if is_ticked {
+        return;
+    }
     match promises::done(&dir(), one, when::now()) {
-        Ok(before) => told_of("Marked as done", before),
+        Ok(before) => {
+            with_board(|board| {
+                board.ivars().ticked.borrow_mut().push((key, Instant::now()));
+                board.ivars().sheet.get().inspect(|sheet| sheet.page.beat(Duration::from_secs_f64(TICK + 0.05)));
+            });
+            told_of("Marked as done", before);
+            crate::later(STAYS, move || with_board(|board| board.leave(key, None)));
+        }
         Err(trouble) => toast::warn(&format!("That could not be saved: {trouble}")),
     }
 }
 
 fn put_off(one: &Promise) {
-    match promises::put_off(&dir(), one, when::midnight(when::now(), -1)) {
-        Ok(before) => told_of("Comes back tomorrow", before),
+    let (key, tomorrow) = ((one.mail, one.n), when::midnight(when::now(), -1));
+    match promises::put_off(&dir(), one, tomorrow) {
+        Ok(before) => {
+            told_of("Comes back tomorrow", before);
+            // The button that was pressed goes away with what it did.
+            DispatchQueue::main().exec_async(move || with_board(|board| board.leave(key, Some(tomorrow))));
+        }
         Err(trouble) => toast::warn(&format!("That could not be saved: {trouble}")),
     }
 }
 
 fn told_of(words: &str, before: promises::Notes) {
+    // Whatever was looked up before this knows nothing of it.
+    TURN.set(TURN.get() + 1);
     toast::show(words, Some(("Undo", Box::new(move || {
         _ = promises::restore(&dir(), &before);
-        renew();
+        with_board(|board| {
+            board.ivars().ticked.take();
+            board.renew();
+        });
     }))), 6.0);
-    // The row that was pressed goes away with what it did.
-    DispatchQueue::main().exec_async(renew);
 }
 
 /// Once a day, when work is over and the person still sits here, a word about how it went.
@@ -1178,7 +1210,7 @@ impl Board {
         let is_new = *state.waits.borrow() != all || *state.owes.borrow() != owes;
         (*state.waits.borrow_mut(), *state.owes.borrow_mut()) = (all, owes);
         if is_new {
-            self.fill(false);
+            self.glide();
             state.over.get().inspect(|over| over.setNeedsDisplay(true));
         }
     }
@@ -1191,8 +1223,40 @@ impl Board {
         let is_new = *state.promises.borrow() != promises || *state.done.borrow() != done;
         (*state.promises.borrow_mut(), *state.done.borrow_mut()) = (promises, done);
         if is_new {
-            self.fill(false);
+            self.glide();
             state.over.get().inspect(|over| over.setNeedsDisplay(true));
+        }
+    }
+
+    /// A promise is done, or waits until this day, and its row goes. Everything else stays where it is, except what closes up behind it.
+    fn leave(&self, key: (u32, usize), until: Option<u32>) {
+        let (state, now) = (self.ivars(), when::now());
+        let was_ticked = { let mut ticked = state.ticked.borrow_mut(); let many = ticked.len(); ticked.retain(|one| one.0 != key); ticked.len() < many };
+        // It was taken back before the row had gone.
+        if until.is_none() && !was_ticked {
+            return;
+        }
+        {
+            let mut all = state.promises.borrow_mut();
+            match until {
+                Some(day) => all.iter_mut().filter(|one| (one.mail, one.n) == key).for_each(|one| one.due = day),
+                None => all.retain(|one| (one.mail, one.n) != key),
+            }
+            let mut done = state.done.borrow_mut();
+            done.kept = promises::kept(&dir(), when::midnight(now, 0));
+            done.open = all.iter().filter(|one| one.due < when::midnight(now, -1)).count();
+        }
+        self.glide();
+        state.over.get().inspect(|over| over.setNeedsDisplay(true));
+        // The engine knows better, and mostly says the same.
+        renew();
+    }
+
+    /// Lays the sheet out again. What stands elsewhere now goes there, and nothing else moves.
+    fn glide(&self) {
+        match self.ivars().sheet.get() {
+            Some(sheet) => sheet.page.glide(|| self.fill(false)),
+            None => self.fill(false),
         }
     }
 
@@ -1399,7 +1463,8 @@ impl Board {
         let event = day.about(time).cloned();
         *state.about.borrow_mut() = event.as_ref().map(|event| meeting_of(event).key).unwrap_or_default();
         page.clear();
-        page.setFrameSize(NSSize::new(size.width, 10.0));
+        // Its height stays until the new one is known, or what is in sight would jump to the top.
+        page.setFrameSize(NSSize::new(size.width, page.frame().size.height));
         let lines = Lines { form: Form::new(page), look: Look::now() };
         let inner = size.width - 2.0 * PAD;
         let (first, second, y) = if inner >= TWO - 2.0 * PAD {
@@ -1409,6 +1474,7 @@ impl Board {
             (inner, rect(PAD, 0.0, inner, 0.0), false)
         };
         let is_over = day.is_over() && state.seen.get().is_none();
+        page.part("first");
         let end = match &event {
             _ if is_over => self.wrap(&lines, &day, PAD, 30.0, first),
             Some(event) => self.meeting(&lines, &day, event, PAD, 30.0, first),
@@ -1417,12 +1483,14 @@ impl Board {
         let second = if y { second } else { rect(second.origin.x, end + 34.0, second.size.width, 0.0) };
         let last = self.waiting(&lines, second.origin.x, second.origin.y, second.size.width);
         let last = self.promised(&lines, &day, second.origin.x, last, second.size.width);
+        page.part("");
         if y {
             let (color, much) = lines.look.line;
             lines.form.paint(rect(second.origin.x - GAP / 2.0, 32.0, 1.0, (end.max(last) - 46.0).max(10.0)), move |pen, _, area| pen.fill(area, &rgba(color, much)));
         }
         // Where all of it comes from stands at the foot.
         let foot = (end.max(last) + 14.0).max(size.height - 32.0);
+        page.part("foot");
         lines.text(|f| &f.small, lines.look.grey, &self.made(event.as_ref()), PAD, foot, 18.0, inner);
         page.end(foot + 26.0);
         if blends {
@@ -1576,7 +1644,8 @@ impl Board {
     /// Who waits for an answer, each with a way to give it.
     fn waiting(&self, lines: &Lines, x: f64, y: f64, wide: f64) -> f64 {
         let (state, look) = (self.ivars(), lines.look);
-        let (waits, total) = (state.waits.borrow(), state.total.get());
+        let (waits, total, page) = (state.waits.borrow(), state.total.get(), lines.form.page);
+        page.part("waiting");
         lines.text(|f| &f.head, look.ink, "Waiting for you", x, y, 30.0, wide - 60.0);
         if total > 0 {
             let words = format!("All {total}");
@@ -1590,6 +1659,7 @@ impl Board {
         }
         for one in waits.iter().take(ROWS) {
             let mail = one.mail;
+            page.part(&format!("waits {mail}"));
             let does = if one.draft.is_some() { "See draft" } else { "Reply" };
             let room = with_fonts(|f| f.date.width(does)).ceil() + 30.0;
             let row = rect(x - 8.0, y + 4.0, wide - room, 54.0);
@@ -1610,16 +1680,19 @@ impl Board {
                 Some(_) => with_board(|board| {
                     let state = board.ivars();
                     state.unfolded.set(if state.unfolded.get() == Some(mail) { None } else { Some(mail) });
-                    board.fill(true);
+                    board.glide();
                 }),
                 None => composer::open(Start::Answer(mail, false)),
             });
             y += 62.0;
             if let Some(draft) = draft.filter(|_| state.unfolded.get() == Some(mail)) {
+                page.part(&format!("draft {draft}"));
                 y += self.draft(lines, draft, x + 51.0, y - 2.0, wide - 51.0) + 10.0;
             }
+            page.part(&format!("under {mail}"));
             lines.rule(x, y, wide);
         }
+        page.part("owes");
         if let Some(owes) = state.owes.borrow().as_ref().filter(|_| state.unfolded.get().is_none()) {
             let words = format!("You wait for {} for {}: {}", day::first(&owes.name), agent::needs::waited(owes.date, when::now()), owes.words);
             let mail = owes.mail;
@@ -1639,10 +1712,13 @@ impl Board {
         if all.is_empty() {
             return y;
         }
-        let mut y = y + 26.0;
+        let (mut y, page) = (y + 26.0, lines.form.page);
+        page.part("promised");
         lines.text(|f| &f.head, look.ink, "You promised", x, y, 30.0, wide);
         y += 36.0;
         for one in all.iter().take(PROMISED) {
+            let key = (one.mail, one.n);
+            page.part(&format!("promise {} {}", key.0, key.1));
             let words = "Tomorrow";
             let long = with_fonts(|f| f.date.width(words)).ceil() + 30.0;
             let room = wide - 36.0 - long - 14.0;
@@ -1650,7 +1726,20 @@ impl Board {
             let ring = rect(x, y + 10.0, 22.0, 22.0);
             let accent = look.link;
             lines.form.known(&format!("Done: {}", one.words), ring);
-            lines.form.paint(ring, move |pen, _, area| pen.ring(area, 2.0, 1.0, &rgba(accent, 0.75)));
+            lines.form.paint(ring, move |pen, t, area| {
+                let mut since = None;
+                with_board(|board| since = board.ivars().ticked.borrow().iter().find(|one| one.0 == key).map(|one| one.1));
+                pen.ring(area, 2.0, 1.0, &rgba(accent, 0.75));
+                if let Some(since) = since {
+                    // The ground grows out of the middle, a little too far, and settles. The tick is there once there is room for it.
+                    let p = (since.elapsed().as_secs_f64() / TICK).clamp(0.0, 1.0);
+                    let much = 1.0 + 2.7 * (p - 1.0).powi(3) + 1.7 * (p - 1.0).powi(2);
+                    let half = area.size.width / 2.0 * much.max(0.0);
+                    let (x, y) = (area.origin.x + area.size.width / 2.0, area.origin.y + area.size.height / 2.0);
+                    pen.disc(rect(x - half, y - half, 2.0 * half, 2.0 * half), &rgb(accent));
+                    pen.faint(((p - 0.35) / 0.4).clamp(0.0, 1.0), || pen.icon(&t.icons.check, area.origin.x + 4.0, area.origin.y + 4.0, 14.0, &rgb(if look.dark { 0x17183a } else { 0xffffff })));
+                }
+            });
             let own = one.clone();
             lines.form.hit(rect(x - 6.0, y + 4.0, 34.0, 34.0), 17.0, move || keep(&own));
             let mail = one.mail;
@@ -1666,6 +1755,7 @@ impl Board {
             lines.rule(x, y - 2.0, wide);
         }
         let more = all.len().saturating_sub(PROMISED);
+        page.part("more");
         if more > 0 {
             lines.text(|f| &f.small, look.grey, &format!("and {more} more"), x, y + 6.0, 18.0, wide);
             y += 26.0;
@@ -1684,6 +1774,7 @@ impl Board {
             });
             lines.text(|f| &f.date, look.ink, words, x + 26.0, y, 28.0, long);
         };
+        let page = lines.form.page;
         pill("Done for today", y);
         let mut y = y + 40.0;
         lines.text(|f| &f.title, look.ink, "What got done", x, y, 42.0, wide);
@@ -1698,14 +1789,17 @@ impl Board {
             rows.push(("Promises kept", done.kept.join("\n")));
         }
         for (name, words) in rows {
+            page.part(name);
             lines.rule(x, y, wide);
             lines.text(|f| &f.plain, look.grey, name, x, y + 13.0, 22.0, 112.0);
             let mut high = 0.0;
             for line in words.lines().take(4) {
+                page.part(&format!("{name}: {line}"));
                 high += lines.paragraph(|f| &f.fact, look.ink, line, x + 126.0, y + 13.0 + high, 22.0, wide - 126.0, 2).0;
             }
             y += 26.0 + high;
         }
+        page.part("tomorrow");
         lines.rule(x, y, wide);
         y += 28.0;
         pill("Tomorrow", y);
@@ -1757,7 +1851,7 @@ impl Board {
         let at = lines.link("Open and send", x + 15.0, y + 14.0 + count as f64 * 20.0, move || composer::open(Start::Draft(draft)));
         lines.link("Not now", x + 15.0 + at + 18.0, y + 14.0 + count as f64 * 20.0, || with_board(|board| {
             board.ivars().unfolded.set(None);
-            board.fill(true);
+            board.glide();
         }));
         high
     }

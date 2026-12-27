@@ -1,6 +1,8 @@
 //! A page of Settings: AppKit's own controls under each other, and between them what we draw ourselves.
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -9,11 +11,12 @@ use objc2_app_kit::{
     NSAccessibility, NSButton, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFont, NSMenuItem, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextFieldDelegate, NSView,
 };
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSPointInRect, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSPointInRect, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
+use objc2_quartz_core::CADisplayLink;
 
 use crate::draw::{Pen, Theme, rect, themed};
 use crate::marks::{self, About, Is};
-use crate::touch::Touch;
+use crate::touch::{self, Touch};
 
 type Paint = Box<dyn Fn(&Pen, &Theme, CGRect)>;
 type Then<T> = Rc<dyn Fn(T)>;
@@ -60,9 +63,60 @@ define_class!(
     unsafe impl NSTextFieldDelegate for Ear {}
 );
 
+/// Parts of a page on their way to where they stand now, after another one came or went.
+#[derive(Default)]
+struct Glide {
+    since: Option<Instant>,
+    /// How far from its place each part began.
+    from: HashMap<u64, f64>,
+    /// The parts that were not there before, and those that are there no more.
+    fresh: Vec<u64>,
+    gone: Vec<(CGRect, Paint)>,
+    /// The page was so high.
+    high: f64,
+}
+
+/// A part that goes is gone after so many seconds. Then the others close up, and what comes is seen once there is room for it.
+const GOES: f64 = 0.16;
+const WAITS: f64 = 0.08;
+const MOVES: f64 = 0.32;
+const COMES: (f64, f64) = (0.2, 0.2);
+
+impl Glide {
+    fn age(&self) -> f64 {
+        self.since.map_or(f64::MAX, |since| since.elapsed().as_secs_f64())
+    }
+
+    fn is_over(&self) -> bool {
+        self.age() > WAITS + MOVES
+    }
+
+    /// How much of the way is still to go: it starts gently and lands softly.
+    fn left(&self) -> f64 {
+        let t = ((self.age() - WAITS) / MOVES).clamp(0.0, 1.0);
+        1.0 - if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (2.0 - 2.0 * t).powi(3) / 2.0 }
+    }
+
+    /// How far a part is from its place, and how much of it is seen.
+    fn of(&self, part: u64) -> (f64, f64) {
+        if part == 0 || self.is_over() {
+            return (0.0, 1.0);
+        }
+        let seen = if self.fresh.contains(&part) { ((self.age() - COMES.0) / COMES.1).clamp(0.0, 1.0) } else { 1.0 };
+        (self.from.get(&part).map_or(0.0, |by| by * self.left()), seen)
+    }
+}
+
 #[derive(Default)]
 pub struct State {
-    paints: RefCell<Vec<(CGRect, Paint)>>,
+    /// Each with the part of the page that it belongs to.
+    paints: RefCell<Vec<(u64, CGRect, Paint)>>,
+    /// What is put on the page now belongs to this part.
+    part: Cell<u64>,
+    glide: RefCell<Glide>,
+    link: RefCell<Option<Retained<CADisplayLink>>>,
+    /// It is drawn in each frame until then, because something on it moves by itself.
+    beats: Cell<Option<Instant>>,
     /// What a click does here, with the corners of its ground.
     hits: RefCell<Vec<(CGRect, f64, Rc<dyn Fn()>)>>,
     ears: RefCell<Vec<Retained<Ear>>>,
@@ -107,7 +161,8 @@ define_class!(
             let (Some(pen), state) = (Pen::current(), self.ivars()) else { return };
             themed(|t| {
                 if !state.bare.get() {
-                    pen.fill(dirty, &t.white);
+                    // What macOS asks for can be larger than the page, and then this would cover whatever stands beside it.
+                    pen.fill(self.bounds(), &t.white);
                 }
                 let sought = state.sought.borrow();
                 if !sought.is_empty() {
@@ -118,9 +173,16 @@ define_class!(
                 for (n, (area, radius, _)) in state.hits.borrow().iter().enumerate() {
                     state.touch.draw(&pen, t, n, *area, *radius);
                 }
-                for (area, paint) in state.paints.borrow().iter() {
-                    if area.origin.y < dirty.origin.y + dirty.size.height && area.origin.y + area.size.height > dirty.origin.y {
-                        paint(&pen, t, *area);
+                let (glide, is_near) = (state.glide.borrow(), |area: &CGRect| area.origin.y < dirty.origin.y + dirty.size.height && area.origin.y + area.size.height > dirty.origin.y);
+                let much = 1.0 - glide.age() / GOES;
+                if much > 0.0 {
+                    glide.gone.iter().filter(|(area, _)| is_near(area)).for_each(|(area, paint)| pen.faint(much, || paint(&pen, t, *area)));
+                }
+                for (part, area, paint) in state.paints.borrow().iter() {
+                    let (by, much) = glide.of(*part);
+                    let area = rect(area.origin.x, area.origin.y + by, area.size.width, area.size.height);
+                    if much > 0.0 && is_near(&area) {
+                        pen.faint(much, || paint(&pen, t, area));
                     }
                 }
             });
@@ -176,6 +238,12 @@ define_class!(
             }
         }
 
+        /// The next frame of what moves here.
+        #[unsafe(method(step:))]
+        fn step(&self, _link: &CADisplayLink) {
+            self.go_on();
+        }
+
         /// The controls of AppKit, the rows that can be pressed, and the words that belong to neither.
         #[unsafe(method_id(accessibilityChildren))]
         fn children(&self) -> Option<Retained<NSArray>> {
@@ -216,6 +284,7 @@ impl Page {
     pub fn new(mtm: MainThreadMarker, wide: f64) -> Retained<Self> {
         // SAFETY: the usual way to make a view.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(State::default())), initWithFrame: rect(0.0, 0.0, wide, 100.0)] };
+        this.setClipsToBounds(true);
         Touch::watch(&this, false);
         this
     }
@@ -260,9 +329,98 @@ impl Page {
         self.ivars().escape.replace(Some(Rc::new(then)));
     }
 
+    /// What is put on the page from now on belongs together under this name, until the next one. When the page is laid out again in `glide`, it goes from
+    /// where it was to where it is. Nothing moves that has no name.
+    pub fn part(&self, name: &str) {
+        self.ivars().part.set(if name.is_empty() { 0 } else { name.bytes().fold(0xcbf2_9ce4_8422_2325, |all, byte| (all ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)) });
+    }
+
+    /// Where each part begins, as it is seen right now.
+    fn tops(&self) -> HashMap<u64, f64> {
+        let (state, mut tops) = (self.ivars(), HashMap::new());
+        let glide = state.glide.borrow();
+        for (part, area, _) in state.paints.borrow().iter().filter(|one| one.0 != 0) {
+            let y = area.origin.y + glide.of(*part).0;
+            tops.entry(*part).and_modify(|top: &mut f64| *top = top.min(y)).or_insert(y);
+        }
+        tops
+    }
+
+    /// Lays the page out again with `fill`, and lets everything that stands somewhere else now go there. What is gone fades, and what is new comes.
+    pub fn glide(&self, fill: impl FnOnce()) {
+        if touch::is_still() || self.window().is_none() {
+            return fill();
+        }
+        let (state, was, high) = (self.ivars(), self.tops(), self.frame().size.height);
+        let old = state.paints.take();
+        // As high as before for now, or what is in sight would jump when the page gets shorter.
+        state.glide.replace(Glide { high, since: Some(Instant::now()), ..Glide::default() });
+        fill();
+        state.glide.borrow_mut().since = None;
+        let now = self.tops();
+        let from: HashMap<u64, f64> = now.iter().filter_map(|(part, y)| Some((*part, was.get(part)? - y))).filter(|(_, by)| by.abs() > 0.5).collect();
+        let fresh: Vec<u64> = now.keys().filter(|part| !was.contains_key(part)).copied().collect();
+        let gone: Vec<_> = old.into_iter().filter(|(part, ..)| *part != 0 && !now.contains_key(part)).map(|(_, area, paint)| (area, paint)).collect();
+        let moves = !from.is_empty() || !fresh.is_empty() || !gone.is_empty();
+        state.glide.replace(if moves { Glide { since: Some(Instant::now()), from, fresh, gone, high } } else { Glide::default() });
+        self.go_on();
+        if moves {
+            self.run();
+        }
+    }
+
+    /// Something on the page moves by itself for so long.
+    pub fn beat(&self, long: Duration) {
+        let ends = Instant::now() + long;
+        self.ivars().beats.set(Some(self.ivars().beats.get().map_or(ends, |now| now.max(ends))));
+        self.run();
+    }
+
+    fn run(&self) {
+        let link = &self.ivars().link;
+        if link.borrow().is_none() && self.window().is_some() {
+            // SAFETY: `step:` exists above and takes the display link. The link is ended when nothing moves any more, or when the page goes.
+            link.replace(Some(unsafe {
+                let link = self.displayLinkWithTarget_selector(self, sel!(step:));
+                link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes);
+                link
+            }));
+        }
+    }
+
+    fn go_on(&self) {
+        let state = self.ivars();
+        let is_over = state.glide.borrow().is_over();
+        let (left, high) = { let glide = state.glide.borrow(); (glide.left(), glide.high) };
+        let own = self.own_height();
+        self.setFrameSize(NSSize::new(self.frame().size.width, if is_over { own } else { own + (high - own) * left }));
+        if is_over {
+            state.glide.take();
+        }
+        touch::at_once(self);
+        if is_over && state.beats.get().is_none_or(|ends| ends < Instant::now()) {
+            state.beats.set(None);
+            self.halt();
+        }
+    }
+
+    /// Nothing moves here any more. The page may go now.
+    pub fn halt(&self) {
+        if let Some(link) = self.ivars().link.take() {
+            link.invalidate();
+        }
+        self.ivars().glide.take();
+    }
+
+    /// As long as what stands on it, and at least as high as what is seen of it.
+    fn own_height(&self) -> f64 {
+        self.ivars().ends.get().max(self.enclosingScrollView().map_or(0.0, |scroll| scroll.contentSize().height))
+    }
+
     /// Takes everything away.
     pub fn clear(&self) {
         let state = self.ivars();
+        state.part.set(0);
         self.subviews().to_vec().iter().for_each(|view| view.removeFromSuperview());
         state.touch.over(self, None);
         state.paints.borrow_mut().clear();
@@ -297,8 +455,10 @@ impl Page {
     /// The page is as long as what stands on it, and at least fills the window.
     pub fn end(&self, y: f64) {
         self.ivars().ends.set(y.max(self.ivars().ends.get()));
-        let seen = self.enclosingScrollView().map_or(0.0, |scroll| scroll.contentSize().height);
-        self.setFrameSize(NSSize::new(self.frame().size.width, self.ivars().ends.get().max(seen)));
+        let glide = self.ivars().glide.borrow();
+        let high = self.own_height().max(if glide.is_over() { 0.0 } else { glide.high });
+        drop(glide);
+        self.setFrameSize(NSSize::new(self.frame().size.width, high));
         self.setNeedsDisplay(true);
     }
 }
@@ -325,7 +485,7 @@ impl<'a> Form<'a> {
     }
 
     pub fn paint(&self, area: CGRect, paint: impl Fn(&Pen, &Theme, CGRect) + 'static) {
-        self.page.ivars().paints.borrow_mut().push((area, Box::new(paint)));
+        self.page.ivars().paints.borrow_mut().push((self.page.ivars().part.get(), area, Box::new(paint)));
     }
 
     /// A click here does this. The first one that has the point counts.
@@ -361,7 +521,7 @@ impl<'a> Form<'a> {
     fn close(&mut self) {
         if let Some(top) = self.card.take() {
             let area = rect(LEFT - AROUND, top, self.wide() + 2.0 * AROUND, self.y - top);
-            self.page.ivars().paints.borrow_mut().insert(0, (area, Box::new(|pen, t, area| pen.round(area, 12.0, &t.field))));
+            self.page.ivars().paints.borrow_mut().insert(0, (0, area, Box::new(|pen, t, area| pen.round(area, 12.0, &t.field))));
             self.y += 22.0;
         }
     }
@@ -554,4 +714,20 @@ pub fn right(view: &NSView) -> f64 {
 /// Moves a view without changing its size.
 pub fn put(view: &NSView, x: f64, y: f64) {
     view.setFrameOrigin(NSPoint::new(x, y));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_goes_from_where_it_was_to_where_it_is() {
+        let at = |age: f64| Glide { since: Some(Instant::now() - Duration::from_secs_f64(age)), from: [(7, 60.0)].into(), fresh: vec![9], ..Glide::default() };
+        assert_eq!(at(0.0).of(7), (60.0, 1.0));
+        assert!(at(0.0).of(9).1 < 0.01 && at(WAITS + MOVES * 0.99).of(9).1 > 0.9);
+        let ways: Vec<f64> = (0..10).map(|n| at(f64::from(n) * 0.045).of(7).0).collect();
+        assert!(ways.windows(2).all(|two| two[1] <= two[0]), "it never turns back: {ways:?}");
+        // What has no name, and everything afterwards, stays where it is.
+        assert_eq!((at(0.1).of(0), at(1.0).of(7), at(1.0).of(9), Glide::default().of(7)), ((0.0, 1.0), (0.0, 1.0), (0.0, 1.0), (0.0, 1.0)));
+    }
 }
