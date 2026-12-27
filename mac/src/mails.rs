@@ -41,6 +41,7 @@ use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
 use agent::needs::{self, Needs};
+use agent::promises::{Promise, Promises};
 use agent::rest::Rest;
 
 use crate::crowd::Crowd;
@@ -77,6 +78,8 @@ pub enum Ask {
     /// What needs the person and what they wait for in all accounts, for the brief.
     Owed(Box<dyn FnOnce(Vec<Row>, Vec<Row>) + Send>),
     Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
+    /// What the person has promised and not kept, and what they sent since this moment.
+    Work(u32, Box<dyn FnOnce(Vec<Promise>, usize, Vec<String>) + Send>),
     /// The companies that the person works with.
     Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
     /// Which files have these words, in the conversations of these mails.
@@ -709,6 +712,11 @@ impl Mails {
         self.send(Ask::Rests(Box::new(give)));
     }
 
+    /// What the person has promised and not kept, how many mails they have sent since this moment, and to whom, each once.
+    pub fn work(&self, since: u32, give: impl FnOnce(Vec<Promise>, usize, Vec<String>) + Send + 'static) {
+        self.send(Ask::Work(since, Box::new(give)));
+    }
+
     /// The companies that the person works with, the closest first.
     pub fn clients(&self, give: impl FnOnce(Arc<Vec<Firm>>) + Send + 'static) {
         self.send(Ask::Clients(Box::new(give)));
@@ -1198,6 +1206,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
     let mut watched = None;
     let mut needed = Needs::default();
     let mut clients = Clients::default();
+    let mut promised = Promises::default();
     // Conversations that were read while the list was open.
     let mut read = HashSet::new();
     // And the ones among them that stood at the top, because they had been put off.
@@ -1261,6 +1270,20 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     let rows = needed.rows(&store, &mut index, &notes, None, now)?;
                     let unread = rows.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
                     give(rows, needed.rests(&store, &mut index, &notes, None, now)?, unread);
+                }
+                Ask::Work(since, give) => {
+                    let open = promised.open(&store, &index, dir, when::now())?;
+                    let (mut count, mut to) = (0, vec![]);
+                    for mail in (0..index.len() as u32).rev().filter(|mail| index.flags(*mail) & (SENT | GONE | TRASH | SPAM | DRAFT) == SENT && index.date(*mail) >= since) {
+                        count += 1;
+                        if let Some((name, address)) = addresses(&store.head(mail)?.to).into_iter().next() {
+                            let name = if name.is_empty() { address } else { name };
+                            if !to.contains(&name) {
+                                to.push(name);
+                            }
+                        }
+                    }
+                    give(open, count, to);
                 }
                 Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
                 Ask::Cited(marks, mails) => {

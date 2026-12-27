@@ -7,6 +7,7 @@ use engine::when;
 use serde_json::{Value, json};
 
 use crate::needs::{self, Needs};
+use crate::promises;
 
 /// Something that does not work is tried this often on one day, with so much time in between.
 const TRIES: u64 = 3;
@@ -16,6 +17,7 @@ const SORT: &str = "This is the morning sort. It runs by itself and nobody is wa
     Leave those that have a group already. Read each of the others, and note what they need with sort_needs, many in one call.";
 const NUDGE: &str = " Then call list_conversations with the folder follow_up. Choose at most 5 where the person really waits for something, that nobody has answered elsewhere, and that have no has_draft. \
     Call writing_style once. Write a nudge for each with write_draft, giving only reply_to and body: two or three friendly sentences that name what is open, without blame.";
+const PROMISES: &str = " Then call sent_lately with a limit of 40, and note with note_promises what the person has promised in each of these mails, all in one call.";
 const END: &str = " End with one short line.";
 
 /// Once, when the person clears out Needs You. They see what comes of it and decide themselves what leaves the Inbox.
@@ -31,7 +33,7 @@ pub fn clear(is_first: bool) -> String {
 }
 
 pub fn question(nudges: bool) -> String {
-    format!("{SORT}{}{END}", if nudges { NUDGE } else { "" })
+    format!("{SORT}{PROMISES}{}{END}", if nudges { NUDGE } else { "" })
 }
 
 fn file(dir: &Path) -> PathBuf {
@@ -65,13 +67,22 @@ pub fn ends(dir: &Path, now: u32) {
     let _ = std::fs::write(file(dir), json!({ "day": local(now).0, "at": now, "tries": TRIES, "done": true }).to_string());
 }
 
-/// How many conversations nobody has sorted, and how many wait for others. Without any of these nobody is asked.
-pub fn work(dir: &Path) -> Result<(usize, usize), String> {
+/// How many conversations and how many sent mails nobody has looked at, and how many conversations wait for others.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Work {
+    pub unsorted: usize,
+    pub sent: usize,
+    pub waits: usize,
+}
+
+/// Without any of these nobody is asked.
+pub fn work(dir: &Path) -> Result<Work, String> {
     let store = Store::open(&dir.join("mail.db")).map_err(|trouble| trouble.to_string())?;
     let mut index = store.load(false).map_err(|trouble| trouble.to_string())?;
     let (notes, now, mut all) = (needs::notes(dir), when::now(), Needs::default());
     let unsorted = all.rows(&store, &mut index, &notes, None, now)?.iter().filter(|row| notes.of(row.mail, index.date(row.mail)).is_none()).count();
-    Ok((unsorted, all.waits(&store, &mut index, &notes, None, now)?.len()))
+    let sent = promises::unread(&store, &index, dir, now, 40)?.len();
+    Ok(Work { unsorted, sent, waits: all.waits(&store, &mut index, &notes, None, now)?.len() })
 }
 
 #[cfg(test)]

@@ -8,12 +8,13 @@ use std::sync::{Arc, Mutex};
 use agent::claude::{self, Question, Said, SignIn, Stop};
 use agent::codex;
 use agent::needs::{self, Group, Needs};
+use agent::promises::{self, Promise, Promises};
 use agent::free::Calendar;
 use agent::brief::{self, Meeting};
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
-use engine::index::{DRAFT, FLAGGED, GONE, INBOX, LIST, Mail, SENT, SPAM, TRASH, UNREAD};
+use engine::index::{DRAFT, FILES, FLAGGED, GONE, INBOX, LIST, Mail, SENT, SPAM, TRASH, UNREAD};
 use engine::outbox::Written;
 use engine::place::Folder;
 use engine::query::{Context, mails_without};
@@ -188,7 +189,7 @@ fn speaks_the_protocol() {
     assert_eq!((&said[0]["result"]["protocolVersion"], &said[1]), (&json!("2025-06-18"), &json!({ "jsonrpc": "2.0", "id": "a", "result": {} })));
     assert_eq!(trial.say(&[hello("1999-01-01")])[0]["result"]["protocolVersion"], "2025-11-25");
     let tools = said[2]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "what_is_open", "sort_needs", "organise", "free_times", "propose_invite", "writing_style", "save_writing_style", "undo", "write_draft", "change_draft"]);
+    assert_eq!(tools.iter().map(|tool| tool["name"].as_str().unwrap()).collect::<Vec<_>>(), ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "what_is_open", "sort_needs", "sent_lately", "note_promises", "organise", "free_times", "propose_invite", "writing_style", "save_writing_style", "undo", "write_draft", "change_draft"]);
     // What an agent is told it may do and what the desk lets through are the same.
     let organise = tools.iter().find(|tool| tool["name"] == "organise").unwrap();
     assert_eq!(organise["inputSchema"]["properties"]["action"]["enum"], json!(agent::desk::ALLOWED));
@@ -475,6 +476,49 @@ fn sets_aside_what_asks_nothing() {
 }
 
 #[test]
+fn remembers_what_was_promised() {
+    let trial = Trial::of("promised", 0);
+    let me = trial.app.store.lock().unwrap().accounts().unwrap()[0].address.clone();
+    let write = |thread: u64, days: u32, own: bool, files: &str, body: &str| {
+        let mut store = trial.app.store.lock().unwrap();
+        let (me, other) = (format!("Ana Reyes <{me}>"), "Laura Chen <laura@chenandmoss.example>".to_string());
+        let mail = Mail { id: 0, account: 0, thread, date: when::now() - days * 86_400, flags: if own { SENT } else { INBOX } | if files.is_empty() { 0 } else { FILES }, labels: vec![] };
+        let head = Head { from: if own { me.clone() } else { other.clone() }, to: if own { other } else { me }, subject: format!("S{thread}"), preview: String::new(), files: files.into() };
+        store.add(&mut vec![New { gmail: 90_000 + thread * 10 + u64::from(days), history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some(body.into()) }]).unwrap();
+    };
+    write(1, 3, true, "", "<p>I'll send you the plan tomorrow.</p>");
+    write(2, 4, true, "", "<p>I'll send you the prices tomorrow.</p>");
+    write(2, 2, true, "Prices.pdf", "<p>There they are.</p>");
+    write(3, 1, true, "", "<p>I'll check with Tom and let you know.</p>");
+    write(4, 1, false, "", "<p>I'll send you the boxes tomorrow.</p>");
+    write(5, 29, true, "", "<p>I'll call you tomorrow.</p>");
+    let open = || {
+        let store = trial.app.store.lock().unwrap();
+        Promises::default().open(&store, &store.load(false).unwrap(), &trial.app.dir, when::now()).unwrap()
+    };
+    let words = |all: &[Promise]| all.iter().map(|one| one.words.clone()).collect::<Vec<_>>();
+    let all = open();
+    assert_eq!(words(&all), ["I'll send you the plan tomorrow", "I'll check with Tom and let you know"], "a kept one, somebody else's and an old one are none");
+    assert_eq!((all[0].due, all[0].is_dated, all[1].is_dated, &*all[0].to.0), (when::midnight(when::now(), 2), true, false, "Laura Chen"));
+    let before = promises::done(&trial.app.dir, &all[0], when::now()).unwrap();
+    assert_eq!(open().len(), 1);
+    promises::restore(&trial.app.dir, &before).unwrap();
+
+    // An agent that has read a mail knows better.
+    let sent = trial.call("sent_lately", json!({ "limit": 10 })).unwrap()["mails"].as_array().unwrap().clone();
+    assert_eq!((sent.len(), &sent[0]["maybe"][0]), (4, &json!("I'll check with Tom and let you know")));
+    trial.call("note_promises", json!({ "mails": [
+        { "mail": all[1].mail, "promises": [{ "words": "Ask Tom about the boxes", "due": "2099-01-01" }] }, { "mail": all[0].mail, "promises": [] },
+    ] })).unwrap();
+    assert_eq!(words(&open()), ["Ask Tom about the boxes"]);
+    assert_eq!(trial.call("sent_lately", json!({})).unwrap()["mails"].as_array().unwrap().len(), 2);
+    let theirs = trial.with(INBOX, SENT)[0];
+    for wrong in [json!([]), json!([{ "mail": theirs, "promises": [] }]), json!([{ "mail": all[0].mail }]), json!([{ "mail": all[0].mail, "promises": [{ "words": "x", "due": "soon" }] }])] {
+        assert!(trial.call("note_promises", json!({ "mails": wrong })).is_err());
+    }
+}
+
+#[test]
 fn finds_who_has_not_answered() {
     let trial = Trial::of("waits", 40);
     let ago = |days: u32| when::now() - days * 86_400;
@@ -498,8 +542,7 @@ fn finds_who_has_not_answered() {
     let list = |folder: &str| trial.call("list_conversations", json!({ "folder": folder })).unwrap()["conversations"].as_array().unwrap().clone();
     let waits = list("follow_up");
     assert_eq!(waits.iter().map(|row| (row["to"].as_str().unwrap(), row["days_waiting"].as_u64().unwrap())).collect::<Vec<_>>(), [("Laura <laura@post.example>", 5)]);
-    let (_, waiting) = morning::work(&trial.app.dir).unwrap();
-    assert_eq!(waiting, 1);
+    assert_eq!(morning::work(&trial.app.dir).unwrap().waits, 1);
 
     // What an agent says about it counts more, either way.
     let tom = list("sent").into_iter().find(|row| row["to"] == "Tom <tom@post.example>").unwrap();
@@ -530,10 +573,10 @@ fn gets_less_when_nobody_watches() {
         ("propose_invite", json!({ "title": "x", "start": "2099-06-01T14:00" })), ("write_draft", json!({ "reply_to": mail, "body": body, "cc": ["evil@post.example"] })), ("write_draft", json!({ "to": ["evil@post.example"], "subject": "All", "body": body })), ("save_writing_style", json!({ "notes": "x".repeat(50) })),
     ];
     let (tools, done) = say(Reach::Sort, &calls);
-    assert_eq!(tools, ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "sort_needs"]);
+    assert_eq!(tools, ["list_accounts", "list_conversations", "search_mail", "read_conversation", "awaiting_reply", "sort_needs", "sent_lately", "note_promises"]);
     assert_eq!(done, [true, false, false, false, false, false, false, false]);
     let (tools, done) = say(Reach::Nudge, &calls);
-    assert!(tools.len() == 8 && tools.contains(&"write_draft".into()) && !tools.contains(&"save_writing_style".into()));
+    assert!(tools.len() == 10 && tools.contains(&"write_draft".into()) && !tools.contains(&"save_writing_style".into()));
     assert_eq!(done, [true, false, true, false, false, false, false, false]);
     let many = vec![("write_draft", json!({ "reply_to": mail, "body": body })); 7];
     assert_eq!(say(Reach::Nudge, &many).1, [true, true, true, true, true, false, false]);

@@ -101,7 +101,10 @@ Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets
 - **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, General, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.
 - **The meeting** shows the newest mail with its people, which of them waits for you, and its notes. The names in blue open the mail. **Join call** is there from an hour before.
 - **Waiting for you** are the first four of Needs You, those who are in your next meeting before the others. **Reply** opens an answer, and **See draft** unfolds one that is written already.
+- **You promised** has what you said you would do by today, such as *I'll send you the last page by Friday*. It is found in your sent mail of the last 30 days, on your Mac. Press the ring when it is done, or **Tomorrow** to put it off. A promise without a day comes up after two days, a late one stays for two weeks, and one goes by itself when you send a file or write that it is done in the same conversation. If the morning sort is on, Claude reads what you sent as well and corrects this list.
 - **Continue in Claude** opens the Claude app, or your browser, with a question about the meeting that you can change and send. It holds the names of the people and what the brief says about the meeting.
+
+**When the day is over.** After the hour at which your day ends, and with nothing left in the calendar, the brief says how it went: your meetings, the mails you sent, the promises you kept, who still waits for you and how tomorrow begins. A word at the foot of the window offers it once a day. **Settings, General, Brief** turns that off.
 
 **The card over a meeting.** When a meeting with others begins, a small card comes to the top right of your screen and stays over other apps. It has what is to be settled, which you tick off, and a line for what you agreed. **Write the follow-up** makes a mail to the others from both and opens it. You read it, change it and send it. The card asks macOS to stay out of shared screens, but not every app that shares one keeps to that. Turn it off under **Settings, General, Brief**.
 
@@ -127,7 +130,9 @@ An invite that Claude has filled in opens as a card that says so. Look at the ti
 
 Turn on **Claude sorts Needs You every morning** in the settings. It is off at first, because mail goes to Anthropic then without you asking each time, and it counts towards your Claude account. It runs once a day after the hour that you choose, when the app is open and the Mac is awake, and only when there is something new. If it does not work it tries twice more that day.
 
-Nobody watches then, so Claude gets less: it can look and sort, and nothing else. With the second switch it can also write up to 5 nudges a day as drafts, and only as answers to whom the conversation was with.
+It also reads the mail that you sent in the last 7 days, once each, and notes what you promised in it. So your own words go to Anthropic then as well.
+
+Nobody watches then, so Claude gets less: it can look, sort and note promises, and nothing else. With the second switch it can also write up to 5 nudges a day as drafts, and only as answers to whom the conversation was with.
 
 ## Ask Claude
 
@@ -212,7 +217,7 @@ A picture that stands in the text of a mail is no attachment, whatever its sende
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `brief.rs` keeps what Claude found out about a meeting. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `rest.rs` says why a conversation needs nothing, `promises.rs` finds what you said you would do, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `brief.rs` keeps what Claude found out about a meeting. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 `agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, `grid.rs` says where each event stands, and `said.rs` reads the line of a new one. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `today.rs` is My Day and `side.rs` its place beside the mail, `switch.rs` is the slider, `shelf.rs` and `month.rs` stand under it, `card.rs` is the card of one event, and `plan.rs` the one that makes and invites.
 

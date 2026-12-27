@@ -304,8 +304,8 @@ fn sort(dir: std::path::PathBuf, nudges: bool) {
     });
     let begun = std::thread::Builder::new().name("morning".into()).spawn(move || {
         let run = || -> Result<bool, String> {
-            let (unsorted, waiting) = morning::work(&dir)?;
-            if unsorted == 0 && (waiting == 0 || !nudges) {
+            let work = morning::work(&dir)?;
+            if work.unsorted + work.sent == 0 && (work.waits == 0 || !nudges) {
                 return Ok(false);
             }
             let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
@@ -374,7 +374,7 @@ pub fn clear_out(then: fn(Result<bool, String>)) {
             let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
             let mut left = usize::MAX;
             for round in 0..ROUNDS {
-                let (unsorted, _) = morning::work(&dir)?;
+                let unsorted = morning::work(&dir)?.unsorted;
                 if round > 0 && unsorted == 0 {
                     return Ok(true);
                 }

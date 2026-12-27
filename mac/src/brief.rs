@@ -8,10 +8,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use agenda::Event;
-use agenda::day::{self, Day, Waits};
+use agenda::day::{self, Day, Done, Waits};
 use agenda::sky::{self, Sky, Sun, Way, mix};
 use agenda::weather::{Air, CREDIT, hand};
 use agent::brief::{self as notes, Brief, Fact, Meeting};
+use agent::promises::{self, Promise};
 use dispatch2::DispatchQueue;
 use engine::place::Folder;
 use engine::when;
@@ -35,7 +36,7 @@ use crate::mails::{Last, Place, START, Told};
 use crate::marks::{self, About, Is};
 use crate::sky::{Heaven, SUN, Shape, changed, colour, glint, radial};
 use crate::touch::{come, fade, is_still, slide};
-use crate::{Window, claude, glass, meeting, planner, settings, weather, week, with_mails, with_window};
+use crate::{Window, claude, glass, meeting, planner, settings, toast, weather, week, with_mails, with_window};
 
 /// Around the words on the sky, and around the sheet of glass.
 const LEFT: f64 = 40.0;
@@ -62,6 +63,8 @@ const NEEDS: f64 = 452.0;
 const NEAR: u32 = 900;
 /// So many who wait are shown.
 const ROWS: usize = 4;
+/// And so many promises.
+const PROMISED: usize = 4;
 /// Claude prepares the next meeting so long before it, also when nobody looks.
 const AHEAD: u32 = 45 * 60;
 
@@ -188,6 +191,9 @@ pub struct State {
     waits: RefCell<Vec<Told>>,
     total: Cell<usize>,
     owes: RefCell<Option<Told>>,
+    /// What the person has promised and not kept, and what they got done today.
+    promises: RefCell<Vec<Promise>>,
+    done: RefCell<Done>,
     /// The newest mail with the people of a meeting, by the key of the meeting.
     last: RefCell<HashMap<String, Option<Last>>>,
     /// The draft that is unfolded, by the mail that it answers.
@@ -352,6 +358,15 @@ thread_local! {
     /// Counts what is looked up for the page, so that an old answer changes nothing.
     static TURN: Cell<u32> = const { Cell::new(0) };
     static WEATHER: RefCell<Option<Retained<NSPopover>>> = const { RefCell::new(None) };
+    /// Trial only: it is this late.
+    static EVENING: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// Trial only: work is over, or goes on.
+pub fn pretend(is_evening: bool) {
+    let now = when::now();
+    EVENING.set(is_evening.then(|| when::by_clock(now, 19 * 60 + 10)));
+    renew();
 }
 
 pub fn is_shown() -> bool {
@@ -515,8 +530,44 @@ pub fn dress() {
     }
 }
 
+/// The person has done what they promised.
+fn keep(one: &Promise) {
+    match promises::done(&dir(), one, when::now()) {
+        Ok(before) => told_of("Marked as done", before),
+        Err(trouble) => toast::warn(&format!("That could not be saved: {trouble}")),
+    }
+}
+
+fn put_off(one: &Promise) {
+    match promises::put_off(&dir(), one, when::midnight(when::now(), -1)) {
+        Ok(before) => told_of("Comes back tomorrow", before),
+        Err(trouble) => toast::warn(&format!("That could not be saved: {trouble}")),
+    }
+}
+
+fn told_of(words: &str, before: promises::Notes) {
+    toast::show(words, Some(("Undo", Box::new(move || {
+        _ = promises::restore(&dir(), &before);
+        renew();
+    }))), 6.0);
+    // The row that was pressed goes away with what it did.
+    DispatchQueue::main().exec_async(renew);
+}
+
+/// Once a day, when work is over and the person still sits here, a word about how it went.
+fn offer_the_end() {
+    let (on, last) = settings::with(|settings| (settings.wraps_up, settings.wrapped));
+    let now = when::now();
+    let day = when::midnight(now, 0);
+    if on && last != day && !is_shown() && crate::in_sight() && crate::has_accounts() && today().is_over() {
+        settings::change(|settings| settings.wrapped = day);
+        toast::show("Your day is over. Here is how it went.", Some(("Show", Box::new(open))), 15.0);
+    }
+}
+
 /// Each half minute.
 pub fn tick() {
+    offer_the_end();
     prepare_soon();
     crate::air::renew();
     if is_shown() {
@@ -580,7 +631,7 @@ pub fn dir() -> std::path::PathBuf {
 
 /// The calendar of today and tomorrow, as the brief sees it.
 pub fn today() -> Day {
-    let (now, book) = (when::now(), planner::book());
+    let (now, book) = (EVENING.get().unwrap_or_else(when::now), planner::book());
     let hours = settings::with(|settings| (settings.day_starts, settings.day_ends));
     let events = book.next(when::midnight(now, 0), when::midnight(now, -2)).into_iter().map(planner::named).collect();
     Day::new(now, hours, events, !book.calendars.is_empty())
@@ -1083,6 +1134,9 @@ impl Board {
         with_mails(|mails| mails.owed(move |needs, waits| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
             with_board(|board| board.owed(&needs, &waits));
         })));
+        with_mails(|mails| mails.work(when::midnight(new.now, 0), move |promises, sent, to| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
+            with_board(|board| board.worked(promises, sent, to));
+        })));
         let mut meetings = new.all;
         meetings.extend(new.tomorrow);
         for event in meetings.iter().filter(|event| event.end > new.now && !day::people(event).is_empty()) {
@@ -1124,6 +1178,19 @@ impl Board {
         }
     }
 
+    /// What was promised, and what was sent today.
+    fn worked(&self, promises: Vec<Promise>, sent: usize, to: Vec<String>) {
+        let (state, now) = (self.ivars(), when::now());
+        let open = promises.iter().filter(|one| one.due < when::midnight(now, -1)).count();
+        let done = Done { sent, to: to.iter().map(|name| day::first(name).to_string()).collect(), kept: promises::kept(&dir(), when::midnight(now, 0)), open };
+        let is_new = *state.promises.borrow() != promises || *state.done.borrow() != done;
+        (*state.promises.borrow_mut(), *state.done.borrow_mut()) = (promises, done);
+        if is_new {
+            self.fill(false);
+            state.over.get().inspect(|over| over.setNeedsDisplay(true));
+        }
+    }
+
     /// The button with the weather in the toolbar.
     fn chip(&self) {
         let (time, till) = (self.time(), self.ivars().day.borrow().till);
@@ -1144,6 +1211,9 @@ impl Board {
             return (date, hand(seen / 60 * 60), day.seen(seen));
         }
         let waits: Vec<Waits> = state.waits.borrow().iter().map(|one| Waits { name: one.name.clone(), address: one.address.clone() }).collect();
+        if day.is_over() {
+            return (date, day.farewell(&own_name()), day.wrapped(&state.done.borrow(), &waits, state.total.get()));
+        }
         (date, day.hello(&own_name()), day.words(&waits, state.total.get()))
     }
 
@@ -1331,12 +1401,15 @@ impl Board {
         } else {
             (inner, rect(PAD, 0.0, inner, 0.0), false)
         };
+        let is_over = day.is_over() && state.seen.get().is_none();
         let end = match &event {
+            _ if is_over => self.wrap(&lines, &day, PAD, 30.0, first),
             Some(event) => self.meeting(&lines, &day, event, PAD, 30.0, first),
             None => self.nothing(&lines, &day, PAD, 30.0, first),
         };
         let second = if y { second } else { rect(second.origin.x, end + 34.0, second.size.width, 0.0) };
         let last = self.waiting(&lines, second.origin.x, second.origin.y, second.size.width);
+        let last = self.promised(&lines, &day, second.origin.x, last, second.size.width);
         if y {
             let (color, much) = lines.look.line;
             lines.form.paint(rect(second.origin.x - GAP / 2.0, 32.0, 1.0, (end.max(last) - 46.0).max(10.0)), move |pen, _, area| pen.fill(area, &rgba(color, much)));
@@ -1549,6 +1622,116 @@ impl Board {
             y += 13.0 + high + if fits { 0.0 } else { 20.0 };
         }
         y
+    }
+
+    /// What the person has said they would do by today and has not, each with a ring for when it is done and a way to put it off.
+    fn promised(&self, lines: &Lines, day: &Day, x: f64, y: f64, wide: f64) -> f64 {
+        let look = lines.look;
+        let (today, tomorrow) = (when::midnight(day.now, 0), when::midnight(day.now, -1));
+        let all: Vec<Promise> = self.ivars().promises.borrow().iter().filter(|one| one.due < tomorrow).cloned().collect();
+        if all.is_empty() {
+            return y;
+        }
+        let mut y = y + 26.0;
+        lines.text(|f| &f.head, look.ink, "You promised", x, y, 30.0, wide);
+        y += 36.0;
+        for one in all.iter().take(PROMISED) {
+            let words = "Tomorrow";
+            let long = with_fonts(|f| f.date.width(words)).ceil() + 30.0;
+            let room = wide - 36.0 - long - 14.0;
+            let high = 19.0 * with_fonts(|f| Pen::lines(&f.people, &one.words, room)).min(2) as f64;
+            let ring = rect(x, y + 10.0, 22.0, 22.0);
+            let accent = look.link;
+            lines.form.known(&format!("Done: {}", one.words), ring);
+            lines.form.paint(ring, move |pen, _, area| pen.ring(area, 2.0, 1.0, &rgba(accent, 0.75)));
+            let own = one.clone();
+            lines.form.hit(rect(x - 6.0, y + 4.0, 34.0, 34.0), 17.0, move || keep(&own));
+            let mail = one.mail;
+            lines.form.hit(rect(x + 30.0, y + 2.0, room + 12.0, high + 30.0), 12.0, move || read(mail));
+            lines.paragraph(|f| &f.people, look.ink, &one.words, x + 36.0, y + 8.0, 19.0, room, 2);
+            let name = if one.to.0.is_empty() { one.to.1.as_str() } else { day::first(&one.to.0) };
+            let days = (today.saturating_sub(one.due) + 43_200) / 86_400;
+            let late = match (one.is_dated, days) { (false, _) => format!("said {}", said_at(one.date)), (true, 0) => "due today".into(), (true, 1) => "due yesterday".into(), (true, days) => format!("{days} days late") };
+            lines.text(|f| &f.small, if one.is_dated && days > 0 { look.open.0 } else { look.grey }, &format!("To {name}, {late}"), x + 36.0, y + 8.0 + high, 18.0, room);
+            let own = one.clone();
+            lines.button(|f| &f.date, words, x + wide - long, y + 10.0, 34.0, 15.0, false, move || put_off(&own));
+            y += high + 38.0;
+            lines.rule(x, y - 2.0, wide);
+        }
+        let more = all.len().saturating_sub(PROMISED);
+        if more > 0 {
+            lines.text(|f| &f.small, look.grey, &format!("and {more} more"), x, y + 6.0, 18.0, wide);
+            y += 26.0;
+        }
+        y
+    }
+
+    /// The end of the day: what got done, and how tomorrow begins.
+    fn wrap(&self, lines: &Lines, day: &Day, x: f64, y: f64, wide: f64) -> f64 {
+        let (look, done, sun) = (lines.look, self.ivars().done.borrow().clone(), self.ivars().sky.get().sun);
+        let pill = |words: &str, y: f64| {
+            let long = with_fonts(|f| f.date.width(words)).ceil();
+            lines.form.paint(rect(x, y, long + 41.0, 28.0), move |pen, _, area| {
+                pen.round(area, 14.0, &rgba(sun, if look.dark { 0.22 } else { 0.24 }));
+                pen.disc(rect(area.origin.x + 11.0, area.origin.y + 10.0, 8.0, 8.0), &rgb(sun));
+            });
+            lines.text(|f| &f.date, look.ink, words, x + 26.0, y, 28.0, long);
+        };
+        pill("Done for today", y);
+        let mut y = y + 40.0;
+        lines.text(|f| &f.title, look.ink, "What got done", x, y, 42.0, wide);
+        y += 56.0;
+        let names: Vec<&str> = done.to.iter().map(String::as_str).collect();
+        let mut rows = vec![];
+        if day.is_known {
+            rows.push(("Meetings", if day.all.is_empty() { "None today.".to_string() } else { day.held() }));
+        }
+        rows.push(("Mail", match done.sent { 0 => "None sent.".into(), 1 => format!("1 sent, to {}", day::list(&names, 3)), sent => format!("{sent} sent, to {}", day::list(&names, 3)) }));
+        if !done.kept.is_empty() {
+            rows.push(("Promises kept", done.kept.join("\n")));
+        }
+        for (name, words) in rows {
+            lines.rule(x, y, wide);
+            lines.text(|f| &f.plain, look.grey, name, x, y + 13.0, 22.0, 112.0);
+            let mut high = 0.0;
+            for line in words.lines().take(4) {
+                high += lines.paragraph(|f| &f.fact, look.ink, line, x + 126.0, y + 13.0 + high, 22.0, wide - 126.0, 2).0;
+            }
+            y += 26.0 + high;
+        }
+        lines.rule(x, y, wide);
+        y += 28.0;
+        pill("Tomorrow", y);
+        y += 38.0;
+        let moves = self.ivars().promises.borrow().iter().filter(|one| one.due < when::midnight(day.now, -2)).count();
+        match &day.tomorrow {
+            Some(event) => {
+                let people = day::people(event);
+                let names: Vec<String> = people.iter().map(|guest| day::called(guest)).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                y += lines.paragraph(|f| &f.lesser, look.ink, if event.title.is_empty() { "No title" } else { &event.title }, x, y, 30.0, wide, 2).0;
+                let when = day::span(event.start, event.end);
+                lines.text(|f| &f.people, look.grey, &if names.is_empty() { when } else { format!("{when}, with {}", day::list(&names, 3)) }, x, y + 2.0, 20.0, wide);
+                y += 26.0;
+            }
+            None if day.is_known => {
+                lines.text(|f| &f.lesser, look.ink, "Nothing in the calendar", x, y, 30.0, wide);
+                y += 34.0;
+            }
+            None => {}
+        }
+        if moves > 0 {
+            let words = if moves == 1 { "One promise is due by then.".into() } else { format!("{} promises are due by then.", day::number(moves)) };
+            lines.text(|f| &f.people, look.grey, &words, x, y + 2.0, 20.0, wide);
+            y += 26.0;
+        }
+        y += 14.0;
+        let tomorrow = when::midnight(day.now, -1);
+        lines.button(|f| &f.button, "See tomorrow", x, y, 44.0, 24.0, true, move || DispatchQueue::main().exec_async(move || {
+            week::open();
+            week::go(tomorrow);
+        }));
+        y + 44.0
     }
 
     /// The draft that is ready, with the way to look at it and send it. Nothing leaves from here.

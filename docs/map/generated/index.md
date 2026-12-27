@@ -38,29 +38,29 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/CONTEXT.md](../../../docs/map/CONTEXT.md) `2cfb621a929d`
 - [docs/map/effects/CONTEXT.md](../../../docs/map/effects/CONTEXT.md) `a2cc726ce798`
 - [docs/map/lessons/CONTEXT.md](../../../docs/map/lessons/CONTEXT.md) `40d3f45c5d19`
-- [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) `7528e8ccc046`
-- [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) `86b7536fbba1`
-- [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `0342f2eebecd`
+- [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) `f37947bd254e`
+- [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) `f12e9a795e26`
+- [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `823b282702cb`
 - [docs/map/lessons/forecast-hours.md](../../../docs/map/lessons/forecast-hours.md) `0dd29442757b`
 - [docs/map/lessons/quoted-pictures.md](../../../docs/map/lessons/quoted-pictures.md) `695d7988ca2b`
-- [docs/map/lessons/restricted-tools.md](../../../docs/map/lessons/restricted-tools.md) `13b3c22ce9ed`
+- [docs/map/lessons/restricted-tools.md](../../../docs/map/lessons/restricted-tools.md) `f2a73abac3f1`
 - [docs/map/objects/CONTEXT.md](../../../docs/map/objects/CONTEXT.md) `cdac2a860715`
-- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `fc6f442e2f65`
+- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `d2fe8470577b`
 - [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `534aa49754cc`
-- [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `e45a4d284508`
+- [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `e579dcd959ef`
 - [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `83a3be76695c`
 - [docs/map/objects/mail.md](../../../docs/map/objects/mail.md) `4c8dc686aef7`
-- [docs/map/objects/window.md](../../../docs/map/objects/window.md) `58fe45a13d69`
+- [docs/map/objects/window.md](../../../docs/map/objects/window.md) `285880e8427a`
 - [docs/map/processes/CONTEXT.md](../../../docs/map/processes/CONTEXT.md) `46c1a7e5f600`
-- [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `a3efc7804b1c`
-- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `8acc598b7c0d`
-- [docs/map/processes/mail-sync.md](../../../docs/map/processes/mail-sync.md) `cbd9595ddb53`
+- [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `3db01c6ad691`
+- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `2709525dbf06`
+- [docs/map/processes/mail-sync.md](../../../docs/map/processes/mail-sync.md) `3a80c2d10903`
 
 ## Project
 
 - [.gitattributes](../../../.gitattributes) `8189bc01eeb7`
 - [.gitignore](../../../.gitignore) `fc1b07f98cc6`
-- [AGENT.md](../../../AGENT.md) `bc5260627033`
+- [AGENT.md](../../../AGENT.md) `60cb257c47aa`
 - [AGENTS.md](../../../AGENTS.md) `5795d7471e27`
 - [CLAUDE.md](../../../CLAUDE.md) `336cc4fbf19b`
 - [CODE_OF_CONDUCT.md](../../../CODE_OF_CONDUCT.md) `c967f5a62201`
@@ -71,7 +71,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [GEMINI.md](../../../GEMINI.md) `42fbbc9d55ee`
 - [LICENSE](../../../LICENSE) `3972dc9744f6`
 - [NOTICE](../../../NOTICE) `765b210cedbd`
-- [README.md](../../../README.md) `dbca8eb86cb2`
+- [README.md](../../../README.md) `b7a368d01282`
 - [SECURITY.md](../../../SECURITY.md) `cdd15bc9440e`
 
 ## Repository tooling
@@ -95,7 +95,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agenda/Cargo.toml](../../../agenda/Cargo.toml) `b7a1fa40fe2d`
 - [agenda/src/book.rs](../../../agenda/src/book.rs) `c390d40c9ec8` · Book
 - [agenda/src/clock.rs](../../../agenda/src/clock.rs) `cb9d0ba86d77` · read(), written()
-- [agenda/src/day.rs](../../../agenda/src/day.rs) `0d72f53c94dc` · Day, Waits, away(), called(), first(), list(), missing(), number(), people(), place(), span(), tidy()
+- [agenda/src/day.rs](../../../agenda/src/day.rs) `8512f2730ce4` · Day, Done, Waits, away(), called(), first(), list(), missing(), number(), people(), place(), span(), tidy()
 - [agenda/src/grid.rs](../../../agenda/src/grid.rs) `f08014c86b95` · Bar, Block, Spot, bars(), day(), hours(), month(), next(), other_month(), others(), pulled(), spots(), stretched(), week()
 - [agenda/src/lib.rs](../../../agenda/src/lib.rs) `5bf9c610570c` · Answer, Busy, Calendar, Event, Guest, Repeat, Wish, suits()
 - [agenda/src/line.rs](../../../agenda/src/line.rs) `b21dfe1ba01e` · Line, Trouble, body(), escape(), event(), guest(), moment()
@@ -114,19 +114,20 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agent/examples/panel.rs](../../../agent/examples/panel.rs) `bf0ae243865b`
 - [agent/src/answer.rs](../../../agent/src/answer.rs) `7616a85d9b39` · Block, Kind, Run, model(), read()
 - [agent/src/brief.rs](../../../agent/src/brief.rs) `97bcc3a77ab1` · Brief, Fact, Meeting, begins(), follow_up(), forget(), is_due(), key(), link(), of(), question(), save(), tidy(), with()
-- [agent/src/claude.rs](../../../agent/src/claude.rs) `1c68faa4b7d4` · Question, Said, SignIn, Stop, ask(), command(), doing(), find(), hear(), links(), seek(), seen(), settle(), shown(), sign_in(), who()
+- [agent/src/claude.rs](../../../agent/src/claude.rs) `9ee782db65e2` · Question, Said, SignIn, Stop, ask(), command(), doing(), find(), hear(), links(), seek(), seen(), settle(), shown(), sign_in(), who()
 - [agent/src/codex.rs](../../../agent/src/codex.rs) `845a89f2fc2e` · ask(), find(), sign_in()
-- [agent/src/desk.rs](../../../agent/src/desk.rs) `7b4d6b244417` · Desk
+- [agent/src/desk.rs](../../../agent/src/desk.rs) `a6957d6802e6` · Desk
 - [agent/src/door.rs](../../../agent/src/door.rs) `a29e32f89ebe` · open(), path()
 - [agent/src/free.rs](../../../agent/src/free.rs) `f8b904450ecb` · Calendar, Wish, free(), minutes()
-- [agent/src/lib.rs](../../../agent/src/lib.rs) `c9dc6f7ab583` · App, Before, Helper, Reach, Writer
-- [agent/src/morning.rs](../../../agent/src/morning.rs) `79aa91fade48` · begins(), clear(), ends(), is_due(), question(), work()
+- [agent/src/lib.rs](../../../agent/src/lib.rs) `7900ee28bb56` · App, Before, Helper, Reach, Writer
+- [agent/src/morning.rs](../../../agent/src/morning.rs) `6cbe1816db20` · Work, begins(), clear(), ends(), is_due(), question(), work()
 - [agent/src/needs.rs](../../../agent/src/needs.rs) `7e517654ff6d` · Group, Needs, Note, Notes, count(), counted(), is_answerable(), last(), notes(), restore(), sort(), waited()
+- [agent/src/promises.rs](../../../agent/src/promises.rs) `693be4906f97` · Notes, Promise, Promises, done(), found(), kept(), notes(), put_off(), read(), restore(), unread()
 - [agent/src/rest.rs](../../../agent/src/rest.rs) `d92e51f052f0` · Rest, wants(), why()
 - [agent/src/style.rs](../../../agent/src/style.rs) `30f0cded40c3` · Style, own_words(), read(), refused(), samples(), write()
 - [agent/src/talk.rs](../../../agent/src/talk.rs) `7c641f07d6e6` · run()
-- [agent/src/tools.rs](../../../agent/src/tools.rs) `5dcad98aaaa2` · of()
-- [agent/tests/whole.rs](../../../agent/tests/whole.rs) `c9228159a607`
+- [agent/src/tools.rs](../../../agent/src/tools.rs) `639ebd08771d` · of()
+- [agent/tests/whole.rs](../../../agent/tests/whole.rs) `16198f96113b`
 
 ## docs
 
@@ -223,12 +224,12 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/answer.rs](../../../mac/src/answer.rs) `840c299a85c4` · Who, prepare(), write()
 - [mac/src/bar.rs](../../../mac/src/bar.rs) `25f39018e2d1` · Bar, Item
 - [mac/src/blank.rs](../../../mac/src/blank.rs) `dca2786342ff` · Blank, State, What, is_shown(), show(), wrap()
-- [mac/src/brief.rs](../../../mac/src/brief.rs) `c920efb23804` · Board, Fonts, Lines, Look, State, Which, capsule(), close(), dir(), dress(), hide(), is_shown(), meeting_of(), moved(), open(), pane(), prepared(), renew(), sky_at(), takes(), tick(), to_claude(), to_mail(), today(), toggle(), told(), weather_card(), weathered(), with_fonts()
+- [mac/src/brief.rs](../../../mac/src/brief.rs) `14bbfedbca68` · Board, Fonts, Lines, Look, State, Which, capsule(), close(), dir(), dress(), hide(), is_shown(), meeting_of(), moved(), open(), pane(), prepared(), pretend(), renew(), sky_at(), takes(), tick(), to_claude(), to_mail(), today(), toggle(), told(), weather_card(), weathered(), with_fonts()
 - [mac/src/bulk.rs](../../../mac/src/bulk.rs) `2cfaaef58293` · Bulk, Now, State, messages()
 - [mac/src/button.rs](../../../mac/src/button.rs) `f305b721c334` · Button, Pick, Service, State, Style, shown(), tight()
 - [mac/src/capsule.rs](../../../mac/src/capsule.rs) `e1ef3296d20b` · known(), round()
 - [mac/src/card.rs](../../../mac/src/card.rs) `90598a17c1c5` · answer(), choose(), close(), faced(), is_open(), remove(), show(), time()
-- [mac/src/claude.rs](../../../mac/src/claude.rs) `15d87ecb83e2` · Panel, State, ask_about(), ask_usual(), at_work(), clear_out(), dress(), end(), go_to(), is_clearing(), is_open(), is_preparing(), keeper(), learn(), look_again(), mornings(), opened(), prepare(), stop_clearing(), toggle(), turn_on()
+- [mac/src/claude.rs](../../../mac/src/claude.rs) `fb68a2dab584` · Panel, State, ask_about(), ask_usual(), at_work(), clear_out(), dress(), end(), go_to(), is_clearing(), is_open(), is_preparing(), keeper(), learn(), look_again(), mornings(), opened(), prepare(), stop_clearing(), toggle(), turn_on()
 - [mac/src/clear.rs](../../../mac/src/clear.rs) `941dd9ecbad3` · fill(), has_words(), renew(), want()
 - [mac/src/client.rs](../../../mac/src/client.rs) `b335e63c3ae9` · chosen(), faced(), fill(), has_files(), has_words(), is_wanted(), open(), told(), want()
 - [mac/src/composer.rs](../../../mac/src/composer.rs) `06d35ce31057` · Desk, Ground, Sheet, Start, arrange(), arrive(), attach(), busy(), busy_window(), choose_people(), drafted(), drop_file(), enlarge(), finish(), halt(), heads(), in_front(), into_text(), is_ground(), is_writing(), leaving(), let_go(), marker(), open(), open_unsent(), original(), photos(), pictured(), reason(), rescue(), seen(), sent(), signature(), take_back(), text_height(), unkept(), unsent(), write_for(), write_person(), write_to()
@@ -258,7 +259,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/list.rs](../../../mac/src/list.rs) `4b10ff287e1b` · List, ListState, Row, RowState, Shown, Under, UnderState, unsent()
 - [mac/src/list/card.rs](../../../mac/src/list/card.rs) `70244f922832` · ring()
 - [mac/src/login.rs](../../../mac/src/login.rs) `25bab339a56b` · State, open_system_settings(), set(), started(), state()
-- [mac/src/mails.rs](../../../mac/src/mails.rs) `a87394bd453f` · Answer, Ask, Found, Last, Leaving, Letter, Mails, Meeting, Missing, Place, Tags, Talk, Told, Unread, Warning, is_damaged(), sizes(), unlock()
+- [mac/src/mails.rs](../../../mac/src/mails.rs) `83f008fa04f2` · Answer, Ask, Found, Last, Leaving, Letter, Mails, Meeting, Missing, Place, Tags, Talk, Told, Unread, Warning, is_damaged(), sizes(), unlock()
 - [mac/src/main.rs](../../../mac/src/main.rs) `645da9662cbb` · Root, Window, add_account(), ask(), clean(), dress(), ending(), faced(), follows_up(), forward(), ground(), has_accounts(), in_sight(), is_at_rest(), is_covered(), is_default(), is_gmail(), is_looked_at(), is_lost(), is_offline(), later(), library(), make_default(), menu(), name_update(), offer(), option(), pane(), prompt(), prompt_with(), read_all(), recall(), redraw(), relist(), restart(), root(), seek(), service(), settle(), settle_soon(), sign_in_to(), take_answers(), unreadable(), with_front_window(), with_mails(), with_window()
 - [mac/src/marks.rs](../../../mac/src/marks.rs) `0fde46b724ee` · About, Is, State, all()
 - [mac/src/mates.rs](../../../mac/src/mates.rs) `282a69b5be71` · Mates, State, arrived(), close(), dress(), faced(), open(), renew(), told()
@@ -279,14 +280,14 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/place.rs](../../../mac/src/place.rs) `c038d4e43de7` · clean(), clean_next(), hold(), mend(), move_in(), room(), stumbled()
 - [mac/src/plan.rs](../../../mac/src/plan.rs) `d8c0a260e74d` · begin(), begin_at(), blank(), housed(), invite(), on_day(), open(), open_again(), propose()
 - [mac/src/planner.rs](../../../mac/src/planner.rs) `f5d35161f749` · accounts(), ask(), book(), busy(), connect(), disconnect(), end(), everyone(), is_busy(), is_connected(), is_fixed(), join(), mailed(), named(), note(), others(), people(), pretend(), save(), shift(), staff(), start(), unanswered(), zone()
-- [mac/src/prefs.rs](../../../mac/src/prefs.rs) `a1a7ad9708ed` · Tab, choose(), closed(), faced(), found(), is_it(), last(), left(), model_comes(), new_rule(), open(), pictured(), press_on_page(), renew(), seen_pictures(), updated()
+- [mac/src/prefs.rs](../../../mac/src/prefs.rs) `6704b3df9470` · Tab, choose(), closed(), faced(), found(), is_it(), last(), left(), model_comes(), new_rule(), open(), pictured(), press_on_page(), renew(), seen_pictures(), updated()
 - [mac/src/preview.rs](../../../mac/src/preview.rs) `b193e146f85d` · Changed, Code, Preview, State
 - [mac/src/print.rs](../../../mac/src/print.rs) `26810f0f014b` · State, paper(), pdf()
 - [mac/src/quick.rs](../../../mac/src/quick.rs) `1a22165dff69` · event(), hour()
 - [mac/src/quiet.rs](../../../mac/src/quiet.rs) `44a2016e222e` · leave_old_number(), look(), on(), open_again(), start_over()
 - [mac/src/reader.rs](../../../mac/src/reader.rs) `5e8e0bad6415` · Reader, all(), closed(), front(), gone(), is_popped(), laid(), of(), open_in(), pictured(), popout(), with_front()
 - [mac/src/scenes.rs](../../../mac/src/scenes.rs) `19327649d93c` · Look, Spot, around(), draw(), draw_with(), free(), image(), link(), nearest(), picture(), said()
-- [mac/src/settings.rs](../../../mac/src/settings.rs) `7122d695b35e` · Own, Rule, Settings, Text, change(), has_sheets(), is_apart(), is_paper(), is_sky(), looks(), open(), with()
+- [mac/src/settings.rs](../../../mac/src/settings.rs) `7f98240a8923` · Own, Rule, Settings, Text, change(), has_sheets(), is_apart(), is_paper(), is_sky(), looks(), open(), with()
 - [mac/src/shelf.rs](../../../mac/src/shelf.rs) `03c2763af48b` · Shelf, State, dress(), enlarge(), fit(), mark(), place_to_add(), renew(), turn()
 - [mac/src/side.rs](../../../mac/src/side.rs) `2bc5c511c04b` · Side, come_back(), is_there(), make_room(), open(), set(), toggle()
 - [mac/src/sidebar.rs](../../../mac/src/sidebar.rs) `ae67adf45616` · MarkState, Places, PlacesState, delete_label(), first(), make_label(), rename_label()
@@ -306,7 +307,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/touch.rs](../../../mac/src/touch.rs) `3ade752aa272` · Behind, Touch, at_once(), come(), drift(), fade(), glide(), hold_blends(), is_still(), leave(), slide(), spring(), stop()
 - [mac/src/tour.rs](../../../mac/src/tour.rs) `2af5decf5647` · click(), front(), mails(), press(), sheet(), start(), there(), typed()
 - [mac/src/tour/album.rs](../../../mac/src/tour/album.rs) `a6ff6859494a` · steps()
-- [mac/src/tour/postie.rs](../../../mac/src/tour/postie.rs) `e7ad8ce70929` · steps()
+- [mac/src/tour/postie.rs](../../../mac/src/tour/postie.rs) `4ea6676d9da2` · steps()
 - [mac/src/tray.rs](../../../mac/src/tray.rs) `66f264521844` · count(), renew()
 - [mac/src/update.rs](../../../mac/src/update.rs) `b8a98710f8d3` · State, after(), along(), bundle(), check(), get(), install(), is_deciding(), is_elsewhere(), is_signed(), menu_name(), obstacle(), opened(), opening(), restart(), say_comes(), say_here(), say_ready(), state(), swap(), watch()
 - [mac/src/visit.rs](../../../mac/src/visit.rs) `7fc93d727642` · start()

@@ -21,6 +21,7 @@ pub mod door;
 pub mod free;
 pub mod morning;
 pub mod needs;
+pub mod promises;
 pub mod rest;
 pub mod style;
 pub mod talk;
@@ -62,7 +63,7 @@ impl Reach {
         }
         match tool {
             "read_meeting" | "save_meeting_brief" => false,
-            "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" => true,
+            "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
         }

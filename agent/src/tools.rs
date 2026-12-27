@@ -100,6 +100,31 @@ fn all() -> Value {
             &["conversations"], false,
         ),
         tool(
+            "sent_lately", "Read what was sent lately",
+            "Mail that the person has sent in the last 7 days and that nobody has read for promises yet, newest first, each with their own words. maybe has what a simple rule takes for a promise.",
+            json!({ "limit": limit }), &[], true,
+        ),
+        tool(
+            "note_promises", "Note what the person promised",
+            "Notes down what the person has promised others in mails that they sent, so that the brief brings each up on the day it is due. A promise is something that they said they would do for somebody. Give every mail that you have read, with an empty list where there is none.",
+            json!({
+                "mails": { "type": "array", "minItems": 1, "maxItems": 100, "items": {
+                    "type": "object", "required": ["mail", "promises"], "additionalProperties": false,
+                    "properties": {
+                        "mail": mail,
+                        "promises": { "type": "array", "maxItems": 10, "items": {
+                            "type": "object", "required": ["words"], "additionalProperties": false,
+                            "properties": {
+                                "words": { "type": "string", "maxLength": 160, "description": "What they do, in one short line that begins with a verb. Such as: Send Hannah the last page of the catalog" },
+                                "due": { "type": "string", "description": "The day, such as 2026-12-28, where the mail names one. Count from the day it was sent." },
+                            },
+                        } },
+                    },
+                } },
+            }),
+            &["mails"], false,
+        ),
+        tool(
             "organise", "Organise conversations", "Does one thing with whole conversations. The person sees it in the app and can take it back there, and so can you with undo.",
             json!({
                 "mails": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1, "maxItems": 50, "description": "The numbers in \"mail\", one for each conversation" },

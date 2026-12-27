@@ -1485,7 +1485,7 @@ fn agents(form: &mut Form, now: &Settings) {
             form.choice("Not before", &names, usize::from(now.sorts_at.saturating_sub(HOURS.start)), |n| set(|settings| settings.sorts_at = HOURS.start + n as u8));
             form.check("It also drafts nudges for what you wait for, up to 5 a day", now.writes_nudges, |on| set(|settings| settings.writes_nudges = on));
             form.row();
-            form.say("New conversations in Needs You go to Anthropic then without you asking each time. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
+            form.say("It also notes what you promised in mail that you sent. New conversations in Needs You and your sent mail of the last days go to Anthropic then without you asking each time. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
         }
         form.check("Let agents see when you are free", now.sees_calendar, |on| {
             set(|settings| settings.sees_calendar = on);
@@ -1583,6 +1583,7 @@ fn brief(form: &mut Form, now: &Settings) {
         form.row();
         form.say("Without one it is the city that the clock of this Mac is set to. The weather comes from Open-Meteo.com, which gets the city and a place rounded to about a kilometre, and nothing about you or your mail.", WIDE - 2.0 * LEFT);
     }
+    form.check("Say how your day went when it is over", now.wraps_up, |on| set(|settings| settings.wraps_up = on));
     form.check("Show a small card when a meeting begins", now.meeting_card, |on| set(|settings| settings.meeting_card = on));
     if now.agents {
         form.check("Claude prepares your meetings", now.prepares_meetings, |on| {

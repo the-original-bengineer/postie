@@ -139,7 +139,9 @@ pub fn steps() -> Vec<Step> {
         ("the brief in a storm", || weather::pretend(Air { cloud: 1.0, rain: 0.9, wind: 0.7, thunder: 1.0, ..Air::default() }, 19.0), Here(brief::is_shown), Main),
         ("the brief in a small window", || { weather::pretend(Air { cloud: 0.1, ..Air::default() }, 26.0); with_window(|w| w.window.setContentSize(NSSize::new(960.0, 620.0))); }, Here(brief::is_shown), Main),
         ("the brief in the dark", || { with_window(|w| w.window.setContentSize(NSSize::new(1440.0, 880.0))); theme("dark"); }, Here(brief::is_shown), Main),
-        ("the look in the settings", || { theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Here(other), Front),
+        ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(true); }, Late(|| is_day("That was your day") && brief::told(None).contains("You promised")), Main),
+        ("the end of the day in the dark", || theme("dark"), Here(|| is_day("That was your day")), Main),
+        ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Here(other), Front),
         ("the look before", || { shut(); prefs::choose(|settings| settings.look = "classic".into()); first_of("winter menu"); }, Here(|| !settings::is_sky()), Main),
     ]
 }

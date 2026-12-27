@@ -29,6 +29,19 @@ pub struct Day {
     pub tomorrow: Option<Event>,
     /// Whether any calendar is known here. Without one nobody can say that the day is free.
     pub is_known: bool,
+    /// When the person stops working.
+    pub ends: u32,
+}
+
+/// What the person got done today beside their meetings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Done {
+    /// How many mails they sent, and to whom, each once.
+    pub sent: usize,
+    pub to: Vec<String>,
+    /// The promises that they kept, and how many are still open although they were due.
+    pub kept: Vec<String>,
+    pub open: usize,
 }
 
 pub fn number(n: usize) -> String {
@@ -178,7 +191,7 @@ impl Day {
         // Whole hours, by the hands of the clock.
         let from = when::by_clock(now, when::minute(first) / 60 * 60);
         let till = if last >= tomorrow { tomorrow } else { when::by_clock(now, when::minute(last).div_ceil(60) * 60) };
-        Self { now, from, till: till.max(from + HOUR), all, tomorrow: next, is_known }
+        Self { now, from, till: till.max(from + HOUR), all, tomorrow: next, is_known, ends }
     }
 
     /// The meeting that goes on or comes next as seen from `time`, by its place in `all`.
@@ -189,6 +202,48 @@ impl Day {
     /// The one that the page is about when the sun stands at `time`: the next one, or the first of tomorrow.
     pub fn about(&self, time: u32) -> Option<&Event> {
         self.next(time).map(|n| &self.all[n]).or(self.tomorrow.as_ref())
+    }
+
+    /// Whether work is over for today: the hour has come, and nothing is left in the calendar.
+    pub fn is_over(&self) -> bool {
+        self.ends > 0 && self.now >= self.ends && self.next(self.now).is_none()
+    }
+
+    /// The greeting at the end.
+    pub fn farewell(&self, name: &str) -> String {
+        if name.is_empty() { "That was your day".into() } else { format!("That was your day, {name}") }
+    }
+
+    /// What was in the calendar today: "Sizes, Roadmap and Site visit".
+    pub fn held(&self) -> String {
+        let names: Vec<&str> = self.all.iter().filter(|event| event.end <= self.now + 60).map(|event| if event.title.is_empty() { "No title" } else { event.title.as_str() }).collect();
+        list(&names, NAMED)
+    }
+
+    /// "Three meetings and 14 mails sent. Two mails still wait for your answer. Tomorrow begins at 9:30 am with Maya."
+    pub fn wrapped(&self, done: &Done, waits: &[Waits], total: usize) -> String {
+        let is_meeting = |event: &Event| !people(event).is_empty() || !event.call.is_empty();
+        let held = self.all.len();
+        let kind = match (self.all.iter().all(is_meeting), held) { (true, 1) => "meeting", (true, _) => "meetings", (false, 1) => "event", (false, _) => "events" };
+        let mail = if done.sent == 1 { "mail" } else { "mails" };
+        let did = match (held, done.sent) {
+            (0, 0) => String::new(),
+            (0, sent) => format!("{} {mail} sent.", number(sent)),
+            (_, 0) => format!("{} {kind} today.", number(held)),
+            (_, sent) => format!("{} {kind} and {} {mail} sent.", number(held), number(sent).to_lowercase()),
+        };
+        let owed = match (waits, total, done.open) {
+            ([], _, 0) => "Nothing is left open.".into(),
+            ([], _, 1) => "One promise is still open.".into(),
+            ([], _, open) => format!("{} promises are still open.", number(open)),
+            ([one], 0..=1, _) => format!("{} still waits for your answer.", first(&one.name)),
+            _ => format!("{} mails still wait for your answer.", number(total)),
+        };
+        let tomorrow = self.tomorrow.as_ref().map_or(String::new(), |one| {
+            let names: Vec<String> = people(one).into_iter().map(called).collect();
+            format!("Tomorrow begins at {}{}.", hand(one.start), names.first().map_or(String::new(), |name| format!(" with {}", first(name))))
+        });
+        [did, owed, tomorrow].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")
     }
 
     pub fn hello(&self, name: &str) -> String {
@@ -313,6 +368,18 @@ mod tests {
         let free = Day { is_known: true, ..none };
         assert_eq!(free.words(&[], 0), "Nothing in your calendar today. Nobody waits for an answer.");
         assert_eq!(free.seen(at("12:00")), "The rest of the day is yours.");
+    }
+
+    #[test]
+    fn says_how_the_day_went() {
+        assert!(!day("16:00").is_over() && day("17:30").is_over() && !day("15:10").is_over());
+        assert!(!Day::new(at("17:40"), (9 * 60, 17 * 60 + 30), vec![event("Dinner", "19:00", "20:00", &[])], true).is_over(), "something is still to come");
+        let day = day("18:00");
+        let done = Done { sent: 14, to: vec!["Laura".into()], kept: vec![], open: 0 };
+        assert_eq!(day.wrapped(&done, &waits(&["Maya Lund", "Tom Okafor"]), 7), format!("Three meetings and 14 mails sent. Seven mails still wait for your answer. Tomorrow begins at {} with Maya.", hand(at("09:30"))));
+        let quiet = Day { all: vec![], tomorrow: None, ..day.clone() };
+        assert_eq!((quiet.wrapped(&Done::default(), &[], 0), quiet.wrapped(&Done { sent: 1, open: 1, ..Done::default() }, &[], 0)), ("Nothing is left open.".into(), "One mail sent. One promise is still open.".into()));
+        assert_eq!((day.held(), day.farewell("Ben"), day.farewell("")), ("Sizes, Roadmap and 1 other".into(), "That was your day, Ben".into(), "That was your day".into()));
     }
 
     #[test]

@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use crate::brief::{self, Brief, Fact};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
+use crate::promises;
 use crate::rest::Rest;
 use crate::{App, clock, style};
 
@@ -133,6 +134,8 @@ impl Desk {
             "awaiting_reply" => self.awaiting(given),
             "what_is_open" => self.before(),
             "sort_needs" => self.sort(given),
+            "sent_lately" => self.sent_lately(given),
+            "note_promises" => self.promises(given),
             "free_times" => self.free(given),
             "propose_invite" => self.propose(given),
             "read_meeting" => self.meeting(),
@@ -411,6 +414,38 @@ impl Desk {
         needs::sort(&self.dir, sorted).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.app.sorted();
         Ok(json!({ "done": format!("{count} sorted. The person sees them in the lists Needs You and Follow Up.") }))
+    }
+
+    /// What the person has sent in the last days and no agent has read for promises.
+    fn sent_lately(&self, given: &Map<String, Value>) -> Done<Value> {
+        let index = self.store.load(false).map_err(broken)?;
+        let all = promises::unread(&self.store, &index, &self.dir, when::now(), Self::limit(given)?).map_err(broken)?;
+        Ok(json!({ "mails": all }))
+    }
+
+    /// Notes down what the person has promised in mails that they sent.
+    fn promises(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let all = given(given_, "mails", Value::as_array)?.filter(|all| (1..=100).contains(&all.len())).ok_or("Give between 1 and 100 \"mails\".")?;
+        let mut noted = vec![];
+        for one in all {
+            let one = one.as_object().ok_or("Each of the \"mails\" has a \"mail\" and its \"promises\".")?;
+            let mail = given(one, "mail", number)?.ok_or("One of the \"mails\" has no \"mail\". Nothing was noted.")?;
+            let own = self.conversation(mail)?.into_iter().find(|(own, _)| own.id == mail && own.flags & SENT != 0).ok_or_else(|| format!("{mail} is no mail that the person has sent. Nothing was noted."))?;
+            let mut found = vec![];
+            for promise in given(one, "promises", Value::as_array)?.ok_or("One of the \"mails\" has no \"promises\". Give an empty list where there is none.")?.iter().take(10) {
+                let promise = promise.as_object().ok_or("Each of the \"promises\" has \"words\", and a \"due\" where the mail names a day.")?;
+                let due = match text(promise, "due")? {
+                    "" => None,
+                    typed => Some(when::midnight(clock::read(typed).ok_or("Give \"due\" as a date, such as 2026-12-28.")?, 0)),
+                };
+                found.push((text(promise, "words")?.to_string(), due));
+            }
+            noted.push((mail, own.0.date, found));
+        }
+        let count: usize = noted.iter().map(|one| one.2.len()).sum();
+        promises::found(&self.dir, noted).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.app.sorted();
+        Ok(json!({ "done": format!("{count} noted. The person sees each in their brief on the day it is due.") }))
     }
 
     /// When the person has nothing in their calendar.
