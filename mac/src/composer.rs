@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use agenda::offer;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use engine::compose::{self, File, Letter, Origin, person, prefixed};
@@ -16,6 +17,7 @@ use engine::outbox::Unsent;
 use engine::page::layout::Sizes;
 use engine::page::scene::Scene;
 use engine::people::{People, addresses};
+use engine::ready;
 use engine::rich::{self, Line, List, Look, Piece, Side};
 use engine::when;
 use engine::worker::{Event, NO_ACCOUNT, Paper};
@@ -38,7 +40,7 @@ use crate::editor::{Editor, Format, Given, hex};
 use crate::pages::Page;
 use crate::paper::BASE;
 use crate::touch::{drift, is_still};
-use crate::{pictures, scenes, settings, with_mails, with_window};
+use crate::{pictures, planner, scenes, settings, with_mails, with_window};
 
 /// What to begin with.
 #[derive(Clone, Copy, PartialEq)]
@@ -1695,6 +1697,20 @@ impl Sheet {
         alert.beginSheetModalForWindow_completionHandler(&self.window, Some(&chosen));
     }
 
+    /// Asks over this window which of two things is to happen. The first one is what Return does.
+    fn which(&self, title: &str, text: &str, names: [&str; 2], act: impl Fn(&Self, bool) + 'static) {
+        if crate::measure::on() {
+            return eprintln!("{title}: {text}");
+        }
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str(title));
+        alert.setInformativeText(&NSString::from_str(text));
+        names.iter().for_each(|name| _ = alert.addButtonWithTitle(&NSString::from_str(name)));
+        let marker = self.marker.borrow().clone();
+        let chosen = RcBlock::new(move |button: NSModalResponse| if let Some(sheet) = find(&marker) { act(&sheet, button == NSAlertFirstButtonReturn) });
+        alert.beginSheetModalForWindow_completionHandler(&self.window, Some(&chosen));
+    }
+
     /// Sends the mail now, or at a time. Asks first when something seems to be missing.
     fn send(&self, after: Option<i64>) {
         if self.drafting.borrow().is_some() {
@@ -1720,19 +1736,51 @@ impl Sheet {
             self.tell("Nobody to send it to", "Type at least one address in To, Cc or Bcc.");
             return;
         }
-        let html = self.text.read();
-        let words: String = html.iter().flat_map(|line| &line.pieces).filter_map(|piece| if let Piece::Text(text, _) = piece { Some(text.to_lowercase() + " ") } else { None }).collect();
-        let mut missing = vec![];
-        if self.subject.stringValue().to_string().trim().is_empty() {
-            missing.push("This message has no subject.");
-        }
-        if self.files.borrow().is_empty() && ["attach", "enclosed", "lampir", "anhang", "anbei", "angeh\u{e4}ngt", "pi\u{e8}ce jointe", "ci-joint", "adjunt", "allegat", "bijlage", "em anexo"].iter().any(|word| words.contains(word)) {
-            missing.push("The text speaks of an attachment, but there is none.");
-        }
+        let (missing, gap) = self.missing(&typed.iter().flat_map(|line| addresses(line)).collect::<Vec<_>>());
         if missing.is_empty() {
-            self.leave(after);
-        } else {
-            self.ask("Send this message anyway?", &missing.join(" "), Some(("Send Anyway", Box::new(move |sheet| sheet.leave(after)))));
+            return self.leave(after);
+        }
+        // Return goes back to the text, because whoever sends in a hurry presses it once more without reading.
+        self.which("Look at this before it leaves", &missing.join("\n\n"), ["Go Back", "Send Anyway"], move |sheet, first| if first { sheet.show(gap.as_deref()) } else { sheet.leave(after) });
+    }
+
+    /// What the person should look at before this goes to these people, each in a sentence, and the first gap in their text.
+    fn missing(&self, to: &[(String, String)]) -> (Vec<String>, Option<String>) {
+        let lines = self.text.read();
+        let own = || lines.iter().filter(|line| !line.quote);
+        let has_picture = own().flat_map(|line| &line.pieces).any(|piece| matches!(piece, Piece::Picture(..)));
+        let text: String = own().map(|line| line.pieces.iter().filter_map(|piece| if let Piece::Text(text, _) = piece { Some(text.as_str()) } else { None }).collect::<String>() + "\n").collect();
+        let mut all = vec![];
+        if self.subject.stringValue().to_string().trim().is_empty() {
+            all.push("This message has no subject.".into());
+        }
+        let subject = self.subject.stringValue().to_string();
+        let gaps: Vec<&str> = ready::gaps(&subject).into_iter().chain(ready::gaps(&text)).collect();
+        match &*gaps {
+            [] => {}
+            [one] => all.push(format!("There is still a gap to fill: {one}")),
+            many => all.push(format!("There are still {} gaps to fill: {}{}", many.len(), many[..many.len().min(3)].join(", "), if many.len() > 3 { "\u{2026}" } else { "" })),
+        }
+        if self.files.borrow().is_empty() && !has_picture && ready::speaks_of_file(&text) {
+            all.push("The text speaks of an attachment, but there is none.".into());
+        }
+        let book = planner::book();
+        for (time, event) in offer::clashes(&text, when::now(), &book, to).into_iter().take(3) {
+            let what = if event.title.trim().is_empty() || event.is_veiled { "something else".into() } else { format!("\u{201c}{}\u{201d}", event.title.trim()) };
+            all.push(format!("You are not free on {} at {}: {what} is in your calendar.", when::DAYS[when::weekday(time)], when::at(time)));
+        }
+        (all, ready::gaps(&text).first().map(|gap| (*gap).to_string()))
+    }
+
+    /// Back to the text, with these words in it chosen, so that the next key replaces them.
+    fn show(&self, words: Option<&str>) {
+        self.window.makeFirstResponder(Some(&self.text));
+        if let Some(words) = words {
+            let range = self.text.string().rangeOfString(&NSString::from_str(words));
+            if range.length > 0 {
+                self.text.setSelectedRange(range);
+                self.text.scrollRangeToVisible(range);
+            }
         }
     }
 

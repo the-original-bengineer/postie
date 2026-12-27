@@ -2,7 +2,8 @@
 //! calendar full of times that nobody has offered would be worse than one time that is not held.
 use engine::when;
 
-use crate::said;
+use crate::book::Book;
+use crate::{Event, day, said};
 
 /// One time alone is a plan and no offer, and more than these are the opening hours of a shop.
 const LEAST: usize = 2;
@@ -113,12 +114,9 @@ fn lasts(low: &str) -> Option<u32> {
     words.iter().find_map(|word| word.strip_suffix("min").or(word.strip_suffix("mins")).and_then(|n| n.parse().ok()).filter(|n| (10..=480).contains(n)))
 }
 
-/// The times that are offered in a text written at `now`, each with its end, the first one first. Empty where it is no offer.
-pub fn offered(text: &str, now: u32) -> Vec<(u32, u32)> {
+/// Every time that a text written at `now` names and does not turn down, with its end, the first one first.
+fn named(text: &str, now: u32) -> Vec<(u32, u32)> {
     let low = text.to_lowercase().replace('\u{2019}', "'");
-    if !low.contains('?') && !OFFERS.iter().any(|offer| low.contains(offer)) {
-        return vec![];
-    }
     let usual = lasts(&low).unwrap_or(USUAL);
     let mut all: Vec<(u32, u32)> = parts(text, now).into_iter().filter(|part| !part.is_not).filter_map(|part| {
         let start = when::by_clock(part.day?, part.from?);
@@ -130,7 +128,56 @@ pub fn offered(text: &str, now: u32) -> Vec<(u32, u32)> {
     for n in 1..all.len() {
         all[n - 1].1 = all[n - 1].1.min(all[n].0);
     }
+    all
+}
+
+fn offers(low: &str) -> bool {
+    low.contains('?') || OFFERS.iter().any(|offer| low.contains(offer))
+}
+
+/// The times that are offered in a text written at `now`, each with its end, the first one first. Empty where it is no offer.
+pub fn offered(text: &str, now: u32) -> Vec<(u32, u32)> {
+    if !offers(&text.to_lowercase().replace('\u{2019}', "'")) {
+        return vec![];
+    }
+    let all = named(text, now);
     if (LEAST..=MOST).contains(&all.len()) { all } else { vec![] }
+}
+
+/// The times in a text to these people at which the person is taken already, each with what stands there. A meeting with one of them is what they write about, and so is a time that is held for them. `to` has
+/// the name and the address of each.
+pub fn clashes<'a>(text: &str, now: u32, book: &'a Book, to: &[(String, String)]) -> Vec<(u32, &'a Event)> {
+    let (low, mut times) = (text.to_lowercase().replace('\u{2019}', "'"), offered(text, now));
+    let is_single = times.is_empty();
+    if is_single {
+        // One time alone counts where the very sentence with it asks about it.
+        times = sentences(text).into_iter().filter(|one| offers(&one.to_lowercase().replace('\u{2019}', "'"))).flat_map(|one| named(one, now)).take(MOST).collect();
+    }
+    let firsts: Vec<String> = to.iter().map(|(name, address)| day::first(if name.is_empty() { address.split('@').next().unwrap_or_default() } else { name }).to_lowercase()).filter(|name| !name.is_empty()).collect();
+    let is_theirs = |event: &Event| {
+        let title = event.title.to_lowercase();
+        event.others().any(|guest| to.iter().any(|(_, address)| guest.address.eq_ignore_ascii_case(address))) || title.split(|c: char| !c.is_alphanumeric()).any(|word| firsts.iter().any(|name| name == word))
+            // What the sentence is about stands in the calendar already, as it should.
+            || is_single && title.split(|c: char| !c.is_alphanumeric()).any(|word| word.chars().count() > 3 && low.contains(word))
+    };
+    times.into_iter().filter_map(|(from, till)| Some((from, book.taken(from, till).find(|event| !is_theirs(event))?))).collect()
+}
+
+fn sentences(text: &str) -> Vec<&str> {
+    let mut all = vec![];
+    for line in text.lines() {
+        let mut from = 0;
+        for (at, letter) in line.char_indices().filter(|(_, letter)| matches!(letter, '.' | '!' | '?')) {
+            let end = at + letter.len_utf8();
+            let half = line[..at].ends_with("a.m") || line[..at].ends_with("p.m");
+            if (end == line.len() || line[end..].starts_with(char::is_whitespace)) && !half {
+                all.push(&line[from..end]);
+                from = end;
+            }
+        }
+        all.push(&line[from..]);
+    }
+    all
 }
 
 /// Which of the offered times an answer written at `now` takes, if it surely takes one.
@@ -174,7 +221,7 @@ pub fn picked(text: &str, offered: &[(u32, u32)], now: u32) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clock;
+    use crate::{Answer, Calendar, Guest, clock};
 
     fn at(text: &str) -> u32 {
         clock::read(text).unwrap()
@@ -211,6 +258,29 @@ mod tests {
             "I can't do Tuesday at 10:00 or Wednesday at 14:00. Can you?", "", "Is Tuesday or Wednesday better?",
         ] {
             assert_eq!(times(text), [], "{text}");
+        }
+    }
+
+    #[test]
+    fn says_when_an_offered_time_is_taken() {
+        let calendar = Calendar { account: "ben@x.example".into(), id: "ben@x.example".into(), may_write: true, is_main: true, ..Calendar::default() };
+        let event = |title: &str, start: &str, guest: &str| Event {
+            account: "ben@x.example".into(), calendar: "ben@x.example".into(), id: title.into(), title: title.into(), start: at(start), end: at(start) + 3_600, said: Answer::Yes,
+            guests: (!guest.is_empty()).then(|| Guest { address: guest.into(), ..Guest::default() }).into_iter().collect(), ..Event::default()
+        };
+        let mut book = Book { calendars: vec![calendar.clone()], from: 0, till: u32::MAX, ..Book::default() };
+        book.fill(&calendar, vec![
+            event("Weekly numbers", "2026-12-29T10:30", "cleo@x.example"), event("Tasting", "2026-12-30T14:00", "bram@y.example"), event("Hold for Bram: Times", "2026-12-31T09:30", ""), event("Workshop with the team", "2027-01-01T10:00", "cleo@x.example"),
+        ]);
+        let clash = |text: &str, to: &str, address: &str| clashes(text, now(), &book, &[(to.into(), address.into())]).into_iter().map(|(from, event)| (from, event.title.clone())).collect::<Vec<_>>();
+        let three = "Would Tuesday at 10:00, Wednesday at 14:00 or Thursday at 9:30 suit you?";
+        // What stands there with him, or is held for him, is what this is about.
+        assert_eq!(clash(three, "Bram de Wit", "bram@y.example"), [(at("2026-12-29T10:00"), "Weekly numbers".to_string())]);
+        assert_eq!(clash(three, "Ana", "ana@z.example").len(), 3);
+        // One time alone counts where somebody is asked about it.
+        assert_eq!(clash("Thanks for the plan. Could you do Tuesday at 10:00?", "Bram", "bram@y.example").len(), 1);
+        for text in ["See you on Tuesday at 10:00.", "Could you bring the boxes to the workshop on Friday at 10:00?", "I can't do Tuesday at 10:00. Can you?", "Could you do Tuesday at 15:00?", ""] {
+            assert_eq!(clash(text, "Bram", "bram@y.example"), [], "{text}");
         }
     }
 

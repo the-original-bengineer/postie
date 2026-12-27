@@ -35,6 +35,7 @@ pub mod papers;
 pub mod people;
 pub mod place;
 pub mod query;
+pub mod ready;
 pub mod rhythm;
 pub mod rich;
 pub mod rule;
