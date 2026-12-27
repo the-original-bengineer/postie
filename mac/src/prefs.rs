@@ -1545,6 +1545,12 @@ fn calendar(form: &mut Form, now: &Settings) {
     let names: Vec<String> = halves.iter().map(|minutes| when::at(when::by_clock(when::now(), (*minutes).into()))).collect();
     form.choice("Your day starts at", &names, among(&halves, &now.day_starts), |n| set(|settings| settings.day_starts = n as u16 * 30));
     form.choice("Your day ends at", &names, among(&halves, &now.day_ends), |n| set(|settings| settings.day_ends = n as u16 * 30));
+    form.check("Hold the times that you offer in a mail until one is taken", now.holds_times, |on| {
+        set(|settings| settings.holds_times = on);
+        if on {
+            crate::holds::begin();
+        }
+    });
     let (minutes, names): (Vec<u16>, Vec<String>) = crate::planner::REMINDERS.iter().map(|(minutes, name)| (*minutes, name.to_string())).unzip();
     form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
 }

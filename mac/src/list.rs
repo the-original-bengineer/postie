@@ -17,7 +17,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAutoresizingMaskOptions, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase,
+    NSAnimatablePropertyContainer, NSAutoresizingMaskOptions, NSDragOperation, NSDraggingContext, NSDraggingInfo, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent, NSEventMask, NSEventModifierFlags, NSEventPhase,
     NSColor, NSFont, NSFontWeightSemibold, NSLineBreakMode, NSMenu, NSMenuItem, NSPasteboardItem, NSScrollElasticity, NSScrollView, NSScrollerStyle, NSTextField, NSView, NSViewBoundsDidChangeNotification,
     NSViewFrameDidChangeNotification, NSViewLayerContentsRedrawPolicy, NSWindowOrderingMode,
 };
@@ -81,8 +81,16 @@ const QUICK: [f64; 4] = [144.0, 109.0, 74.0, 39.0];
 /// Between the edges of the list and the coloured ground of a chosen row, and where the words start.
 const EDGE: f64 = 8.0;
 const TEXT: f64 = 70.0;
+/// So near to the right edge of the window mail has to come for the day to open.
+const NEAR: f64 = 70.0;
 /// What a row carries while it is dragged.
 pub const DRAG: &str = "local.bengineer.mailwoot.conversations";
+
+/// The conversations that somebody drags, by a mail of each.
+pub fn dragged(info: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Vec<u32>> {
+    let named = info.draggingPasteboard().stringForType(&NSString::from_str(DRAG))?.to_string();
+    Some(named.split(',').filter_map(|mail| mail.parse().ok()).collect::<Vec<_>>()).filter(|mails| !mails.is_empty())
+}
 
 thread_local! {
     /// The keys go to the list, so that its chosen row stands out more than when they go elsewhere.
@@ -783,6 +791,15 @@ define_class!(
         fn drags_as(&self, _session: &NSDraggingSession, context: NSDraggingContext) -> NSDragOperation {
             // Conversations mean nothing to other programs.
             if context == NSDraggingContext::WithinApplication { NSDragOperation::Move } else { NSDragOperation::None }
+        }
+
+        /// Near the right edge of the window the day of the person comes, so that the mail can be dropped on an hour of it.
+        #[unsafe(method(draggingSession:movedToPoint:))]
+        fn drag_moved(&self, _session: &NSDraggingSession, at: NSPoint) {
+            let near = self.window().is_some_and(|window| { let area = window.frame(); at.x > area.origin.x + area.size.width - NEAR && at.x < area.origin.x + area.size.width + NEAR });
+            if near && crate::side::open() != Some(crate::side::Side::Day) && crate::week::is_connected() && !crate::is_covered() {
+                crate::side::set(Some(crate::side::Side::Day));
+            }
         }
 
         #[unsafe(method(keyDown:))]

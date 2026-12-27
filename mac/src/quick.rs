@@ -7,7 +7,8 @@ use engine::face::place;
 use engine::when;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSControlStateValueOn, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSControlStateValueOn, NSMenu, NSMenuItem, NSView};
+use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
 use crate::{brief, card, composer, header, paper, plan, planner, week, with_mails};
@@ -128,6 +129,14 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
             }
         }
     }
+    if let Some((offer, others, name)) = crate::holds::beside(event) {
+        menu.line();
+        if others > 0 {
+            let one = own();
+            menu.add(&format!("{name} Takes This One"), "checkmark.circle", move || crate::holds::choose(&one));
+        }
+        menu.add(&if others > 0 { format!("Free All {} Times", others + 1) } else { "Free This Time".into() }, "calendar.badge.minus", move || crate::holds::free_all(offer, "The times are free again"));
+    }
     let people = others(event);
     if !people.is_empty() {
         menu.line();
@@ -179,6 +188,21 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
         menu.line();
         let one = own();
         menu.add(if event.is_mine { "Delete\u{2026}" } else { "Remove\u{2026}" }, "trash", move || card::remove(&one));
+    }
+    menu.menu
+}
+
+/// For mail that was dropped on an hour: time to work on it, which only the person sees, or an invite to those who are on it, which opens first.
+pub fn dropped(mtm: MainThreadMarker, wish: Wish, at: (CGRect, Retained<NSView>)) -> Retained<NSMenu> {
+    let menu = Menu::new(mtm);
+    let own = Wish { guests: vec![], ..wish.clone() };
+    menu.add(&format!("Block {} \u{2013} {} for This", when::at(wish.start), when::at(wish.end)), "calendar.badge.clock", move || if let Some(wish) = plan::housed(own.clone()) { planner::note(wish) });
+    let names: Vec<String> = wish.guests.iter().flat_map(|one| engine::people::addresses(one)).map(|(name, address)| day::first(if name.is_empty() { &address } else { &name }).to_string()).collect();
+    if !names.is_empty() {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        // What stands in the note is for the person alone.
+        let wish = Wish { about: String::new(), meets: true, ..wish };
+        menu.add(&format!("Invite {}\u{2026}", day::list(&names, 2)), "person.badge.plus", move || plan::begin_at(wish.clone(), (at.0, &at.1)));
     }
     menu.menu
 }

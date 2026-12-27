@@ -346,6 +346,20 @@ pub fn invite() {
     begin(Wish { account: address, title, guests, meets: true, ..Wish::default() });
 }
 
+/// What conversations would be in the calendar: called like the first of them, with everybody who is on it.
+pub fn of_mails(mails: &[u32], start: u32, end: u32) -> Option<Wish> {
+    let mut about = None;
+    with_mails(|all| about = mails.first().and_then(|mail| all.about(*mail)));
+    let (account, _, date, origin, _) = about?;
+    let (guests, title) = guests(&origin);
+    let mut address = String::new();
+    with_mails(|all| if let Some(own) = all.accounts.borrow().iter().find(|own| own.id == account) { address = own.address.clone() });
+    let from = addresses(&origin.from).into_iter().next().map(|(name, address)| if name.is_empty() { address } else { name }).unwrap_or_default();
+    let title = if title.is_empty() { format!("Mail from {from}") } else { title };
+    let title = match mails.len() { 1 => title, count => format!("{title} and {} more", count - 1) };
+    Some(Wish { account: address, title, guests, start, end, about: format!("Mail from {from}, {}", when::on_which_day(date, when::now())), ..Wish::default() })
+}
+
 /// An agent has filled this in. In words for the agent why nothing opens.
 pub fn propose(wish: Wish) -> Result<(), String> {
     if !planner::book().calendars.iter().any(|one| one.may_write) {

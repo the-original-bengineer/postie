@@ -189,6 +189,8 @@ pub struct Settings {
     pub day_ends: u16,
     /// The brief comes back when the day is over and says how it went, and on which day it did so last.
     pub wraps_up: bool,
+    /// Times that the person offers in a mail are blocked until one is taken.
+    pub holds_times: bool,
     pub wrapped: u32,
     /// The day of the person stands beside their mail.
     pub my_day: bool,
@@ -304,6 +306,7 @@ impl Default for Settings {
             day_starts: 9 * 60,
             day_ends: 17 * 60 + 30,
             wraps_up: true,
+            holds_times: true,
             wrapped: 0,
             my_day: false,
             calendar_days: 7,

@@ -3,8 +3,9 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAccessibility, NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSColor, NSEvent, NSView};
+use objc2_app_kit::{NSAccessibility, NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSColor, NSDragOperation, NSDraggingInfo, NSEvent, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 
@@ -21,6 +22,8 @@ const EDGE: f64 = 10.0;
 /// Between the track and the knob in it.
 const AIR: f64 = 3.0;
 const ROUND: f64 = 10.0;
+/// So long mail is held over the calendar before that opens, in milliseconds.
+const HOLD: u64 = 450;
 const SIDES: [&str; 2] = ["Mail", "Calendar"];
 
 #[derive(Default)]
@@ -32,6 +35,9 @@ pub struct State {
     on: Cell<bool>,
     /// The knob goes with the pointer: how far from its left edge it was taken, and whether it has moved.
     held: Cell<Option<(f64, bool)>>,
+    /// Mail is held over the calendar, and how often that began, so that an old wait changes nothing.
+    is_over: Cell<bool>,
+    waits: Cell<u32>,
 }
 
 define_class!(
@@ -121,6 +127,24 @@ define_class!(
             } else if let Some(side) = pressed {
                 choose(side == 1);
             }
+        }
+
+        /// Whoever holds mail over the calendar for a moment gets there with it.
+        #[unsafe(method(draggingEntered:))]
+        fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.wait(info)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn drag_moved(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.wait(info)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn drag_left(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().waits.set(self.ivars().waits.get() + 1);
+            self.ivars().is_over.set(false);
+            self.over(None);
         }
 
         #[unsafe(method_id(accessibilityChildren))]
@@ -253,6 +277,7 @@ pub fn new(mtm: MainThreadMarker, wide: f64) -> Retained<Switch> {
     this.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewMaxYMargin);
     this.setAccessibilityLabel(Some(&NSString::from_str("Mail or Calendar")));
     Touch::watch(&this, false);
+    this.registerForDraggedTypes(&NSArray::from_retained_slice(&[NSString::from_str(crate::list::DRAG)]));
     let knob = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, 10.0, 10.0));
     knob.setWantsLayer(true);
     // SAFETY: as above.
@@ -296,6 +321,24 @@ impl Switch {
             let to = self.spot().origin;
             glide(0.24, move || knob.animator().setFrameOrigin(to), || {});
         }
+    }
+
+    /// Mail is held over one of the sides. The other one opens after a moment, as folders do.
+    fn wait(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        let state = self.ivars();
+        let is_over = !state.on.get() && week::is_connected() && self.side(self.convertPoint_fromView(info.draggingLocation(), None).x) == Some(1);
+        if state.is_over.replace(is_over) != is_over {
+            self.over(is_over.then_some(1));
+            let wait = state.waits.get() + 1;
+            state.waits.set(wait);
+            if is_over {
+                crate::later(HOLD, move || with_switch(|switch| if switch.ivars().is_over.get() && switch.ivars().waits.get() == wait {
+                    switch.ivars().is_over.set(false);
+                    week::open();
+                }));
+            }
+        }
+        NSDragOperation::None
     }
 
     fn x(&self, event: &NSEvent) -> f64 {

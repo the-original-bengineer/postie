@@ -252,6 +252,7 @@ fn heard(tell: Tell) {
             BUSY.set(on);
             crate::week::renew();
         }
+        Tell::Held(offer, events) => crate::holds::held(offer, &events),
         Tell::Done(words) => match UNDO.take() {
             Some(undo) => toast::show(&words, Some(("Undo", Box::new(move || take_back(&undo)))), 10.0),
             None => toast::show(&words, None, 5.0),
@@ -277,10 +278,23 @@ fn heard(tell: Tell) {
     }
 }
 
+/// A name for something new that Google knows it by when the same is asked twice.
+pub fn name() -> String {
+    random::<16>().unwrap_or([7; 16]).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Saves what the person has planned. Whoever is invited hears of it from Google.
 pub fn save(wish: Wish) {
-    let random = random::<16>().unwrap_or([7; 16]).iter().map(|byte| format!("{byte:02x}")).collect();
-    ask(Ask::Save { wish: Box::new(wish), random });
+    ask(Ask::Save { wish: Box::new(wish), random: name() });
+}
+
+/// Takes events without guests out of the calendar at once, and says this when Google has done so too.
+pub fn free(events: Vec<Event>, words: Option<String>) {
+    let mut ahead = (*book()).clone();
+    ahead.events.retain(|one| !events.iter().any(|gone| is_same(one, gone)));
+    BOOK.set(Arc::new(ahead));
+    crate::week::renew();
+    ask(Ask::Free { events, words });
 }
 
 /// Puts something without guests into the calendar, which one press takes out again.
@@ -390,6 +404,7 @@ fn tick() {
     crate::week::tick();
     crate::brief::tick();
     crate::meeting::tick();
+    crate::holds::look();
     crate::later(30_000, tick);
 }
 

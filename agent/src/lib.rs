@@ -19,6 +19,7 @@ pub mod codex;
 pub mod desk;
 pub mod door;
 pub mod free;
+pub mod holds;
 pub mod morning;
 pub mod needs;
 pub mod promises;

@@ -12,7 +12,7 @@ test: changes_only_drafts_of_its_own
 
 # Respect a draft after the user takes over
 
-Reviewed: 8ffb41c89b2f4ba4
+Reviewed: 93ed9e21412012a4
 Sources: `agent/src/desk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ The same Message-ID can survive a user edit. Treating it as continuing permissio
 
 ## Verification
 
-Run `cargo test --locked -p agent changes_only_drafts_of_its_own`. The [regression](../../../agent/tests/whole.rs#L328-L359) checks an allowed rewrite, an open draft, an intervening human edit and an unrelated draft.
+Run `cargo test --locked -p agent changes_only_drafts_of_its_own`. The [regression](../../../agent/tests/whole.rs#L329-L360) checks an allowed rewrite, an open draft, an intervening human edit and an unrelated draft.

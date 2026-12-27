@@ -29,6 +29,7 @@ mod foot;
 mod forms;
 mod glass;
 mod header;
+mod holds;
 mod icons;
 mod import;
 mod inside;
@@ -835,6 +836,7 @@ fn take_answer(wait: Duration) -> bool {
             badge(counts.iter().sum());
             // New mail also says more about who is known.
             with_mails(|mails| _ = mails.known());
+            holds::look();
             with_window(|w| {
                 w.places.count(counts);
                 w.settle();

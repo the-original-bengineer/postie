@@ -5,14 +5,15 @@ use std::rc::Rc;
 use agenda::grid::{self, Bar, Block};
 use agenda::work::Ask;
 use agenda::{Answer, Event, Wish};
+use dispatch2::{DispatchQueue, MainThreadBound};
 use engine::place::Folder;
 use engine::when;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSCursor, NSEvent, NSMenu, NSScrollView, NSScrollerStyle, NSView, NSViewController};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSMenu, NSScrollView, NSScrollerStyle, NSView, NSViewController};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 
 use crate::button::{Button, Style};
 use crate::draw::{Pen, Theme, account, rect, rgb, rgba, themed};
@@ -182,6 +183,8 @@ struct Pull {
 
 /// The lower edge of an event, by which it is pulled longer or shorter, is so high.
 const EDGE: f64 = 7.0;
+/// Mail that is dropped on an hour takes so many minutes there at first.
+const DROPPED: u32 = 30;
 
 #[derive(Default)]
 pub struct GridState {
@@ -285,6 +288,28 @@ define_class!(
             }
         }
 
+        /// Mail from the list can be dropped on an hour.
+        #[unsafe(method(draggingEntered:))]
+        fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.hover(info)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn drag_moved(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.hover(info)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn drag_left(&self, _info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().making.set(None);
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn dropped(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            self.land(info)
+        }
+
         /// Over the lower edge of an event that can be moved the pointer says that it can be pulled.
         #[unsafe(method(resetCursorRects))]
         fn cursors(&self) {
@@ -342,6 +367,14 @@ pub fn choose(title: &str) {
         if let Some(n) = found {
             grid.press(n);
         }
+    });
+}
+
+/// Trial only: mail is held over an hour, or not any more.
+pub fn hold(on: bool) {
+    with_board(|board| if let Some(grid) = board.ivars().grid.get() {
+        grid.ivars().making.set(on.then_some((1, 17 * 60 + 30, 18 * 60)));
+        grid.setNeedsDisplay(true);
     });
 }
 
@@ -597,6 +630,11 @@ pub fn ground(pen: &Pen, t: &Theme, event: &Event, hex: u32, area: CGRect, over:
     pen.round(area, 5.0, &t.white);
     let strong = if over { 0.08 } else { 0.0 } + if t.dark { 0.30 } else { 0.18 };
     match event.said {
+        // It only keeps the time free, so it looks like something that is still open.
+        _ if crate::holds::is_hold(event) => {
+            pen.round(area, 5.0, &rgba(hex, strong * 0.4));
+            pen.border(area, 5.0, &rgba(hex, 0.7));
+        }
         Answer::Open | Answer::No if !event.is_mine && !event.is_veiled => pen.border(area, 5.0, &rgba(hex, if event.said == Answer::No { 0.35 } else { 0.9 })),
         _ => pen.round(area, 5.0, &rgba(hex, if event.is_veiled || event.said == Answer::Maybe { strong * 0.6 } else { strong })),
     }
@@ -851,6 +889,7 @@ impl Grid {
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(GridState::default())), initWithFrame: rect(0.0, 0.0, wide, HOURS)] };
         this.setWantsLayer(true);
         Touch::watch(&this, false);
+        this.registerForDraggedTypes(&NSArray::from_retained_slice(&[NSString::from_str(crate::list::DRAG)]));
         this
     }
 
@@ -941,6 +980,42 @@ impl Grid {
         }
     }
 
+    /// Where the mail under the hand would stand.
+    fn hover(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        let place = crate::list::dragged(info).filter(|_| is_connected()).and_then(|_| self.moment(info.draggingLocation())).map(|(day, minute)| {
+            let from = (minute / 15 * 15).min(1440 - DROPPED);
+            (day, from, from + DROPPED)
+        });
+        if self.ivars().making.replace(place) != place {
+            self.setNeedsDisplay(true);
+        }
+        if place.is_some() { NSDragOperation::Move } else { NSDragOperation::None }
+    }
+
+    /// The hand has let go of mail here. It has to be back before a menu can come.
+    fn land(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+        let (Some(mails), Some(place)) = (crate::list::dragged(info), self.ivars().making.get()) else { return false };
+        let this = MainThreadBound::new(self.retain(), self.mtm());
+        DispatchQueue::main().exec_async(move || if let Some(mtm) = MainThreadMarker::new() { this.get(mtm).offer(&mails, place) });
+        true
+    }
+
+    /// Mail was dropped here. Its place stays marked until the person has chosen what becomes of it.
+    fn offer(&self, mails: &[u32], (day, from, till): (usize, u32, u32)) {
+        self.ivars().making.set(Some((day, from, till)));
+        self.setNeedsDisplay(true);
+        let midnight = self.ivars().seen.borrow().days.get(day).copied();
+        let wish = midnight.and_then(|midnight| plan::of_mails(mails, when::by_clock(midnight, from), when::by_clock(midnight, till)));
+        if let Some(wish) = wish {
+            let column = self.column();
+            let area = rect(GUTTER + day as f64 * column, f64::from(from) / 60.0 * HOUR, column, f64::from(till - from) / 60.0 * HOUR);
+            let menu = quick::dropped(self.mtm(), wish, (area, self.retain().into_super()));
+            menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(area.origin.x + 12.0, area.origin.y + area.size.height + 4.0), Some(self));
+        }
+        self.ivars().making.set(None);
+        self.setNeedsDisplay(true);
+    }
+
     fn column(&self) -> f64 {
         (self.bounds().size.width - GUTTER) / self.ivars().seen.borrow().blocks.len().max(1) as f64
     }
@@ -976,7 +1051,11 @@ impl Grid {
 
     /// The day and the minute under the pointer.
     fn time(&self, event: &NSEvent) -> Option<(usize, u32)> {
-        let at = self.convertPoint_fromView(event.locationInWindow(), None);
+        self.moment(event.locationInWindow())
+    }
+
+    fn moment(&self, at: NSPoint) -> Option<(usize, u32)> {
+        let at = self.convertPoint_fromView(at, None);
         let last = self.ivars().seen.borrow().blocks.len().max(1) - 1;
         (at.x >= GUTTER).then(|| ((((at.x - GUTTER) / self.column()) as usize).min(last), (at.y / HOUR * 60.0).clamp(0.0, 1439.0) as u32))
     }

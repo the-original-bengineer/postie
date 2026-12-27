@@ -10,6 +10,7 @@ pub mod clock;
 pub mod day;
 pub mod grid;
 pub mod line;
+pub mod offer;
 pub mod said;
 pub mod sky;
 pub mod staff;

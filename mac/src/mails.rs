@@ -40,6 +40,7 @@ use engine::worker::{Around, Doing, Event, Tell, Worker};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
+use agent::holds::{self, News};
 use agent::needs::{self, Needs};
 use agent::promises::{Promise, Promises};
 use agent::rest::Rest;
@@ -80,6 +81,8 @@ pub enum Ask {
     Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
     /// What the person has promised and not kept, and what they sent since this moment.
     Work(u32, Box<dyn FnOnce(Vec<Promise>, usize, Vec<String>) + Send>),
+    /// Times that were offered in a mail or taken by an answer since the last look.
+    Offers(Box<dyn FnOnce(Vec<News>) + Send>),
     /// The companies that the person works with.
     Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
     /// Which files have these words, in the conversations of these mails.
@@ -717,6 +720,11 @@ impl Mails {
         self.send(Ask::Work(since, Box::new(give)));
     }
 
+    /// Times that were offered in a mail or taken by an answer since the last look.
+    pub fn offers(&self, give: impl FnOnce(Vec<News>) + Send + 'static) {
+        self.send(Ask::Offers(Box::new(give)));
+    }
+
     /// The companies that the person works with, the closest first.
     pub fn clients(&self, give: impl FnOnce(Arc<Vec<Firm>>) + Send + 'static) {
         self.send(Ask::Clients(Box::new(give)));
@@ -1285,6 +1293,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     }
                     give(open, count, to);
                 }
+                // Where that cannot be looked up or written down, nothing is held, and nothing else suffers from it.
+                Ask::Offers(give) => give(holds::look(&store, &index, dir, when::now()).unwrap_or_default()),
                 Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {

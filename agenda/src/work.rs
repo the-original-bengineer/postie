@@ -32,6 +32,10 @@ pub enum Ask {
     Drop { account: String, address: String },
     Save { wish: Box<Wish>, random: String },
     Remove { event: Box<Event>, all: bool },
+    /// Puts these times into the calendar without a word for each, for an offer with this number, and says at the end what came of it.
+    Hold { offer: u32, wishes: Vec<Option<(Wish, String)>> },
+    /// Takes these out again without a word for each, and then says this, if there is anything to say.
+    Free { events: Vec<Event>, words: Option<String> },
     Answer { event: Box<Event>, said: Answer, all: bool },
     /// The person has answered the mail that invites to this. The host hears it from there.
     Mailed { account: String, uid: String, said: Answer },
@@ -49,6 +53,8 @@ pub enum Tell {
     Busy(bool),
     /// This was done, in words for the person.
     Done(String),
+    /// For each time of an offer what stands in the calendar now, or nothing where that did not work.
+    Held(u32, Vec<Option<Event>>),
     /// The key of an address, to be kept or with nothing in it to be thrown away. Says whether that went well.
     Key(String, String),
     /// Something did not work: in words, and whether the person was waiting for it.
@@ -196,6 +202,30 @@ impl<T: Fn(Tell)> Work<T> {
                     (self.tell)(Tell::Unsaved(Box::new(wish), trouble.to_string()));
                 }
             },
+            Ask::Hold { offer, wishes } => {
+                let mut held = vec![];
+                for one in wishes {
+                    let event = one.and_then(|(wish, random)| self.line.save(&wish, &random).ok());
+                    event.iter().for_each(|event| self.book.put(event.clone()));
+                    held.push(event);
+                }
+                self.kept();
+                (self.tell)(Tell::Held(offer, held));
+            }
+            Ask::Free { events, words } => {
+                let mut trouble = None;
+                for event in events {
+                    match self.line.remove(&event, false) {
+                        Ok(()) => self.book.events.retain(|one| (&one.account, &one.calendar, &one.id) != (&event.account, &event.calendar, &event.id)),
+                        Err(why) => trouble = Some(why),
+                    }
+                }
+                self.kept();
+                match trouble {
+                    Some(trouble) => self.trouble(&trouble, true),
+                    None => words.into_iter().for_each(|words| (self.tell)(Tell::Done(words))),
+                }
+            }
             Ask::Remove { event, all } => match self.line.remove(&event, all) {
                 Ok(()) => {
                     let gone = |one: &Event| (&one.account, &one.calendar) == (&event.account, &event.calendar) && (one.id == event.id || all && !event.series.is_empty() && one.series == event.series);

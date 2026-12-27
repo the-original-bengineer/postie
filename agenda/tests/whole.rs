@@ -176,6 +176,7 @@ impl Trial {
             Tell::Book(_) | Tell::Busy(_) | Tell::Staff(_, None) => return,
             Tell::Staff(staff, Some(account)) => format!("staff {account} {}", staff.of(&account).map_or(0, |list| list.mates.len())),
             Tell::Done(words) => words,
+            Tell::Held(offer, events) => format!("held {offer}: {}", events.iter().map(|event| event.as_ref().map_or("-", |event| &event.title)).collect::<Vec<_>>().join(", ")),
             Tell::Key(account, key) => format!("key {account} {key}"),
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
             Tell::Unsaved(wish, why) => format!("unsaved {} at {} {why}", wish.title, wish.start),
@@ -312,6 +313,28 @@ fn invites_changes_and_cancels() {
     trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Gym".into(), guests: vec![], meets: false, repeats: Repeat::Workdays, ..wish }), random: "r".into() });
     assert_eq!(trial.told(), ["Added to your calendar"]);
     assert!(trial.asked().iter().any(|one| one.2["recurrence"] == json!(["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"])));
+}
+
+#[test]
+fn holds_several_times_and_frees_them() {
+    let mut trial = Trial::new("holds");
+    trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);
+    trial.connect();
+    trial.told();
+    let start = when::midnight(when::now(), -2) + 36_000;
+    let wish = |n: u32| Wish { account: ME.into(), calendar: ME.into(), title: format!("Hold {n}"), start: start + n * 7_200, end: start + n * 7_200 + 3_600, ..Wish::default() };
+    trial.work.do_it(Ask::Hold { offer: 7, wishes: vec![Some((wish(0), "a".into())), None, Some((wish(2), "c".into()))] });
+    assert_eq!(trial.told(), ["held 7: Hold 0, -, Hold 2"], "one word for all of them");
+    // Nobody but the person hears of these.
+    assert!(trial.asked().iter().filter(|one| one.0 == "Post").all(|one| one.2["attendees"].is_null() && one.2["conferenceData"].is_null()));
+    let (one, two) = (trial.event("Hold 0"), trial.event("Hold 2"));
+    trial.work.do_it(Ask::Free { events: vec![one], words: None });
+    assert!(trial.told().is_empty() && trial.work.book.events.len() == 1);
+    trial.work.do_it(Ask::Free { events: vec![two], words: Some("The times are free again".into()) });
+    assert_eq!((trial.told(), trial.work.book.events.len()), (vec!["The times are free again".to_string()], 0));
+    trial.cloud.lock().unwrap().is_away = true;
+    trial.work.do_it(Ask::Hold { offer: 8, wishes: vec![Some((wish(0), "d".into()))] });
+    assert_eq!(trial.told(), ["held 8: -"]);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, clear, client, mates, planner, quick, stead, week};
+use crate::{card, clear, client, mates, plan, planner, quick, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -70,6 +70,9 @@ fn calendar() {
             events.push(Event { is_veiled: true, ..event("Busy", at(day, 13, 0), 90, JOAO.1, Answer::Yes, &[]) });
         }
     }
+    // Three times that were offered to Bram, and wait for his answer.
+    let hold = |day: i32, hour: u32, minute: u32| Event { is_mine: true, ..event("Hold for Bram: Times for the tasting", at(day, hour, minute), 60, ANA, Answer::Yes, &[]) };
+    events.extend([hold(monday + 1, 16, 0), hold(monday + 2, 10, 0), hold(monday + 4, 9, 30)]);
     events.sort_by_key(|one| one.start);
     let mut book = Book { calendars, events, from: at(-30, 0, 0), till: at(60, 0, 0), ..Book::default() };
     book.colleagues.push((ANA.into(), JOAO.1.into()));
@@ -104,6 +107,14 @@ fn offers(title: &str) -> String {
     menu.itemArray().to_vec().iter().map(|item| item.title().to_string()).collect::<Vec<_>>().join(" | ")
 }
 
+/// What mail that is dropped on an hour can become.
+fn dropped() -> String {
+    let mtm = MainThreadMarker::new().expect("steps run on the main thread");
+    let wish = plan::of_mails(&mails(), at(1, 10, 0), at(1, 10, 30));
+    let menu = wish.map(|wish| quick::dropped(mtm, wish, (crate::draw::rect(0.0, 0.0, 1.0, 1.0), NSView::new(mtm))));
+    menu.map(|menu| menu.itemArray().to_vec().iter().map(|item| item.title().to_string()).collect::<Vec<_>>().join(" | ")).unwrap_or_default()
+}
+
 fn mail() {
     with_window(|w| { w.header.search(""); w.places.choose(START); });
 }
@@ -126,10 +137,11 @@ pub fn steps() -> Vec<Step> {
         ("one client", || client::open("chenandmoss.example"), Late(|| stead::is(stead::What::Client) && client::has_files()), Main),
         ("the client in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),
-        ("an event", || week::choose("Cover"), Here(card::is_open), Cards),
+        ("mail over an hour", || week::hold(true), Here(week::is_shown), Main),
+        ("an event", || { week::hold(false); week::choose("Cover"); }, Here(card::is_open), Cards),
         ("its guests", || card::choose("6 of"), Here(card::is_open), Cards),
         ("an invitation without an answer", || { card::close(); week::choose("Paper"); }, Here(card::is_open), Cards),
-        ("right clicks", || { card::close(); println!("on an event: {}\non an hour: {}", offers("Cover"), offers("nothing")); }, Here(|| offers("Cover").contains("Not Going") && offers("nothing").contains("New Event at 20:00")), Nothing),
+        ("right clicks", || { card::close(); println!("on an event: {}\non an hour: {}\nfor mail on an hour: {}", offers("Cover"), offers("nothing"), dropped()); }, Here(|| offers("Cover").contains("Not Going") && offers("nothing").contains("New Event at 20:00")), Nothing),
         ("colleagues", mates::open, Here(|| mates::told(None) > 1), Cards),
         ("everybody at the company", || { company(); mates::arrived(); }, Here(|| mates::told(None) > 11), Cards),
         ("one of them", || _ = mates::told(Some("des")), Here(|| mates::told(None) == 3), Cards),

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use agent::claude::{self, Question, Said, SignIn, Stop};
 use agent::codex;
+use agent::holds::{self, News};
 use agent::needs::{self, Group, Needs};
 use agent::promises::{self, Promise, Promises};
 use agent::free::Calendar;
@@ -516,6 +517,47 @@ fn remembers_what_was_promised() {
     for wrong in [json!([]), json!([{ "mail": theirs, "promises": [] }]), json!([{ "mail": all[0].mail }]), json!([{ "mail": all[0].mail, "promises": [{ "words": "x", "due": "soon" }] }])] {
         assert!(trial.call("note_promises", json!({ "mails": wrong })).is_err());
     }
+}
+
+#[test]
+fn holds_what_was_offered_until_one_is_taken() {
+    let trial = Trial::of("holds", 0);
+    let me = trial.app.store.lock().unwrap().accounts().unwrap()[0].address.clone();
+    let write = |thread: u64, ago: u32, own: bool, body: &str| {
+        let mut store = trial.app.store.lock().unwrap();
+        let (me, other) = (format!("Ana Reyes <{me}>"), "Bram de Wit <bram@cafedewit.example>".to_string());
+        let mail = Mail { id: 0, account: 0, thread, date: when::now() - ago, flags: if own { SENT } else { INBOX }, labels: vec![] };
+        let head = Head { from: if own { me.clone() } else { other.clone() }, to: if own { other } else { me }, subject: "Re: Tasting".into(), preview: String::new(), files: String::new() };
+        store.add(&mut vec![New { gmail: 90_000 + thread * 100_000 + u64::from(ago) + u64::from(own) * 50_000, history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some(body.into()) }]).unwrap();
+    };
+    let look = || {
+        let store = trial.app.store.lock().unwrap();
+        holds::look(&store, &store.load(false).unwrap(), &trial.app.dir, when::now()).unwrap()
+    };
+    let offer = "<p>Would tomorrow at 10:00, tomorrow at 14:00 or tomorrow at 16:30 suit you?</p>";
+    // What was offered before the person had this is not held.
+    write(1, 7_200, true, offer);
+    assert!(look().is_empty());
+    let since = when::now();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    write(2, 0, true, offer);
+    write(3, 0, true, "<p>See you tomorrow at 10:00.</p>");
+    let news = look();
+    let [News::Offered(hold)] = &news[..] else { panic!("{news:?}") };
+    assert!(hold.date >= since && hold.to.0 == "Bram de Wit" && hold.title == "Tasting" && hold.account == me);
+    let day = when::midnight(when::now(), -1);
+    assert_eq!(hold.times.iter().map(|time| time.0).collect::<Vec<_>>(), [600, 840, 990].map(|minutes| when::by_clock(day, minutes)));
+    assert!(look().is_empty(), "each is told once");
+    holds::put(&trial.app.dir, hold.mail, vec![("main".into(), "a".into()), ("main".into(), "b".into()), ("main".into(), "c".into())]).unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    write(2, 0, false, "<p>14:00 is perfect, thank you!</p>");
+    let news = look();
+    let [News::Picked(hold, n)] = &news[..] else { panic!("{news:?}") };
+    assert_eq!((*n, &*hold.events[*n].1), (1, "b"));
+    assert!(look().is_empty() && holds::open(&trial.app.dir).len() == 1);
+    holds::end(&trial.app.dir, hold.mail).unwrap();
+    assert!(holds::open(&trial.app.dir).is_empty());
 }
 
 #[test]
