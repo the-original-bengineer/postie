@@ -19,7 +19,7 @@ use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::mails::Told;
 use crate::stead::{self, What};
-use crate::{card, claude, composer, faces, grouped, icons, missed, panes, plan, planner, settings, toast, week, with_mails, with_window};
+use crate::{card, claude, composer, faces, grouped, icons, missed, panes, papers, plan, planner, settings, toast, week, with_mails, with_window};
 
 const SIDE: f64 = 28.0;
 const WIDEST: f64 = 680.0;
@@ -168,13 +168,13 @@ pub fn fill(page: &Page) {
     page.end(end + 24.0);
 }
 
-fn text(form: &Form, area: CGRect, words: &str, paint: impl Fn(&Pen, &Theme, CGRect, &str) + 'static) {
+pub fn text(form: &Form, area: CGRect, words: &str, paint: impl Fn(&Pen, &Theme, CGRect, &str) + 'static) {
     form.known(words, area);
     let words = words.to_string();
     form.paint(area, move |pen, t, area| paint(pen, t, area, &words));
 }
 
-fn grey(form: &Form, area: CGRect, words: &str) {
+pub fn grey(form: &Form, area: CGRect, words: &str) {
     text(form, area, words, |pen, t, area, words| _ = pen.text(&t.note, &t.grey, words, area.origin.x, area.origin.y, area.size.height, area.size.width));
 }
 
@@ -183,7 +183,7 @@ fn centre(pen: &Pen, font: &Font, color: &CGColor, words: &str, area: CGRect) {
 }
 
 /// The logo of a company, or its first letter.
-fn logo(form: &Form, firm: &Firm, area: CGRect) {
+pub fn logo(form: &Form, firm: &Firm, area: CGRect) {
     let (address, name) = (firm.people.first().map(|one| one.address.clone()).unwrap_or_default(), firm.name.clone());
     form.paint(area, move |pen, t, area| match faces::firm(&address) {
         Some(face) => pen.face(&face, area, &t.line),
@@ -195,7 +195,7 @@ fn logo(form: &Form, firm: &Firm, area: CGRect) {
     });
 }
 
-fn plural(n: usize, one: &str) -> String {
+pub fn plural(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{} {one}s", grouped(n as u64)) }
 }
 
@@ -450,7 +450,11 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
             form.hit(rect(x, y, room, LINE), 12.0, move || later(move || claude::go_to(mail)));
             y += LINE;
         }
-        y += 24.0;
+        let (words, place) = ("Show all files, by version", firm.place.clone());
+        let area = rect(x + 6.0, y + 6.0, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
+        text(form, area, words, |pen, t, area, words| _ = pen.text(&t.side, &t.accent, words, area.origin.x + 8.0, area.origin.y, 26.0, area.size.width));
+        form.hit(area, 8.0, move || { let place = place.clone(); later(move || papers::open(&place)) });
+        y += 56.0;
     }
 
     let words = if renames { "Keep This Name" } else { "Rename" };

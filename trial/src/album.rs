@@ -180,6 +180,20 @@ pub fn server(now: i64, more: bool) -> Server {
         mails.push((7 * DAY, 0, "files".into(), CLIENT.to_vec(), Letter { files: vec![file("Text for the catalog.pdf", &cover)], ..plain(laura, 0, "The text for the catalog", "<p>Hi Ana,</p><p>all texts are in this file. The prices are the ones for spring.</p><p>Laura</p>") }, String::new()));
         mails.push((3 * DAY + 5 * HOUR, 0, "boxes".into(), READ.to_vec(), Letter { from: laura.into(), to: "Tomas Lindqvist <tomas@chenandmoss.example>".into(), cc: ANA[0].into(), subject: "Boxes for the fair".into(), html: "<p>Tomas, can you count the boxes before Friday?</p><p>Laura</p>".into(), ..Letter::default() }, String::new()));
         mails.push((4 * DAY, 0, "covers".into(), SENT.to_vec(), Letter { from: ANA[0].into(), to: laura.into(), subject: "Cover, second version".into(), files: vec![file("Cover, second version.pdf", &cover)], html: "<p>Hi Laura,</p><p>here is the cover with the wider title.</p><p>Ana</p>".into(), ..Letter::default() }, String::new()));
+        // Documents that went back and forth some weeks ago, some of them more than once.
+        let (priya, jonas) = ("Priya Raghunathan <priya@casaoliva.example>", "Jonas Weber <jonas@weber-messebau.example>");
+        let papers: [(i64, bool, &str, &[&str], &str); 7] = [
+            (48, false, laura, &["Print agreement v1.docx"], "The print agreement"), (46, true, laura, &["Print agreement v2.docx"], "The print agreement, with my changes"),
+            (41, false, laura, &["Print agreement signed.pdf"], "The print agreement, signed"), (38, true, laura, &["Winter menu deck.pptx"], "Ideas for the winter menu"),
+            (33, false, laura, &["Winter menu deck v2.pptx", "Paper prices.xlsx"], "The ideas with our notes"), (36, false, priya, &["Label budget.xlsx", "Label contract.pdf"], "What the labels cost"),
+            (29, false, jonas, &["Stand contract.pdf", "Stand plan.pdf", "Fair handbook.pdf"], "Unterlagen f\u{fc}r die Messe"),
+        ];
+        for (days, is_own, with, names, subject) in papers {
+            let files = names.iter().map(|name| file(name, &page(&[name.rsplit_once('.').map_or(name, |one| one.0), "", subject]))).collect();
+            let letter = Letter { files, subject: subject.into(), html: "<p>Hello,</p><p>here it is.</p>".into(), ..Letter::default() };
+            let (labels, letter) = if is_own { (SENT.to_vec(), Letter { from: ANA[0].into(), to: with.into(), ..letter }) } else { (READ.to_vec(), Letter { from: with.into(), to: ANA[0].into(), ..letter }) };
+            mails.push((days * DAY, 0, format!("paper{days}"), labels, letter, String::new()));
+        }
     }
 
     mails.push((48, 1, "letter".into(), READ.to_vec(), plain("The Sunday Table <letter@sundaytable.example>", 1, "Four things to cook before the year is over", &letter()), one_click("easy")));
@@ -259,7 +273,7 @@ mod tests {
         let server = server(1_800_000_000_000, false);
         let more = super::server(1_800_000_000_000, true);
         let count = |server: &Server| server.accounts.iter().map(|account| account.gmail.told()["mails"].as_array().unwrap().len()).sum::<usize>();
-        assert_eq!(count(&more), count(&server) + MORE.len() + 3);
+        assert_eq!(count(&more), count(&server) + MORE.len() + 10);
         let all: Vec<String> = server.accounts.iter().flat_map(|account| account.gmail.told()["mails"].as_array().unwrap().clone()).map(|mail| mail["subject"].as_str().unwrap().to_string()).collect();
         let words = ["Thursday's call", "Four things", "winter menu", "Harbor Bank", "Messestand", "front door", "Invitation", "Forty more", "olive oil", "limited", "bank details", "sow in January", "marina", "Notes from Monday"];
         for words in words {

@@ -69,11 +69,23 @@ Choose one, and the page shows:
 - **Open between you**: what waits for you from Needs You, and what you wait for from Follow Up.
 - **Meetings**: the next three and the last one, from the calendars that you see here.
 - **People**: who is there, the closest first. A click starts a mail to them.
-- **Files**: what went back and forth lately, without pictures from signatures.
+- **Files**: what went back and forth lately, without pictures from signatures. All of it is on the page [Files](#files).
 
 **Gone quiet.** The app learns how often each client writes, on your Mac and without an agent. When somebody is silent for much longer than they usually are, the brief says so, such as *Nothing from them in 3 weeks. You normally talk weekly.*, and so does their page. **Write** opens a mail to them, and **Not now** keeps it quiet for a month. It says nothing about a client with whom you had a meeting in the last days or have one soon, about one who writes too seldom to be missed, and it does not count the days around New Year.
 
 The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off, and **Rename** gives it the name that you use. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
+
+## Files
+
+`G` then `P`, or **Files** in the sidebar. Every contract, deck, PDF, document and spreadsheet that went back and forth, by client, with the closest client first. It is put together on your Mac from the names of the files, without an agent, and nothing is fetched before you open it.
+
+- **Versions.** *Print agreement v1*, *Print agreement v2* and *Print agreement signed* are one document, with the newest on top. **3 versions** unfolds the older ones. A file that somebody only passed on once more is no new version. Invoices, receipts, minutes and the like stand each for itself.
+- **Look.** Press a file to see it at once. The envelope beside it shows the mail that it came with.
+- **Kinds.** The buttons at the top show only contracts, decks, PDFs, documents or sheets.
+- **Find.** Words in the search look through names, senders and clients on the page, and the list beside it looks inside the files as well. `with:chenandmoss.example` shows one client, and so does **Show all files, by version** on their page.
+- Whoever is no client stands under **Everyone else**. What came with newsletters is left out, and so are files between you and your own colleagues, unless a client was on the mail.
+
+After you add an account, the names of files in old mail come last, so the page fills up while the app gets your mail.
 
 ## How you write
 

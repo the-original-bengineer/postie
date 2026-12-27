@@ -8,7 +8,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, claude, clear, client, mates, missed, plan, planner, quick, stead, week};
+use crate::{card, claude, clear, client, mates, missed, papers, plan, planner, quick, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -166,6 +166,10 @@ pub fn steps() -> Vec<Step> {
         ("one client", || client::open("chenandmoss.example"), Late(|| stead::is(stead::What::Client) && client::has_files()), Main),
         ("the client in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("clients who are quiet", || { theme("light"); with_window(|w| w.header.search("")); missed::pretend(&[("casaoliva.example", 23, 6.0), ("weber-messebau.example", 41, 12.0)]); }, Late(|| stead::is(stead::What::Client) && !missed::all().is_empty()), Main),
+        ("all files", || { with_window(|w| w.places.choose(Place { account: None, folder: Folder::Files })); }, Late(|| stead::is(stead::What::Files) && papers::told().1 > 1), Main),
+        ("the versions of a contract", || stead::choose("3 versions"), Late(|| stead::is(stead::What::Files)), Main),
+        ("only contracts in the dark", || { stead::choose("Contracts"); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("files with one client", || { theme("light"); stead::choose("All"); papers::open("chenandmoss.example"); }, Late(|| stead::is(stead::What::Files) && client::chosen().is_some()), Main),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),
         ("mail over an hour", || week::hold(true), Here(week::is_shown), Main),
         ("an event", || { week::hold(false); week::choose("Cover"); }, Here(card::is_open), Cards),

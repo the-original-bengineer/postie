@@ -1,5 +1,5 @@
-//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), what can leave Needs You (`clear`) or the page of a client (`client`). The last
-//! two are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width.
+//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), what can leave Needs You (`clear`) the page of a client (`client`) or all files (`papers`). The last
+//! three are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width.
 use std::cell::{Cell, OnceCell, RefCell};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -11,12 +11,13 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::draw::{Pen, themed};
 use crate::forms::Page;
-use crate::{Window, clear, client, panes, subs, with_window};
+use crate::{Window, clear, client, panes, papers, subs, with_window};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Clear,
     Client,
+    Files,
 }
 
 #[derive(Default)]
@@ -94,6 +95,7 @@ fn wanted(w: &Window) -> Option<What> {
         _ if !w.reader.is_free() => None,
         Folder::Needs => (w.header.typed().trim().is_empty() && (!over || ASKED.get()) && clear::has_words()).then_some(What::Clear),
         Folder::Clients => client::is_wanted().then_some(What::Client),
+        Folder::Files => papers::is_wanted().then_some(What::Files),
         _ => None,
     }
 }
@@ -123,19 +125,23 @@ pub fn settle() {
         match folder {
             Folder::Needs => clear::want(),
             Folder::Clients => client::want(),
+            Folder::Files => papers::want(),
             _ => {}
         }
         now = Some((wanted(w), w.reader.scroll.clone()));
     });
     let Some((what, under)) = now else { return };
     if NOW.with_borrow(|now| now.as_ref().map(|now| now.0)) == what {
-        if what == Some(What::Client) && OF.with_borrow(|of| *of != client::chosen()) {
+        let mut typed = None;
+        with_window(|w| typed = Some(w.header.typed()));
+        if what == Some(What::Client) && OF.with_borrow(|of| *of != client::chosen()) || what == Some(What::Files) && OF.with_borrow(|of| *of != typed) {
             lay();
             NOW.with_borrow(Clone::clone).and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())).inspect(|page| _ = page.scrollPoint(NSPoint::new(0.0, 0.0)));
         }
         return;
     }
     if let Some((_, old)) = NOW.take() {
+        old.ivars().scroll.get().inspect(|(_, page)| page.halt());
         old.removeFromSuperview();
         // A button on it may be at work right now.
         let old = MainThreadBound::new(old, under.mtm());
@@ -168,6 +174,10 @@ fn lay() {
             OF.set(client::chosen());
             client::fill(page);
         }
+        What::Files => {
+            with_window(|w| OF.set(Some(w.header.typed())));
+            papers::fill(page);
+        }
     }
     page.scrollPoint(NSPoint::new(0.0, at));
     page.setNeedsDisplay(true);
@@ -178,6 +188,15 @@ pub fn renew() {
     DispatchQueue::main().exec_async(|| {
         settle();
         lay();
+    });
+}
+
+/// The same after a press on the page, and what stands somewhere else now goes there.
+pub fn glide() {
+    // The button that asks for it is still at work.
+    DispatchQueue::main().exec_async(|| {
+        let page = NOW.with_borrow(|now| now.as_ref().and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())));
+        page.inspect(|page| page.glide(lay));
     });
 }
 

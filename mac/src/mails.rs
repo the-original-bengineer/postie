@@ -1294,6 +1294,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
     let (mut is_left, mut owed, mut grown) = (false, false, Instant::now());
     // The words of the search that is open, and the mails whose files are still to be looked through for them.
     let mut citing: (Vec<String>, VecDeque<u32>) = Default::default();
+    // All documents, and what was known when they were put together.
+    let mut shelves: Option<((usize, usize, Vec<String>), Arc<Vec<Shelf>>)> = None;
     let events = gmail.as_ref().map(|gmail| gmail.events.clone()).ok_or("the engine starts once")?;
     loop {
         let next = if is_left || !citing.1.is_empty() {
@@ -1366,7 +1368,15 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Quiet(give) => give(clients.quiet(&store, &index, when::now())?),
                 Ask::Papers(give) => {
                     let firms = clients.all(&store, &index, when::now())?;
-                    give(Arc::new(papers::all(&store, &firms)?));
+                    // New mail, a mail that was thrown away and another word of the person about a client all change one of these.
+                    let now = (index.len(), index.place(&Folder::Files.filter(None, 0)).len(), firms.iter().map(|firm| firm.place.clone()).collect::<Vec<_>>());
+                    let is_old = shelves.as_ref().is_none_or(|(then, _)| *then != now);
+                    if is_old {
+                        shelves = Some((now, Arc::new(papers::all(&store, &firms)?)));
+                    }
+                    if let Some((_, all)) = &shelves {
+                        give(all.clone());
+                    }
                 }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {
