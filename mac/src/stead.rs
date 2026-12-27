@@ -114,6 +114,8 @@ pub fn clear_out() {
 /// Brings what belongs here, or takes it away, after the place, the open mail or what is picked became another one.
 pub fn settle() {
     subs::settle();
+    // The panel says something about the open mail, and that is looked up once the window has it.
+    DispatchQueue::main().exec_async(crate::claude::turned);
     let mut now = None;
     with_window(|w| {
         let folder = w.place().folder;

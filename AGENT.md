@@ -32,6 +32,14 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - It is off until you turn it on. While it is on, any program that runs as you on this Mac can use the same way in.
 - **What the agent reads goes to the company that runs it.** With Claude that is Anthropic, and with ChatGPT it is OpenAI.
 
+## The panel
+
+`Shift+Cmd+K`. Before you ask anything it says what matters now, each on a card with a button: a meeting that begins soon, answers that are ready, the first of those who wait, a client who has gone quiet and a promise that is due. While a mail is open it says something about that one instead, with **Say yes**, **Say no** and **Offer other times**. All of it is worked out on your Mac, and Claude reads nothing before you press a button or ask.
+
+- **The line in the box** says what Claude sees when you ask now: the open mail, or your mail.
+- **The star** says what goes on. It turns while Claude reads, breathes with small stars around it while Claude thinks, and three of them follow each other while Claude writes. If you have chosen less motion in the settings of macOS, it stands still.
+- **A draft** comes back as a card. **Open and send** opens it in a window where you send it yourself. **Shorter** and **Warmer** have Claude write the same draft again.
+
 ## Needs You
 
 `G` then `N`. It lists what came into your Inbox in the last 30 days where somebody else wrote last and asks something of you: a question, a wish, or an invitation that you have not answered. This much needs no agent and nothing leaves your Mac. It leaves out newsletters, senders that take no answers, invitations that are cancelled, answered or over, notices and receipts, mail where you only got a copy and nobody names you, thank-yous, updates that ask nothing, and letters from strangers to many. In doubt a conversation is in the list.
@@ -62,6 +70,8 @@ Choose one, and the page shows:
 - **Meetings**: the next three and the last one, from the calendars that you see here.
 - **People**: who is there, the closest first. A click starts a mail to them.
 - **Files**: what went back and forth lately, without pictures from signatures.
+
+**Gone quiet.** The app learns how often each client writes, on your Mac and without an agent. When somebody is silent for much longer than they usually are, the brief says so, such as *Nothing from them in 3 weeks. You normally talk weekly.*, and so does their page. **Write** opens a mail to them, and **Not now** keeps it quiet for a month. It says nothing about a client with whom you had a meeting in the last days or have one soon, about one who writes too seldom to be missed, and it does not count the days around New Year.
 
 The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off, and **Rename** gives it the name that you use. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
 
@@ -103,6 +113,7 @@ Press `B`, the sun beside the search field, or **View, Your Brief**. It greets y
 - **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, General, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.
 - **The meeting** shows the newest mail with its people, which of them waits for you, and its notes. The names in blue open the mail. **Join call** is there from an hour before.
 - **Waiting for you** are the first four of Needs You, those who are in your next meeting before the others. **Reply** opens an answer, and **See draft** unfolds one that is written already.
+- **Gone quiet** has up to two clients who usually write far more often. See [Clients](#clients).
 - **You promised** has what you said you would do by today, such as *I'll send you the last page by Friday*. It is found in your sent mail of the last 30 days, on your Mac. Press the ring when it is done, or **Tomorrow** to put it off: the row goes, and nothing else on the page moves. A promise without a day comes up after two days, a late one stays for two weeks, and one goes by itself when you send a file or write that it is done in the same conversation. If the morning sort is on, Claude reads what you sent as well and corrects this list.
 - **Continue in Claude** opens the Claude app, or your browser, with a question about the meeting that you can change and send. It holds the names of the people and what the brief says about the meeting.
 

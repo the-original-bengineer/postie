@@ -5,7 +5,7 @@ use std::hash::Hasher as _;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use engine::changes::Action;
 use engine::compose::{self, Letter, Origin, is_address, person, prefixed};
@@ -643,6 +643,9 @@ impl Desk {
         let first = all.len().saturating_sub(DRAFTS);
         let all = all.split_off(first);
         learn(&self.dir, &all);
+        let mut latest = LATEST.lock().unwrap_or_else(PoisonError::into_inner);
+        *latest = (latest.0 + 1, marker.into());
+        drop(latest);
         let _ = std::fs::write(self.dir.join("agent-drafts.json"), Value::from(all).to_string());
     }
 
@@ -775,6 +778,13 @@ impl Desk {
 fn drafts(dir: &Path) -> Vec<Value> {
     let text = std::fs::read(dir.join("agent-drafts.json")).unwrap_or_default();
     serde_json::from_slice::<Vec<Value>>(&text).unwrap_or_default()
+}
+
+/// How many drafts agents have written or changed since the app is open, and the marker of the last one.
+static LATEST: Mutex<(u64, String)> = Mutex::new((0, String::new()));
+
+pub fn latest() -> (u64, String) {
+    LATEST.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 type Written = Arc<HashSet<String>>;

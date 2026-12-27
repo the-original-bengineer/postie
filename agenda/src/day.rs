@@ -152,7 +152,7 @@ pub fn tidy(text: &str) -> String {
 }
 
 /// How long it is until then.
-fn until(now: u32, then: u32) -> String {
+pub fn until(now: u32, then: u32) -> String {
     match (then.saturating_sub(now) + 30) / 60 {
         0 => "now".into(),
         1 => "in a minute".into(),

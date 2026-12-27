@@ -19,7 +19,7 @@ use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::mails::Told;
 use crate::stead::{self, What};
-use crate::{card, claude, composer, faces, grouped, icons, panes, plan, planner, settings, toast, week, with_mails, with_window};
+use crate::{card, claude, composer, faces, grouped, icons, missed, panes, plan, planner, settings, toast, week, with_mails, with_window};
 
 const SIDE: f64 = 28.0;
 const WIDEST: f64 = 680.0;
@@ -36,6 +36,8 @@ const MOST: usize = 80;
 /// Between them and the person, and between the person and them.
 const YOURS: u32 = 0xe8_8a_1c;
 const THEIRS: u32 = 0x3f_7f_e8;
+/// Nobody has heard from them.
+const QUIET: u32 = 0x8a_55_d8;
 
 #[derive(Default)]
 struct State {
@@ -113,6 +115,7 @@ pub fn want() {
             }
         }));
     });
+    missed::want();
     let Some(place) = chosen() else { return };
     with_mails(|mails| mails.look(&firms::search(&place), None, move |found| DispatchQueue::main().exec_async(move || {
         let found_set: HashSet<u32> = found.iter().copied().collect();
@@ -134,12 +137,12 @@ fn in_order(all: &[Firm]) -> Vec<Firm> {
     all
 }
 
-fn named(firm: &Firm) -> Firm {
+pub fn named(firm: &Firm) -> Firm {
     let own = settings::with(|settings| settings.client_names.get(&firm.place).cloned()).filter(|name| !name.trim().is_empty());
     Firm { name: own.unwrap_or_else(|| firm.name.clone()), ..firm.clone() }
 }
 
-fn is_with(event: &Event, place: &str) -> bool {
+pub fn is_with(event: &Event, place: &str) -> bool {
     event.others().any(|guest| firms::place(&guest.address).as_deref() == Some(place)) || firms::place(&event.host).as_deref() == Some(place)
 }
 
@@ -221,6 +224,7 @@ fn everybody(form: &Form, x: f64, room: f64) -> f64 {
         }
         about.push(format!("Last mail {}", when::in_list(firm.last, when::now())));
         let about = about.join(" \u{b7} ");
+        let quiet = missed::of(&firm.place);
         form.paint(rect(x, y, room, CARD), |pen, t, area| pen.round(area, 14.0, &t.field));
         logo(form, firm, rect(x + 14.0, y + (CARD - 38.0) / 2.0, 38.0, 38.0));
         let mut end = x + room - 34.0;
@@ -228,6 +232,9 @@ fn everybody(form: &Form, x: f64, room: f64) -> f64 {
             if n > 0 {
                 end = pill(form, end, y + CARD / 2.0, &format!("{n} {words}"), color) - 6.0;
             }
+        }
+        if let Some(silence) = quiet {
+            end = pill(form, end, y + CARD / 2.0, &format!("Quiet for {}", silence.long()), QUIET) - 6.0;
         }
         let left = x + 66.0;
         text(form, rect(left, y + 12.0, end - left - 8.0, 20.0), &firm.name, move |pen, t, area, words| {
@@ -343,6 +350,17 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
     );
     button(form, at, y, |i| &i.spark, "Ask Claude", move || claude::ask_about(about.clone()));
     y += BUTTON + 26.0;
+
+    if let Some(silence) = missed::of(&firm.place) {
+        let words = missed::words(&silence);
+        let high = 22.0 + 18.0 * themed(|t| Pen::lines(&t.note, &words, room - 54.0)).min(2) as f64;
+        text(form, rect(x, y, room, high), &words, |pen, t, area, words| {
+            pen.round(area, 14.0, &rgba(QUIET, if t.dark { 0.22 } else { 0.1 }));
+            pen.icon(&t.icons.waits, area.origin.x + 16.0, area.origin.y + 13.0, 15.0, &rgb(if t.dark { 0xcd_b4_ff } else { QUIET }));
+            pen.paragraph(&t.note, &t.text, words, area.origin.x + 42.0, area.origin.y + 11.0, 18.0, area.size.width - 54.0, 2);
+        });
+        y += high + 22.0;
+    }
 
     // What is open, with whoever waits for the person first.
     let mut open: Vec<(bool, Told)> = vec![];
@@ -507,6 +525,11 @@ pub fn faced() {
 /// Trial only: whether the files of the client on the page are there.
 pub fn has_files() -> bool {
     STATE.with_borrow(|state| !state.files.is_empty())
+}
+
+pub fn with_all(f: impl FnOnce(&[Firm])) {
+    let all = STATE.with_borrow(|state| state.all.clone());
+    f(&all);
 }
 
 /// Trial only: how many clients there are.

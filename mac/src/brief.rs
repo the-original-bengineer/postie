@@ -23,7 +23,7 @@ use objc2_app_kit::{
     NSVisualEffectView, NSWorkspace,
 };
 use objc2_core_foundation::{CGPoint, CGRect};
-use objc2_core_graphics::{CGContext, CGPath};
+use objc2_core_graphics::{CGColorSpace, CGContext, CGGradient, CGGradientDrawingOptions, CGLineJoin, CGPath};
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CADisplayLink, CAGradientLayer, CALayer};
 
@@ -36,7 +36,7 @@ use crate::mails::{Last, Place, START, Told};
 use crate::marks::{self, About, Is};
 use crate::sky::{Heaven, SUN, Shape, changed, colour, glint, radial};
 use crate::touch::{come, fade, is_still, slide};
-use crate::{Window, claude, glass, meeting, planner, settings, toast, weather, week, with_mails, with_window};
+use crate::{Window, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
 
 /// Around the words on the sky, and around the sheet of glass.
 const LEFT: f64 = 40.0;
@@ -65,6 +65,8 @@ const NEAR: u32 = 900;
 const ROWS: usize = 4;
 /// And so many promises.
 const PROMISED: usize = 4;
+/// So many clients who have gone quiet. More at once would be a list and no news.
+const MISSED: usize = 2;
 /// Claude prepares the next meeting so long before it, also when nobody looks.
 const AHEAD: u32 = 45 * 60;
 
@@ -528,6 +530,13 @@ pub fn prepared() {
     meeting::prepared();
 }
 
+/// Other clients are quiet now.
+pub fn missed() {
+    if is_shown() {
+        with_board(Board::glide);
+    }
+}
+
 pub fn dress() {
     if is_shown() {
         with_board(|board| {
@@ -641,8 +650,13 @@ fn own_name() -> String {
     day::first(&name).to_string()
 }
 
+/// "Good evening, Ana".
+pub fn hello() -> String {
+    Day { now: when::now(), ..Day::default() }.hello(&own_name())
+}
+
 /// "8:42 am" today, and the day before that.
-fn said_at(date: u32) -> String {
+pub fn said_at(date: u32) -> String {
     let now = when::now();
     if date >= when::midnight(now, 0) { hand(date) } else if date >= when::midnight(now, 1) { "yesterday".into() } else { when::in_list(date, now) }
 }
@@ -1172,6 +1186,7 @@ impl Board {
         with_mails(|mails| mails.owed(move |needs, waits| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
             with_board(|board| board.owed(&needs, &waits));
         })));
+        missed::want();
         with_mails(|mails| mails.work(when::midnight(new.now, 0), move |promises, sent, to| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
             with_board(|board| board.worked(promises, sent, to));
         })));
@@ -1335,12 +1350,8 @@ impl Board {
                     pen.disc(rect(x - 1.0, y - 1.0, 2.0, 2.0), &ink(if sky.is_pale { 0.55 } else { 0.46 }));
                 }
             }
-            let walked = way.line(0.0, share);
-            for (thick, much) in [(12.0, 0.12), (8.0, 0.16), (3.5, 1.0)] {
-                for (n, two) in walked.windows(2).enumerate() {
-                    stroke(pen, two, thick, sky.sun, much * (n + 1) as f64 / walked.len() as f64);
-                }
-            }
+            // The dark side of the moon lets the sky through, so the line ends at its edge. The sun covers it.
+            trail(pen, &way.line(0.0, share), sky.sun, (sky.moon > 0.0).then_some(crate::sky::DISC));
             let (picked, stops) = (day.next(time), self.stops());
             let ends = [(way.from, way.left - 6.0, false), (way.till, way.left + way.wide + 10.0, true)];
             for (hour, x, right) in ends {
@@ -1485,6 +1496,7 @@ impl Board {
         let second = if y { second } else { rect(second.origin.x, end + 34.0, second.size.width, 0.0) };
         let last = self.waiting(&lines, second.origin.x, second.origin.y, second.size.width);
         let last = self.promised(&lines, &day, second.origin.x, last, second.size.width);
+        let last = self.missed(&lines, second.origin.x, last, second.size.width);
         page.part("");
         if y {
             let (color, much) = lines.look.line;
@@ -1771,6 +1783,43 @@ impl Board {
         y
     }
 
+    /// Clients who usually write far more often, each with a way to write to them and one to hear no more of it for now.
+    fn missed(&self, lines: &Lines, x: f64, y: f64, wide: f64) -> f64 {
+        let (look, page, all) = (lines.look, lines.form.page, missed::all());
+        if all.is_empty() {
+            return y;
+        }
+        let mut y = y + 26.0;
+        page.part("missed");
+        lines.text(|f| &f.head, look.ink, "Gone quiet", x, y, 30.0, wide);
+        y += 34.0;
+        for (firm, silence) in all.iter().take(MISSED) {
+            page.part(&format!("missed {}", firm.place));
+            let to = firm.people.first().map(|one| one.address.clone()).unwrap_or_default();
+            let (letter, colors) = engine::names::picture(&firm.name, &to);
+            let long = with_fonts(|f| f.date.width("Write")).ceil() + 30.0;
+            let (left, room) = (x + 51.0, wide - 51.0 - long - 14.0);
+            let words = missed::words(silence);
+            let count = with_fonts(|f| Pen::lines(&f.plain, &words, room)).min(2);
+            let high = 32.0 + 19.0 * count as f64;
+            let place = firm.place.clone();
+            lines.form.hit(rect(x - 8.0, y + 4.0, wide - long, high + 4.0), 12.0, move || {
+                let place = place.clone();
+                DispatchQueue::main().exec_async(move || { close(); client::open(&place); });
+            });
+            lines.face(&letter, &to, None, colors, rect(x, y + 12.0, 38.0, 38.0));
+            lines.text(|f| &f.stop, look.ink, &firm.name, left, y + 11.0, 20.0, room);
+            lines.paragraph(|f| &f.plain, look.grey, &words, left, y + 31.0, 19.0, room, 2);
+            lines.button(|f| &f.date, "Write", x + wide - long, y + 14.0, 34.0, 15.0, false, move || composer::write_for("", &to, "", ""));
+            let place = firm.place.clone();
+            y += high + 2.0;
+            lines.link("Not now", left, y, move || missed::put_off(&place));
+            y += 32.0;
+            lines.rule(x, y, wide);
+        }
+        y
+    }
+
     /// The end of the day: what got done, and how tomorrow begins.
     fn wrap(&self, lines: &Lines, day: &Day, x: f64, y: f64, wide: f64) -> f64 {
         let (look, done, sun) = (lines.look, self.ivars().done.borrow().clone(), self.ivars().sky.get().sun);
@@ -1875,14 +1924,33 @@ fn dots(way: &Way) -> Vec<(f64, f64)> {
     (0..=count).map(|n| way.point(n as f64 / count.max(1) as f64)).collect()
 }
 
-fn stroke(pen: &Pen, two: &[(f64, f64)], thick: f64, color: u32, much: f64) {
-    let to = Some(&*pen.0);
-    CGContext::set_stroke_color_with_color(to, Some(&rgba(color, much)));
-    CGContext::set_line_width(to, thick);
-    CGContext::begin_path(to);
-    CGContext::move_to_point(to, two[0].0, two[0].1);
-    CGContext::add_line_to_point(to, two[1].0, two[1].1);
-    CGContext::stroke_path(to);
+/// A line of light that grows out of nothing, with a softer one around it. It leaves out a disc of this size at its end.
+fn trail(pen: &Pen, line: &[(f64, f64)], color: u32, without: Option<f64>) {
+    let ([first, .., last], to) = (line, Some(&*pen.0)) else { return };
+    let [red, green, blue] = [16, 8, 0].map(|shift| f64::from(color >> shift & 255) / 255.0);
+    let Some(space) = CGColorSpace::new_device_rgb() else { return };
+    CGContext::save_g_state(to);
+    if let Some(size) = without {
+        CGContext::add_rect(to, CGContext::clip_bounding_box(to));
+        CGContext::add_ellipse_in_rect(to, rect(last.0 - size, last.1 - size, 2.0 * size, 2.0 * size));
+        CGContext::eo_clip(to);
+    }
+    for (thick, much) in [(12.0, 0.12), (8.0, 0.16), (3.5, 1.0)] {
+        // SAFETY: two colours with four parts each; a null pointer spreads them evenly.
+        let Some(gradient) = (unsafe { CGGradient::with_color_components(Some(&space), [red, green, blue, 0.0, red, green, blue, much].as_ptr(), std::ptr::null(), 2) }) else { continue };
+        CGContext::save_g_state(to);
+        CGContext::begin_path(to);
+        CGContext::move_to_point(to, first.0, first.1);
+        line[1..].iter().for_each(|(x, y)| CGContext::add_line_to_point(to, *x, *y));
+        CGContext::set_line_width(to, thick);
+        CGContext::set_line_join(to, CGLineJoin::Round);
+        // In one piece, or a seam would show wherever two pieces meet.
+        CGContext::replace_path_with_stroked_path(to);
+        CGContext::clip(to);
+        CGContext::draw_linear_gradient(to, Some(&gradient), CGPoint::new(first.0, 0.0), CGPoint::new(last.0, 0.0), CGGradientDrawingOptions(3));
+        CGContext::restore_g_state(to);
+    }
+    CGContext::restore_g_state(to);
 }
 
 /// Shows a conversation where the list is.

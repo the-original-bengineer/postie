@@ -313,6 +313,11 @@ impl Store {
         self.0.prepare_cached("SELECT marker FROM outbox JOIN mails USING (account) WHERE mails.id = ? AND mail = gmail AND marker != ''")?.query_row([mail], |row| row.get(0)).optional()
     }
 
+    /// The draft of the mail in the outbox with this marker.
+    pub fn marked(&self, marker: &str) -> Result<Option<u32>> {
+        self.0.prepare_cached("SELECT mails.id FROM outbox JOIN mails USING (account) WHERE marker = ? AND mail = gmail AND marker != ''")?.query_row([marker], |row| row.get(0)).optional()
+    }
+
     /// When the mail of this draft leaves, in seconds since 1970, and whether it should have left and does not get any further.
     pub fn fate(&self, mail: u32) -> (Option<u32>, bool) {
         self.0.prepare_cached("SELECT CASE WHEN step IN (0, 1, 2) THEN after / 1000 END, step = 4 FROM outbox JOIN mails USING (account) WHERE mails.id = ? AND mail = gmail AND wish = 0")

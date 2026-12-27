@@ -10,7 +10,7 @@ entity: engine/src/store.rs
 
 # A message and its list row
 
-Reviewed: f0c98d67a4065ace
+Reviewed: fc79d9b102bf1d11
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.

@@ -26,9 +26,10 @@ pub enum Who {
     Helper,
     /// Something that did not work.
     Trouble,
-    /// What it does right now, or that it was stopped.
-    Doing,
+    /// It was stopped.
     Stopped,
+    /// A draft that it has written, by its marker. The panel lays a card over the room that is kept for it.
+    Card,
 }
 
 define_class!(
@@ -52,7 +53,7 @@ define_class!(
         #[unsafe(method(drawBackgroundWithFrame:inView:characterRange:layoutManager:))]
         fn draw(&self, frame: NSRect, _view: &AnyObject, _range: NSRange, _layout: &AnyObject) {
             if let Some(pen) = Pen::current() {
-                themed(|t| pen.round(frame, 14.0, &t.selected));
+                themed(|t| pen.round(frame, 16.0, &t.accent));
             }
         }
     }
@@ -99,7 +100,7 @@ fn paragraph(before: f64) -> Retained<NSMutableParagraphStyle> {
 }
 
 /// An empty line that is so high. A bubble has no air of its own around it.
-fn gap(text: &NSMutableAttributedString, high: f64) {
+pub fn gap(text: &NSMutableAttributedString, high: f64) {
     let style = NSMutableParagraphStyle::new();
     style.setMinimumLineHeight(high);
     style.setMaximumLineHeight(high);
@@ -147,7 +148,7 @@ pub fn write(text: &NSMutableAttributedString, who: Who, words: &str, is_first: 
             let style = NSMutableParagraphStyle::new();
             style.setLineSpacing(2.0);
             style.setTextBlocks(&NSArray::from_slice(&[&**Asked::new((wide + 2.0 * ENDS + 2.0).ceil())]));
-            add(text, &format!("{words}\n"), &NSFont::systemFontOfSize(size), &plain, &style, None);
+            add(text, &format!("{words}\n"), &NSFont::systemFontOfSize(size), &NSColor::whiteColor(), &style, None);
             gap(text, 10.0);
         }
         Who::Helper => for (n, block) in answer::read(words).iter().enumerate() {
@@ -171,6 +172,7 @@ pub fn write(text: &NSMutableAttributedString, who: Who, words: &str, is_first: 
             add(text, "\n", &NSFont::systemFontOfSize(size), &plain, &style, None);
         },
         Who::Trouble => add(text, &format!("{words}\n"), &NSFont::systemFontOfSize(size), &NSColor::systemRedColor(), &paragraph(6.0), None),
-        Who::Doing | Who::Stopped => add(text, &format!("{words}\n"), &NSFont::systemFontOfSize(size), &grey, &paragraph(6.0), None),
+        Who::Card => {}
+        Who::Stopped => add(text, &format!("{words}\n"), &NSFont::systemFontOfSize(size), &grey, &paragraph(6.0), None),
     }
 }

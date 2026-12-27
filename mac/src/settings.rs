@@ -112,6 +112,8 @@ pub struct Settings {
     pub no_clients: Vec<String>,
     /// What the person calls a client, by its place.
     pub client_names: BTreeMap<String, String>,
+    /// Clients of whom the brief does not say that they are quiet, each until this second.
+    pub not_missed: BTreeMap<String, u32>,
     pub rules: Vec<Rule>,
     /// Who was asked to take the person off their list: their address, the own address that got their mail, and when.
     pub left: Vec<(String, String, u32)>,
@@ -268,6 +270,7 @@ impl Default for Settings {
             clients_first: vec![],
             no_clients: vec![],
             client_names: BTreeMap::new(),
+            not_missed: BTreeMap::new(),
             rules: vec![],
             left: vec![],
             trusted: vec![],

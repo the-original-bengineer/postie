@@ -27,6 +27,8 @@ use engine::names::{picture, shown};
 use engine::compose::{self, Origin};
 use engine::message::{Begun, unpacked};
 use engine::outbox::Unsent;
+use engine::papers::{self, Shelf};
+use engine::rhythm::Silence;
 use engine::invite::{self, Guest, Invite, Said, Wants};
 use engine::people::{People, addresses, groups};
 use engine::place::{Folder, first as put_first};
@@ -85,6 +87,10 @@ pub enum Ask {
     Offers(Box<dyn FnOnce(Vec<News>) + Send>),
     /// The companies that the person works with.
     Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
+    /// Those of them who write far less than they usually do.
+    Quiet(Box<dyn FnOnce(Vec<(Firm, Silence)>) + Send>),
+    /// Every document that went back and forth, by the company that it is with.
+    Papers(Box<dyn FnOnce(Arc<Vec<Shelf>>) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// Everything unread in a place was read.
@@ -125,6 +131,27 @@ pub struct Told {
     pub draft: Option<u32>,
     /// Claude has written that draft.
     pub ready: bool,
+}
+
+/// What the panel of a helper says about the conversation that is open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opened {
+    pub mail: u32,
+    pub name: String,
+    pub address: String,
+    pub letter: String,
+    pub colors: (u32, u32),
+    pub trusted: bool,
+    pub subject: String,
+    pub count: usize,
+    pub date: u32,
+    /// How the newest mail begins.
+    pub words: String,
+    /// The person wrote last.
+    pub mine: bool,
+    /// Somebody else did, and could be answered.
+    pub may: bool,
+    pub draft: Option<u32>,
 }
 
 /// The newest mail with somebody.
@@ -552,6 +579,33 @@ impl Mails {
         }
     }
 
+    /// The draft with this marker, for whoever knows nothing else of it.
+    pub fn marked(&self, marker: &str) -> Option<u32> {
+        self.store.marked(marker).ok().flatten()
+    }
+
+    /// Whom a draft goes to, by name or address, and its subject.
+    pub fn drafted(&self, draft: u32) -> Option<((String, String), String)> {
+        let head = self.store.head(draft).ok()?;
+        Some((addresses(&head.to).into_iter().next().unwrap_or_default(), head.subject))
+    }
+
+    /// What there is to say about the conversation of this mail.
+    pub fn opened(&self, mail: u32) -> Option<Opened> {
+        const OUT: u16 = TRASH | SPAM | GONE;
+        let mails = self.around(mail);
+        let all: Vec<&(Mail, Head)> = mails.iter().filter(|(one, _)| one.flags & (OUT | DRAFT) == 0).collect();
+        let (last, head) = all.last()?;
+        let mine = last.flags & SENT != 0;
+        let (name, address) = addresses(if mine { &head.to } else { &head.from }).into_iter().next().unwrap_or_default();
+        let (letter, colors) = picture(&name, &address);
+        Some(Opened {
+            mail: last.id, letter, colors, mine, may: agent::needs::is_answerable(&(last.clone(), head.clone())), subject: if head.subject.trim().is_empty() { "(No Subject)".into() } else { head.subject.clone() },
+            trusted: mine || self.store.is_checked(last.id) && self.known().doubt(&name, &address, false).is_none(), count: all.len(), date: last.date, words: head.preview.clone(),
+            draft: mails.iter().rev().find(|(one, _)| one.flags & (OUT | DRAFT) == DRAFT).map(|(one, _)| one.id), name: shown(&name, &address, false, last.account, &self.accounts.borrow()), address,
+        })
+    }
+
     /// The marker by which the outbox knows a draft, or nothing if it does not.
     pub fn marker_of(&self, draft: u32) -> String {
         self.store.marker_of(draft).ok().flatten().unwrap_or_default()
@@ -730,6 +784,14 @@ impl Mails {
     /// The companies that the person works with, the closest first.
     pub fn clients(&self, give: impl FnOnce(Arc<Vec<Firm>>) + Send + 'static) {
         self.send(Ask::Clients(Box::new(give)));
+    }
+
+    pub fn quiet(&self, give: impl FnOnce(Vec<(Firm, Silence)>) + Send + 'static) {
+        self.send(Ask::Quiet(Box::new(give)));
+    }
+
+    pub fn papers(&self, give: impl FnOnce(Arc<Vec<Shelf>>) + Send + 'static) {
+        self.send(Ask::Papers(Box::new(give)));
     }
 
     /// The files in these mails that somebody has sent on purpose, the newest first and each name once: the mail, its date, who sent it, and the name.
@@ -1301,6 +1363,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 // Where that cannot be looked up or written down, nothing is held, and nothing else suffers from it.
                 Ask::Offers(give) => give(holds::look(&store, &index, dir, when::now()).unwrap_or_default()),
                 Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
+                Ask::Quiet(give) => give(clients.quiet(&store, &index, when::now())?),
+                Ask::Papers(give) => {
+                    let firms = clients.all(&store, &index, when::now())?;
+                    give(Arc::new(papers::all(&store, &firms)?));
+                }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {
                         citing = (marks, VecDeque::new());

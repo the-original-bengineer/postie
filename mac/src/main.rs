@@ -43,6 +43,7 @@ mod meeting;
 mod mails;
 mod marks;
 mod mates;
+mod missed;
 mod moment;
 mod month;
 mod net;
@@ -73,6 +74,7 @@ mod shelf;
 mod side;
 mod sidebar;
 mod sky;
+mod spark;
 mod source;
 mod stack;
 mod start;
@@ -847,6 +849,7 @@ fn take_answer(wait: Duration) -> bool {
                 w.settle();
             });
             brief::renew();
+            claude::news();
         }
         Some(Answer::Senders(senders)) => subs::told(senders),
         Some(Answer::Doing(doing)) => is_doing(doing),

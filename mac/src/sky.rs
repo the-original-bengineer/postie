@@ -106,10 +106,10 @@ fn curve(points: [f32; 4]) -> Retained<CAMediaTimingFunction> {
 }
 
 const EVEN: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
-const SOFT: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
+pub const SOFT: [f32; 4] = [0.42, 0.0, 0.58, 1.0];
 
 /// Moves something from one value to another again and again, or to and fro.
-fn forever(layer: &CALayer, path: &str, (from, to): (f64, f64), seconds: f64, back: bool, how: [f32; 4]) {
+pub fn forever(layer: &CALayer, path: &str, (from, to): (f64, f64), seconds: f64, back: bool, how: [f32; 4]) {
     if is_still() {
         return;
     }
@@ -675,7 +675,10 @@ pub fn glint(layer: &CALayer) {
 
 /// How large the view of the sun is, and its disc in the middle of it.
 pub const SUN: f64 = 132.0;
-const DISC: f64 = 28.0;
+pub const DISC: f64 = 28.0;
+
+/// The side of the moon that has no light.
+const NIGHT: u32 = 0x332b5c;
 
 /// Draws the sun into a square of `SUN` points, or the moon that it becomes in the evening. `held` is how much larger it is while somebody holds it.
 pub fn sun(pen: &Pen, sky: &Sky, held: f64) {
@@ -686,6 +689,24 @@ pub fn sun(pen: &Pen, sky: &Sky, held: f64) {
     if day > 0.0 {
         // A ring of light around it, and its shine on what lies under it.
         pen.disc(rect(middle - size - 11.0, middle - size - 11.0, 2.0 * size + 22.0, 2.0 * size + 22.0), &rgba(sky.sun, 0.15 * day));
+    }
+    // SAFETY: a null transform means none.
+    let whole = unsafe { CGPath::with_ellipse_in_rect(disc, null()) };
+    // Its shine lies around all of it, also around the side of the moon that is dark, and evenly there.
+    CGContext::save_g_state(to);
+    CGContext::add_rect(to, rect(0.0, 0.0, SUN, SUN));
+    // It begins a little inside the edge, or the sky would show between the two.
+    CGContext::add_ellipse_in_rect(to, rect(disc.origin.x + 1.0, disc.origin.y + 1.0, disc.size.width - 2.0, disc.size.height - 2.0));
+    CGContext::eo_clip(to);
+    pen.shadowed(8.0 * (1.0 - sky.moon), 26.0, &rgba(sky.sun, 0.62), || pen.disc(disc, &rgb(sky.sun)));
+    CGContext::restore_g_state(to);
+    if sky.moon > 0.0 {
+        // The dark side is a shade of the night in front of the sky.
+        CGContext::save_g_state(to);
+        CGContext::add_path(to, Some(&whole));
+        CGContext::clip(to);
+        pen.gradient(disc, NIGHT, (NIGHT, 0.2 * sky.moon), false, true, 0.36 * sky.moon);
+        CGContext::restore_g_state(to);
     }
     CGContext::save_g_state(to);
     if sky.moon > 0.0 {
@@ -700,9 +721,7 @@ pub fn sun(pen: &Pen, sky: &Sky, held: f64) {
         CGContext::add_path(to, Some(&hole));
         CGContext::eo_clip(to);
     }
-    pen.shadowed(8.0, 26.0, &rgba(sky.sun, 0.62), || pen.disc(disc, &rgb(sky.sun)));
-    // SAFETY: a null transform means none.
-    CGContext::add_path(to, Some(&*unsafe { CGPath::with_ellipse_in_rect(disc, null()) }));
+    CGContext::add_path(to, Some(&whole));
     CGContext::clip(to);
     let parts: Vec<f64> = sky.disc().iter().flat_map(|(_, color)| [16, 8, 0].map(|shift| f64::from(color >> shift & 255) / 255.0).into_iter().chain([1.0])).collect();
     let places = sky.disc().map(|one| one.0);

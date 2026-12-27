@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From Gmail sync to a conversation row
 
-Reviewed: 63a6f739a61b1e28
+Reviewed: fc84af7660c1a494
 Sources: `engine/src/sync.rs`, `engine/src/store.rs`, `engine/src/index.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 ## Input → Movement → Output
@@ -25,7 +25,7 @@ A fetch can be incomplete, delayed or unreadable. The visible list is a projecti
 
 1. [Sync::next](../../../engine/src/sync.rs#L360) requests work. [Sync::answer](../../../engine/src/sync.rs#L634) processes a numbered reply.
 2. The [fetch path](../../../engine/src/sync.rs#L1092-L1117) moves an unreadable message back in the queue. It can [insert a message](../../../engine/src/store.rs#L855) or [fill an existing one](../../../engine/src/store.rs#L906) and report changes. Filling also [corrects the names of the files](../../../engine/src/store.rs#L939) of a message that an earlier version read.
-3. [The Mac list query](../../../mac/src/mails.rs#L1412-L1423) selects search hits, Needs You, Follow Up or [ordinary folder rows](../../../engine/src/index.rs#L315). [List::show](../../../mac/src/list.rs#L1294) applies the result.
+3. [The Mac list query](../../../mac/src/mails.rs#L1479-L1490) selects search hits, Needs You, Follow Up or [ordinary folder rows](../../../engine/src/index.rs#L315). [List::show](../../../mac/src/list.rs#L1294) applies the result.
 
 ## If you change this
 

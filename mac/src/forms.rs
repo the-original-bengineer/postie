@@ -72,6 +72,8 @@ struct Glide {
     /// The parts that were not there before, and those that are there no more.
     fresh: Vec<u64>,
     gone: Vec<(CGRect, Paint)>,
+    /// The page is new, and its parts come up one after the other in this order.
+    rises: HashMap<u64, usize>,
     /// The page was so high.
     high: f64,
 }
@@ -81,6 +83,10 @@ const GOES: f64 = 0.16;
 const WAITS: f64 = 0.08;
 const MOVES: f64 = 0.32;
 const COMES: (f64, f64) = (0.2, 0.2);
+/// On a new page the next part follows after so many seconds, comes up from so many points below, and takes so long for it.
+const NEXT: f64 = 0.055;
+const BELOW: f64 = 16.0;
+const RISES: f64 = 0.46;
 
 impl Glide {
     fn age(&self) -> f64 {
@@ -88,7 +94,7 @@ impl Glide {
     }
 
     fn is_over(&self) -> bool {
-        self.age() > WAITS + MOVES
+        self.age() > (WAITS + MOVES).max(if self.rises.is_empty() { 0.0 } else { RISES + NEXT * self.rises.len() as f64 })
     }
 
     /// How much of the way is still to go: it starts gently and lands softly.
@@ -101,6 +107,12 @@ impl Glide {
     fn of(&self, part: u64) -> (f64, f64) {
         if part == 0 || self.is_over() {
             return (0.0, 1.0);
+        }
+        if let Some(n) = self.rises.get(&part) {
+            // A little too far, and back.
+            let p = ((self.age() - NEXT * *n as f64) / RISES).clamp(0.0, 1.0);
+            let much = 1.0 + 2.2 * (p - 1.0).powi(3) + 1.2 * (p - 1.0).powi(2);
+            return (BELOW * (1.0 - much), (p * 2.2).min(1.0));
         }
         let seen = if self.fresh.contains(&part) { ((self.age() - COMES.0) / COMES.1).clamp(0.0, 1.0) } else { 1.0 };
         (self.from.get(&part).map_or(0.0, |by| by * self.left()), seen)
@@ -119,6 +131,8 @@ pub struct State {
     beats: Cell<Option<Instant>>,
     /// What a click does here, with the corners of its ground.
     hits: RefCell<Vec<(CGRect, f64, Rc<dyn Fn()>)>>,
+    /// Those of them that lie on a ground of the page, which would hide how they answer the pointer.
+    raised: RefCell<Vec<usize>>,
     ears: RefCell<Vec<Retained<Ear>>>,
     /// The words on the page, for the search.
     words: RefCell<Vec<(String, CGRect)>>,
@@ -172,9 +186,10 @@ define_class!(
                         pen.round(rect(area.origin.x - 6.0, area.origin.y - 2.0, area.size.width + 12.0, area.size.height + 4.0), 5.0, &t.mark);
                     }
                 }
-                for (n, (area, radius, _)) in state.hits.borrow().iter().enumerate() {
+                let answers = |raised: bool| for (n, (area, radius, _)) in state.hits.borrow().iter().enumerate().filter(|(n, _)| state.raised.borrow().contains(n) == raised) {
                     state.touch.draw(&pen, t, n, *area, *radius);
-                }
+                };
+                answers(false);
                 let (glide, is_near) = (state.glide.borrow(), |area: &CGRect| area.origin.y < dirty.origin.y + dirty.size.height && area.origin.y + area.size.height > dirty.origin.y);
                 let much = 1.0 - glide.age() / GOES;
                 if much > 0.0 {
@@ -187,6 +202,7 @@ define_class!(
                         pen.faint(much, || paint(&pen, t, area));
                     }
                 }
+                answers(true);
             });
         }
 
@@ -358,6 +374,15 @@ impl Page {
         if touch::is_still() || self.window().is_none() {
             return fill();
         }
+        // Its parts are still coming up. What is new now comes up with them.
+        let comes = { let glide = self.ivars().glide.borrow(); !glide.rises.is_empty() && !glide.is_over() };
+        if comes {
+            fill();
+            let rises = self.order();
+            let mut glide = self.ivars().glide.borrow_mut();
+            (glide.rises, glide.high) = (rises, self.own_height());
+            return;
+        }
         let (state, was, high) = (self.ivars(), self.tops(), self.frame().size.height);
         let old = state.paints.take();
         // As high as before for now, or what is in sight would jump when the page gets shorter.
@@ -369,11 +394,35 @@ impl Page {
         let fresh: Vec<u64> = now.keys().filter(|part| !was.contains_key(part)).copied().collect();
         let gone: Vec<_> = old.into_iter().filter(|(part, ..)| *part != 0 && !now.contains_key(part)).map(|(_, area, paint)| (area, paint)).collect();
         let moves = !from.is_empty() || !fresh.is_empty() || !gone.is_empty();
-        state.glide.replace(if moves { Glide { since: Some(Instant::now()), from, fresh, gone, high } } else { Glide::default() });
+        state.glide.replace(if moves { Glide { since: Some(Instant::now()), from, fresh, gone, high, ..Glide::default() } } else { Glide::default() });
         self.go_on();
         if moves {
             self.run();
         }
+    }
+
+    /// Which part is the how many-th from the top.
+    fn order(&self) -> HashMap<u64, usize> {
+        let mut tops: HashMap<u64, f64> = HashMap::new();
+        for (part, area, _) in self.ivars().paints.borrow().iter().filter(|one| one.0 != 0) {
+            tops.entry(*part).and_modify(|top| *top = top.min(area.origin.y)).or_insert(area.origin.y);
+        }
+        let mut order: Vec<(u64, f64)> = tops.into_iter().collect();
+        order.sort_by(|a, b| a.1.total_cmp(&b.1));
+        order.into_iter().enumerate().map(|(n, (part, _))| (part, n)).collect()
+    }
+
+    /// Lays the page out with `fill`, and lets its parts come up one after the other, the upper ones first.
+    pub fn arrive(&self, fill: impl FnOnce()) {
+        self.ivars().glide.take();
+        fill();
+        if touch::is_still() || self.window().is_none() {
+            return;
+        }
+        let rises = self.order();
+        self.ivars().glide.replace(Glide { since: Some(Instant::now()), rises, high: self.own_height(), ..Glide::default() });
+        self.go_on();
+        self.run();
     }
 
     /// Something on the page moves by itself for so long.
@@ -432,6 +481,7 @@ impl Page {
         state.touch.over(self, None);
         state.paints.borrow_mut().clear();
         state.hits.borrow_mut().clear();
+        state.raised.borrow_mut().clear();
         state.ears.borrow_mut().clear();
         state.words.borrow_mut().clear();
         state.keys.replace(None);
@@ -498,6 +548,14 @@ impl<'a> Form<'a> {
     /// A click here does this. The first one that has the point counts.
     pub fn hit(&self, area: CGRect, radius: f64, then: impl Fn() + 'static) {
         self.page.ivars().hits.borrow_mut().push((area, radius, Rc::new(then)));
+    }
+
+    /// The same on a ground that the page has drawn itself.
+    pub fn press(&self, area: CGRect, radius: f64, then: impl Fn() + 'static) {
+        let n = self.page.ivars().hits.borrow().len();
+        // The part of a page that lies over another one is asked first.
+        self.page.ivars().raised.borrow_mut().push(n);
+        self.hit(area, radius, then);
     }
 
     pub fn known(&self, words: &str, area: CGRect) {

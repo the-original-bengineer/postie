@@ -3,11 +3,12 @@
 use agenda::book::Book;
 use agenda::staff::{Mate, Staff};
 use agenda::{Answer, Calendar, Event, Guest};
+use agent::claude::Said;
 use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, clear, client, mates, plan, planner, quick, stead, week};
+use crate::{card, claude, clear, client, mates, missed, plan, planner, quick, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -126,6 +127,20 @@ fn is_day(hello: &str) -> bool {
     brief::is_shown() && brief::told(None).contains(hello)
 }
 
+/// Has an agent write a draft for the open conversation, on the way that every agent takes.
+fn writes() {
+    let (mut dir, open) = (std::path::PathBuf::new(), crate::agents::before().open);
+    crate::with_mails(|mails| dir = mails.dir().into());
+    let given = json!({ "reply_to": open, "body": "Hi Laura,\n\nThe uncoated paper is fine, and I like the darker green for the cover. I will send you the last page on Friday.\n\nCould you tell the printer that we need [120 or 150?] copies?" });
+    let asked = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "write_draft", "arguments": given } }).to_string();
+    _ = std::thread::spawn(move || agent::talk::run(&dir, agent::Reach::All, std::io::Cursor::new(asked), std::io::sink()));
+}
+
+/// What comes from a helper while it works.
+fn uses(tool: &str) -> Vec<Said> {
+    vec![Said::Using(tool.into())]
+}
+
 pub fn steps() -> Vec<Step> {
     vec![
         ("dress", dress, Late(|| { let mut all = false; with_window(|w| all = w.list.len() > 20); all }), Nothing),
@@ -135,13 +150,22 @@ pub fn steps() -> Vec<Step> {
         ("without the sidebar", || { crate::toast::hide(); with_window(|w| w.header.run(crate::header::Do::Sidebar)); }, Here(|| crate::toast::window().is_none()), Main),
         ("my day beside the mail", || { with_window(|w| w.header.run(crate::header::Do::Sidebar)); side::toggle(Side::Day); }, Here(|| true), Main),
         ("claude beside the mail", || { side::toggle(Side::Day); side::toggle(Side::Claude); }, Here(|| true), Main),
-        ("mail in the dark", || { side::toggle(Side::Claude); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("the panel for an open mail", claude::pretend, Late(|| claude::told().contains("say yes") && claude::told().contains("with this mail")), Main),
+        ("claude reads", || claude::play(Some("Say yes"), uses("read_conversation")), Here(|| true), Main),
+        ("claude thinks", || claude::play(None, uses("free_times")), Here(|| true), Main),
+        ("claude writes", || { claude::play(None, uses("write_draft")); writes(); }, Late(|| agent::desk::latest().0 > 0), Main),
+        ("a draft on a card", || claude::play(None, vec![Said::Text("Here it is. I left a gap where only you know the number of copies.".into()), Said::Done]), Late(|| claude::told().contains("open and send")), Main),
+        ("a draft on a card in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("what matters in the panel", || { theme("light"); with_window(|w| w.reader.close(None)); claude::begin(); }, Late(|| claude::told().contains("draft all") && claude::told().contains("or ask")), Main),
+        ("what matters in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("mail in the dark", || { prefs::choose(|settings| settings.agents = false); side::toggle(Side::Claude); first_of("winter menu"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words() && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| clear::told().contains(words))), Main),
         ("a batch that is open", || stead::choose("Invitations"), Here(|| stead::is(stead::What::Clear)), Main),
         ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("all clients", || { theme("light"); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
         ("one client", || client::open("chenandmoss.example"), Late(|| stead::is(stead::What::Client) && client::has_files()), Main),
         ("the client in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("clients who are quiet", || { theme("light"); with_window(|w| w.header.search("")); missed::pretend(&[("casaoliva.example", 23, 6.0), ("weber-messebau.example", 41, 12.0)]); }, Late(|| stead::is(stead::What::Client) && !missed::all().is_empty()), Main),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),
         ("mail over an hour", || week::hold(true), Here(week::is_shown), Main),
         ("an event", || { week::hold(false); week::choose("Cover"); }, Here(card::is_open), Cards),

@@ -20,20 +20,28 @@ use objc2_foundation::{NSMutableAttributedString, NSNotification, NSPoint, NSRan
 use crate::answer::{self as voice, Who};
 use crate::button::{Button, Style};
 use crate::draw::{Pen, Theme, rect, themed};
-use crate::forms::Page;
+use crate::forms::{Form, Page};
 use crate::side::{self, Side};
+use crate::spark::{self, Light, Play};
 use crate::start::{self, How, USUAL};
-use crate::{agents, panes, settings, toast, with_mails, with_window};
+use crate::{agents, glass, panes, settings, toast, with_mails, with_window};
 
 const WIDE: f64 = 340.0;
 /// The slider with the names, and the line with the account under it, which is there only where a helper is let at the mail.
 const HEAD: f64 = 50.0;
 const ACCOUNT: f64 = 26.0;
 const SLIDER: f64 = 30.0;
-/// The box for the question, the words under it, and the air around both.
-const BOX: f64 = 72.0;
-const FOOT: f64 = 26.0;
+/// The box for the question with the line over it that says what the helper sees, and the air around it. It floats over the end of what was said.
+const BOX: f64 = 88.0;
+const SEES: f64 = 26.0;
 const AIR: f64 = 12.0;
+/// So much stays free under the last word, so that the box covers nothing.
+const TAIL: f64 = BOX + AIR + 14.0;
+/// The glow over the top, and where what was said comes out of it and goes under the box.
+const GLOW: f64 = 260.0;
+const FADES: (f64, f64) = (18.0, 46.0);
+/// The line that says what goes on, between the last word and the box.
+const DOING: f64 = 38.0;
 /// So long it is good to know who is signed in.
 const FRESH: Duration = Duration::from_secs(60);
 
@@ -46,6 +54,9 @@ const EVERY: u64 = 5 * 60_000;
 struct Talk {
     /// Each with where it starts in the text.
     said: Vec<(Who, String, usize)>,
+    /// What it does right now, in what way that moves, and where the room for it is in the text.
+    doing: Option<(Play, String)>,
+    room: usize,
     session: Option<String>,
     model: String,
     account: SignIn,
@@ -53,8 +64,34 @@ struct Talk {
     looked: Option<Instant>,
 }
 
+/// The card of a draft that the helper has written. It lies over the text, where room is kept for it.
+struct Card {
+    marker: String,
+    page: Retained<Page>,
+    high: f64,
+    /// How wide it was when it was laid out, and which draft of all it was then.
+    of: (f64, u64),
+}
+
 #[derive(Default)]
 pub struct State {
+    /// The light over the top, what holds all that scrolls and lets it fade at its ends, and the ring around the box while an answer comes.
+    light: OnceCell<Retained<Light>>,
+    holder: OnceCell<Retained<NSView>>,
+    ring: OnceCell<Retained<Light>>,
+    /// The grounds under the names and under the question, as they lie in the panel, each with the page on it.
+    bar: OnceCell<(Retained<NSView>, Retained<Page>)>,
+    boxed: OnceCell<(Retained<NSView>, Retained<Page>)>,
+    /// What the helper sees when it is asked now.
+    sees: RefCell<String>,
+    doing: OnceCell<Retained<Page>>,
+    cards: RefCell<Vec<Card>>,
+    /// How many drafts there were when somebody looked last, and which one is the newest of each card.
+    drafts: Cell<u64>,
+    /// The next time the page comes up in parts.
+    arrives: Cell<bool>,
+    /// The next time all of the text is written, and not only the end of it.
+    afresh: Cell<bool>,
     /// The conversation, and the page that stands there before one has begun.
     scroll: OnceCell<Retained<NSScrollView>>,
     words: OnceCell<Retained<NSTextView>>,
@@ -194,7 +231,11 @@ pub fn keeper(w: &crate::Window) -> Retained<NSViewController> {
 }
 
 pub fn opened() {
+    start::turned();
+    start::want(noticed);
+    crate::missed::want();
     with_panel(|panel| {
+        panel.ivars().arrives.set(true);
         panel.renew();
         panel.focus();
         panel.look(false);
@@ -203,7 +244,30 @@ pub fn opened() {
 
 /// The look or a setting is another one.
 pub fn dress() {
-    with_panel(Panel::renew);
+    with_panel(|panel| {
+        panel.ivars().light.get().inspect(|light| light.dress());
+        panel.ivars().cards.borrow_mut().iter_mut().for_each(|card| card.of.0 = 0.0);
+        panel.renew();
+    });
+}
+
+/// There may be something else that matters now: new mail came, or somebody has gone quiet.
+pub fn news() {
+    if is_open() {
+        start::want(noticed);
+        noticed();
+    }
+}
+
+/// Another conversation may be open now, or none.
+pub fn turned() {
+    if is_open() && start::turned() {
+        noticed();
+    }
+}
+
+fn noticed() {
+    with_panel(Panel::notices);
 }
 
 /// The app ends, and so does an answer that is still coming.
@@ -234,7 +298,7 @@ pub fn learn() {
             panel.choose(Helper::Claude);
         }
         if !panel.is_busy() {
-            panel.ask(claude::LEARN);
+            panel.ask("Learn how I write", claude::LEARN);
         }
     });
 }
@@ -245,7 +309,7 @@ pub fn ask_about(words: String) {
     if !is_open() {
         toggle();
     }
-    with_panel(|panel| if is_let_in(panel.ivars().helper.get()) && !panel.is_busy() { panel.ask(&words) });
+    with_panel(|panel| if is_let_in(panel.ivars().helper.get()) && !panel.is_busy() { panel.ask(&words, &words) });
 }
 
 /// The person has pressed one of the usual questions.
@@ -253,7 +317,14 @@ pub fn ask_usual(n: usize) {
     if USUAL[n].needs_open && agents::before().open.is_none() {
         return toast::show("Open a conversation first", None, 4.0);
     }
-    with_panel(|panel| panel.ask(USUAL[n].words));
+    ask_as(USUAL[n].name, USUAL[n].words);
+}
+
+/// The person has pressed a button that asks this. They see `shown`, and the helper gets all of it.
+pub fn ask_as(shown: &str, words: &str) {
+    let (shown, words) = (shown.to_string(), words.to_string());
+    // The button stands on a page that goes when the question comes.
+    DispatchQueue::main().exec_async(move || with_panel(|panel| if !panel.is_busy() { panel.ask(&shown, &words) }));
 }
 
 /// Lets the helper that is seen at the mail.
@@ -480,6 +551,50 @@ pub fn go_to(mail: u32) {
     });
 }
 
+/// Trial only: somebody lets Claude at the mail and is signed in, without any program.
+pub fn pretend() {
+    crate::prefs::choose(|settings| settings.agents = true);
+    agents::settle();
+    with_panel(|panel| panel.with_talk(|talk| {
+        (talk.is_missing, talk.looked) = (false, Some(Instant::now()));
+        talk.account = SignIn::Connected { method: "claude.ai".into(), email: "ana@studionorte.example".into(), plan: "Pro".into(), organisation: String::new() };
+    }));
+    begin();
+}
+
+/// Trial only: a new conversation.
+pub fn begin() {
+    with_panel(Panel::begin_again);
+}
+
+/// Trial only: this was asked, if anything was, and then all of this came for it.
+pub fn play(asked: Option<&str>, all: Vec<Said>) {
+    with_panel(|panel| {
+        let state = panel.ivars();
+        if let Some(words) = asked {
+            state.asked.set(state.asked.get() + 1);
+            *state.stop.borrow_mut() = Some(Stop::default());
+            panel.with_talk(|talk| talk.said.push((Who::Person, words.into(), 0)));
+            panel.renew();
+        }
+        let number = state.asked.get();
+        all.into_iter().for_each(|said| panel.heard(number, Some(said)));
+    });
+}
+
+/// Trial only: what stands on the page and on the cards.
+pub fn told() -> String {
+    let mut all = String::new();
+    with_panel(|panel| {
+        let state = panel.ivars();
+        match state.start.get().filter(|(around, _)| !around.isHidden()) {
+            Some((_, page)) => all = page.words(),
+            None => all.extend(state.cards.borrow().iter().map(|card| card.page.words())),
+        }
+    });
+    all
+}
+
 impl Panel {
     fn done(&self, command: Sel) -> bool {
         if command == sel!(insertNewline:) {
@@ -500,9 +615,16 @@ impl Panel {
         this.setWantsLayer(true);
         let state = this.ivars();
         state.helper.set(if settings::with(|settings| settings.shows_chatgpt) { Helper::ChatGpt } else { Helper::Claude });
+        state.drafts.set(agent::desk::latest().0);
 
+        let light = Light::top(mtm, rect(1.0, 0.0, area.size.width - 1.0, GLOW));
+        this.addSubview(&light);
+        let holder = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, HEAD, area.size.width, 100.0));
+        holder.setWantsLayer(true);
+        this.addSubview(&holder);
         let rolls = || {
-            let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(0.0, HEAD, area.size.width, 100.0));
+            let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), holder.bounds());
+            scroll.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
             scroll.setHasVerticalScroller(true);
             scroll.setScrollerStyle(NSScrollerStyle::Overlay);
             scroll.setDrawsBackground(false);
@@ -517,10 +639,25 @@ impl Panel {
         words.setDelegate(Some(ProtocolObject::from_ref(&*this)));
         voice::prepare(&words);
         scroll.setDocumentView(Some(&words));
-        this.addSubview(&scroll);
+        holder.addSubview(&scroll);
         let (around, page) = (rolls(), Page::new(mtm, area.size.width));
+        page.bare();
         around.setDocumentView(Some(&page));
-        this.addSubview(&around);
+        holder.addSubview(&around);
+
+        // The box for the question is glass over what was said, and so is the ground of the names. The ring lies around the box.
+        let boxed = Page::new(mtm, area.size.width - 2.0 * AIR);
+        boxed.bare();
+        boxed.setFrameSize(NSSize::new(area.size.width - 2.0 * AIR, BOX));
+        Form::new(&boxed).paint(rect(0.0, 0.0, 10.0, BOX), |pen, t, _| with_panel(|panel| panel.paint_box(pen, t)));
+        let bar = Page::new(mtm, 200.0);
+        bar.bare();
+        bar.setFrameSize(NSSize::new(200.0, SLIDER));
+        Form::new(&bar).paint(rect(0.0, 0.0, 10.0, SLIDER), |pen, t, _| with_panel(|panel| panel.paint_bar(pen, t)));
+        let (on_box, on_bar, ring) = (glass::under(&boxed), glass::under(&bar), Light::ring(mtm, 23.0));
+        this.addSubview(&on_box);
+        this.addSubview(&ring);
+        this.addSubview(&on_bar);
 
         let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), rect(0.0, 0.0, 100.0, 50.0));
         field.setBezeled(false);
@@ -532,7 +669,7 @@ impl Panel {
         }
         // SAFETY: the field is inside this view and goes with it.
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
-        this.addSubview(&field);
+        boxed.addSubview(&field);
 
         let owner = Weak::from_retained(&this);
         let with = |then: fn(&Self)| {
@@ -549,7 +686,19 @@ impl Panel {
             Button::icon(mtm, (0.0, 0.0), |i| &i.plus, 18.0, "New Conversation", with(Self::begin_again)),
             Button::icon(mtm, (0.0, 0.0), |i| &i.close, 16.0, "Close", || DispatchQueue::main().exec_async(|| if is_open() { toggle() })),
         ];
-        sides.iter().chain([&account]).chain(&head).chain([&send]).for_each(|button| this.addSubview(button));
+        [&account].into_iter().chain(&head).for_each(|button| this.addSubview(button));
+        sides.iter().for_each(|button| bar.addSubview(button));
+        boxed.addSubview(&send);
+        let doing = Page::new(mtm, area.size.width);
+        doing.bare();
+        let since = Instant::now();
+        Form::new(&doing).paint(rect(0.0, 0.0, 10.0, DOING), move |pen, t, _| with_panel(|panel| panel.paint_doing(pen, t, since.elapsed().as_secs_f64())));
+        state.light.set(light).ok();
+        state.holder.set(holder).ok();
+        state.ring.set(ring).ok();
+        state.bar.set((on_bar, bar)).ok();
+        state.boxed.set((on_box, boxed)).ok();
+        state.doing.set(doing).ok();
         *state.head.borrow_mut() = head.into();
         *state.sides.borrow_mut() = sides.into();
         state.account.set(account).ok();
@@ -583,52 +732,70 @@ impl Panel {
     /// Where the question is typed.
     fn space(&self) -> CGRect {
         let NSSize { width, height } = self.bounds().size;
-        rect(AIR, height - FOOT - BOX, (width - 2.0 * AIR).max(20.0), BOX)
+        rect(AIR, height - AIR - BOX, (width - 2.0 * AIR).max(20.0), BOX)
     }
 
     fn paint(&self, pen: &Pen, t: &Theme) {
-        let (state, NSSize { width, height }) = (self.ivars(), self.bounds().size);
         pen.fill(self.bounds(), &t.white);
-        pen.fill(rect(0.0, 0.0, 1.0, height), &t.line);
-        pen.fill(rect(1.0, self.top() - 1.0, width, 1.0), &t.line);
-        if let [first, last] = &**state.sides.borrow() {
-            let (from, to) = (first.frame(), last.frame());
-            pen.round(rect(from.origin.x, from.origin.y, to.origin.x + to.size.width - from.origin.x, SLIDER), SLIDER / 2.0, &t.pill);
+        pen.fill(rect(0.0, 0.0, 1.0, self.bounds().size.height), &t.line);
+    }
+
+    /// What stands in the box besides the field: what the helper sees when it is asked now. Where macOS has no glass, the box has a ground of its own.
+    fn paint_box(&self, pen: &Pen, t: &Theme) {
+        let Some((_, page)) = self.ivars().boxed.get() else { return };
+        let area = page.bounds();
+        if !glass::is_there() {
+            pen.shadowed(1.0, 6.0, &t.shade, || pen.round(area, 22.0, &t.white));
+            pen.border(area, 22.0, &t.line);
         }
-        if state.field.get().is_some_and(|field| !field.isHidden()) {
-            let area = self.space();
-            pen.round(area, 16.0, &t.field);
-            pen.border(area, 16.0, &t.line);
-            let words = format!("{} can draft and tidy up. Only you can send.", state.helper.get().name());
-            let long = t.time.width(&words).min(width - 2.0 * AIR);
-            pen.text(&t.time, &t.grey, &words, (width - long) / 2.0, height - FOOT, FOOT, width - 2.0 * AIR);
+        let (icon, words) = start::about();
+        pen.icon(icon(&t.icons), 14.0, 10.0, 13.0, &t.grey);
+        pen.text(&t.time, &t.grey, &words, 33.0, 6.0, 21.0, area.size.width - 47.0);
+    }
+
+    fn paint_bar(&self, pen: &Pen, t: &Theme) {
+        if !glass::is_there() && let Some((_, page)) = self.ivars().bar.get() {
+            pen.round(page.bounds(), SLIDER / 2.0, &t.pill);
         }
+    }
+
+    fn paint_doing(&self, pen: &Pen, t: &Theme, seconds: f64) {
+        let Some(page) = self.ivars().doing.get() else { return };
+        let Some((play, words)) = self.with_talk(|talk| talk.doing.clone()) else { return };
+        spark::doing(pen, t, rect(16.0, 0.0, page.bounds().size.width - 28.0, DOING), play, &words, seconds);
     }
 
     /// Every part at its place.
     fn place(&self) {
         let state = self.ivars();
-        let (Some(scroll), Some((around, _)), Some(field), Some(send), Some(account)) = (state.scroll.get(), state.start.get(), state.field.get(), state.send.get(), state.account.get()) else { return };
+        let (Some(holder), Some((around, _)), Some(field), Some(send), Some(account)) = (state.holder.get(), state.start.get(), state.field.get(), state.send.get(), state.account.get()) else { return };
+        let (Some((on_box, _)), Some((on_bar, _)), Some(ring)) = (state.boxed.get(), state.bar.get(), state.ring.get()) else { return };
         let NSSize { width, height } = self.bounds().size;
-        let mut x = AIR;
+        let mut x = 0.0;
         for side in &*state.sides.borrow() {
-            side.setFrame(rect(x, (HEAD - SLIDER) / 2.0, side.room(), SLIDER));
+            side.setFrame(rect(x, 0.0, side.room(), SLIDER));
             x += side.room();
         }
+        on_bar.setFrame(rect(AIR, (HEAD - SLIDER) / 2.0, x, SLIDER));
         for (button, x) in state.head.borrow().iter().zip([width - 72.0, width - 40.0]) {
             button.setFrameOrigin(NSPoint::new(x, (HEAD - 30.0) / 2.0));
         }
         account.setFrame(rect(6.0, HEAD - 5.0, account.room().min(width - 12.0).max(40.0), 24.0));
         let (top, space) = (self.top(), self.space());
-        field.setFrame(rect(space.origin.x + 10.0, space.origin.y + 9.0, (space.size.width - 56.0).max(20.0), BOX - 18.0));
-        send.setFrameOrigin(NSPoint::new(space.origin.x + space.size.width - 37.0, space.origin.y + BOX - 37.0));
-        let end = if field.isHidden() { height } else { space.origin.y - 8.0 };
-        let area = rect(1.0, top, (width - 1.0).max(1.0), (end - top).max(0.0));
-        scroll.setFrame(area);
-        around.setFrame(area);
+        on_box.setFrame(space);
+        ring.setFrame(rect(space.origin.x - 2.0, space.origin.y - 2.0, space.size.width + 4.0, BOX + 4.0));
+        field.setFrame(rect(12.0, SEES + 3.0, (space.size.width - 60.0).max(20.0), BOX - SEES - 12.0));
+        send.setFrameOrigin(NSPoint::new(space.size.width - 38.0, BOX - 38.0));
+        let area = rect(1.0, top, (width - 1.0).max(1.0), (height - top).max(0.0));
+        let is_wider = (holder.frame().size.width - area.size.width).abs() > 0.5;
+        holder.setFrame(area);
+        spark::soften(holder, FADES.0, if field.isHidden() { 0.0 } else { FADES.1 });
         // While it slides it may be narrower than anything that stands on it.
         if !around.isHidden() && state.laid.get() != area.size.width.max(200.0) {
             self.lay();
+        } else if is_wider && around.isHidden() {
+            // The cards between the words are as wide as the panel, and as high as they need to be then.
+            self.write(0);
         }
         self.setNeedsDisplay(true);
     }
@@ -637,9 +804,24 @@ impl Panel {
     fn lay(&self) {
         let state = self.ivars();
         if let Some((around, page)) = state.start.get() {
-            let wide = around.frame().size.width.max(200.0);
+            let (wide, helper, how) = (around.frame().size.width.max(200.0), state.helper.get(), self.how());
             state.laid.set(wide);
-            start::fill(page, wide, state.helper.get(), self.how());
+            let fill = || start::fill(page, wide, helper, how, if how == How::Ready { TAIL } else { 12.0 });
+            if state.arrives.take() { page.arrive(fill) } else { fill() }
+        }
+    }
+
+    /// What matters may be something else now, and what the helper sees.
+    fn notices(&self) {
+        let state = self.ivars();
+        let sees = start::about().1;
+        if *state.sees.borrow() != sees {
+            *state.sees.borrow_mut() = sees;
+            state.boxed.get().inspect(|(_, page)| page.setNeedsDisplay(true));
+        }
+        let is_quiet = self.with_talk(|talk| talk.said.is_empty());
+        if let Some((_, page)) = state.start.get().filter(|_| is_quiet && self.how() == How::Ready) {
+            page.glide(|| self.lay());
         }
     }
 
@@ -654,10 +836,12 @@ impl Panel {
         if let (Some(field), Some(send), Some(account)) = (state.field.get(), state.send.get(), state.account.get()) {
             let is_ready = matches!(how, How::Ready | How::SignedOut);
             field.setFont(Some(&NSFont::systemFontOfSize(13.0 * panes::zoom())));
-            field.setPlaceholderString(Some(&NSString::from_str(&format!("Ask {} about your mail", helper.name()))));
+            field.setPlaceholderString(Some(&NSString::from_str("Ask, or say what to do")));
             field.setAccessibilityLabel(Some(&NSString::from_str(&format!("Question for {}", helper.name()))));
             field.setHidden(!is_ready);
             send.setHidden(!is_ready);
+            state.boxed.get().inspect(|(on_box, _)| on_box.setHidden(!is_ready));
+            state.ring.get().inspect(|ring| ring.is_on(is_busy && is_ready));
             send.shows(if is_busy { |i| &i.square } else { |i| &i.sent });
             account.setHidden(how == How::Off);
             // The first word is for whoever listens, and the eye gets the rest.
@@ -675,6 +859,7 @@ impl Panel {
         }
         self.write(0);
         self.subviews().to_vec().iter().for_each(|view| view.setNeedsDisplay(true));
+        [state.bar.get(), state.boxed.get()].into_iter().flatten().for_each(|(_, page)| page.setNeedsDisplay(true));
     }
 
     /// There is something to press at the end of the box only with a question in it, or with an answer to stop.
@@ -709,6 +894,7 @@ impl Panel {
             }
             settings::change(|settings| settings.shows_chatgpt = helper == Helper::ChatGpt);
             state.helper.set(helper);
+            state.arrives.set(true);
             self.renew();
             self.to_end();
             self.look(false);
@@ -775,6 +961,8 @@ impl Panel {
             talk.session = None;
             talk.model.clear();
         });
+        state.arrives.set(true);
+        start::want(noticed);
         self.renew();
         self.focus();
         self.look(false);
@@ -785,11 +973,12 @@ impl Panel {
         let typed = field.stringValue().to_string();
         if !typed.trim().is_empty() && self.ivars().stop.borrow().is_none() {
             field.setStringValue(&NSString::new());
-            self.ask(typed.trim());
+            self.ask(typed.trim(), typed.trim());
         }
     }
 
-    fn ask(&self, words: &str) {
+    /// Asks this. What the person sees of it is `shown`.
+    fn ask(&self, shown: &str, words: &str) {
         let (state, helper) = (self.ivars(), self.ivars().helper.get());
         if state.stop.borrow().is_some() || !is_let_in(helper) {
             return;
@@ -800,7 +989,8 @@ impl Panel {
         let stop = Stop::default();
         *state.stop.borrow_mut() = Some(stop.clone());
         let session = self.with_talk(|talk| {
-            talk.said.extend([(Who::Person, words.to_string(), 0), (Who::Doing, "Thinking\u{2026}".into(), 0)]);
+            talk.said.push((Who::Person, shown.to_string(), 0));
+            talk.doing = Some((Play::Thinks, "Thinking\u{2026}".into()));
             talk.session.clone()
         });
         self.renew();
@@ -830,12 +1020,16 @@ impl Panel {
         let (mut is_over, mut went_wrong, mut has_model) = (false, false, false);
         self.with_talk(|talk| {
             let all = &mut talk.said;
-            let mut doing = |words: Option<&str>| {
-                if all.last().is_some_and(|last| last.0 == Who::Doing) {
-                    all.pop();
+            // The drafts that it has written since the last word are cards, each under what was said before it. One that was changed goes to the end.
+            let (count, marker) = agent::desk::latest();
+            if count > state.drafts.replace(count) {
+                let was = all.len();
+                all.retain(|one| one.0 != Who::Card || one.1 != marker);
+                if all.len() != was {
+                    state.afresh.set(true);
                 }
-                all.extend(words.map(|words| (Who::Doing, words.to_string(), 0)));
-            };
+                all.push((Who::Card, marker, 0));
+            }
             match said {
                 Some(Said::Began(session)) => {
                     state.has_begun.set(true);
@@ -847,19 +1041,19 @@ impl Panel {
                     talk.model = name;
                 }
                 Some(Said::Text(text)) => {
-                    doing(None);
+                    talk.doing = Some((Play::Writes, String::new()));
                     match all.last_mut() {
                         Some((Who::Helper, words, _)) => words.push_str(&text),
                         _ => all.push((Who::Helper, text.trim_start().into(), 0)),
                     }
                 }
-                Some(Said::Using(tool)) => doing(Some(claude::doing(&tool))),
+                Some(Said::Using(tool)) => talk.doing = Some((Play::of(&tool), claude::doing(&tool).into())),
                 Some(Said::Done) => {
-                    doing(None);
+                    talk.doing = None;
                     is_over = true;
                 }
                 Some(Said::Wrong(why)) => {
-                    doing(None);
+                    talk.doing = None;
                     all.push((Who::Trouble, why, 0));
                     // If this conversation cannot go on, the next question begins another one.
                     if !state.has_begun.get() {
@@ -868,7 +1062,7 @@ impl Panel {
                     (is_over, went_wrong) = (true, true);
                 }
                 None => {
-                    doing(None);
+                    talk.doing = None;
                     all.push((Who::Trouble, format!("{} is not on this Mac. Begin a new conversation to see how to get it.", helper.program().0), 0));
                     talk.is_missing = true;
                     is_over = true;
@@ -901,7 +1095,7 @@ impl Panel {
                 let low = panel.is_at_end();
                 // Everything before this question stays as it is, so whoever has chosen something there keeps that.
                 let first = panel.with_talk(|talk| talk.said.iter().rposition(|one| one.0 == Who::Person)).unwrap_or(0);
-                panel.write(first);
+                panel.write(if panel.ivars().afresh.take() { 0 } else { first });
                 if low {
                     panel.to_end();
                 }
@@ -916,9 +1110,7 @@ impl Panel {
         // It waits for a program for a moment, which nobody has to see.
         std::thread::spawn(move || stop.now());
         self.with_talk(|talk| {
-            if talk.said.last().is_some_and(|last| last.0 == Who::Doing) {
-                talk.said.pop();
-            }
+            talk.doing = None;
             talk.said.push((Who::Stopped, "Stopped.".into(), 0));
         });
         self.renew();
@@ -948,12 +1140,93 @@ impl Panel {
             let from = if first == 0 { 0 } else { talk.said.get(first).map_or(whole.length(), |one| one.2).min(whole.length()) };
             for (who, words, start) in talk.said.iter_mut().skip(first) {
                 *start = from + text.length();
-                voice::write(&text, *who, words, from == 0 && text.length() == 0);
+                match who {
+                    Who::Card => voice::gap(&text, self.card(words)),
+                    _ => voice::write(&text, *who, words, from == 0 && text.length() == 0),
+                }
+            }
+            talk.room = from + text.length();
+            if talk.doing.is_some() {
+                voice::gap(&text, DOING);
+            }
+            if !talk.said.is_empty() {
+                voice::gap(&text, TAIL);
             }
             from
         });
         whole.beginEditing();
         whole.replaceCharactersInRange_withAttributedString(NSRange::new(from, whole.length() - from), &text);
         whole.endEditing();
+        self.settle();
+    }
+
+    /// Lays out the card of the draft with this marker, unless it is as it should be already. Gives how high it is.
+    fn card(&self, marker: &str) -> f64 {
+        let state = self.ivars();
+        let wide = state.holder.get().map_or(200.0, |holder| holder.frame().size.width).max(200.0);
+        let mut cards = state.cards.borrow_mut();
+        let n = cards.iter().position(|card| card.marker == marker).unwrap_or_else(|| {
+            let page = Page::new(self.mtm(), wide);
+            page.bare();
+            cards.push(Card { marker: marker.into(), page, high: 0.0, of: (0.0, 0) });
+            cards.len() - 1
+        });
+        let (card, of) = (&mut cards[n], (wide, state.drafts.get()));
+        if card.of != of {
+            let is_new = card.of.1 == 0;
+            let page = card.page.clone();
+            let mut high = 0.0;
+            if is_new { page.arrive(|| high = start::draft(&page, wide, marker)) } else { high = start::draft(&page, wide, marker) }
+            (card.high, card.of) = (high, of);
+        }
+        card.high
+    }
+
+    /// Puts what lies over the text where room is kept for it: the cards, and the line that says what goes on.
+    fn settle(&self) {
+        let state = self.ivars();
+        let (Some(words), Some(doing)) = (state.words.get(), state.doing.get()) else { return };
+        // SAFETY: both belong to the view, which has had the older layout since `voice::prepare`.
+        let (Some(layout), Some(room)) = (unsafe { words.layoutManager() }, unsafe { words.textContainer() }) else { return };
+        let (cards, goes_on) = self.with_talk(|talk| (talk.said.iter().filter(|one| one.0 == Who::Card).map(|one| (one.1.clone(), one.2)).collect::<Vec<_>>(), talk.doing.is_some().then_some(talk.room)));
+        if !cards.is_empty() || goes_on.is_some() {
+            layout.ensureLayoutForTextContainer(&room);
+        }
+        let from = words.textContainerOrigin().y;
+        // SAFETY: a null pointer means that nobody wants to know how far the line goes.
+        let y = |at: usize| from + unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(layout.glyphIndexForCharacterAtIndex(at), std::ptr::null_mut()) }.origin.y;
+        let mut old = vec![];
+        state.cards.borrow_mut().retain(|card| {
+            let place = cards.iter().find(|one| one.0 == card.marker);
+            match place {
+                Some((_, at)) => {
+                    let is_new = card.page.window().is_none();
+                    card.page.setFrameOrigin(NSPoint::new(0.0, y(*at)));
+                    if is_new {
+                        words.addSubview(&card.page);
+                        card.page.arrive(|| _ = start::draft(&card.page, card.of.0, &card.marker));
+                    }
+                }
+                None => old.push(card.page.clone()),
+            }
+            place.is_some()
+        });
+        for page in old {
+            page.halt();
+            page.removeFromSuperview();
+        }
+        match goes_on {
+            Some(at) => {
+                doing.setFrame(rect(0.0, y(at), words.frame().size.width, DOING));
+                if doing.window().is_none() {
+                    words.addSubview(doing);
+                }
+                doing.beat(Duration::from_millis(PATIENCE));
+            }
+            None => {
+                doing.halt();
+                doing.removeFromSuperview();
+            }
+        }
     }
 }
