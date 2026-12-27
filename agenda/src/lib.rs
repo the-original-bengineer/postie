@@ -16,6 +16,7 @@ pub mod sky;
 pub mod staff;
 pub mod weather;
 pub mod work;
+pub mod wrap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {

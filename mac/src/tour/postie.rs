@@ -194,6 +194,7 @@ pub fn steps() -> Vec<Step> {
         ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(true); }, Late(|| is_day("That was your day") && brief::told(None).contains("you promised")), Main),
         ("a promise that is done", || brief::press("Done: "), Late(|| brief::told(None).contains("promises kept")), Main),
         ("the end of the day in the dark", || theme("dark"), Here(|| is_day("That was your day")), Main),
+        ("the end of the week", || { theme("light"); brief::pretend_friday(true); }, Late(|| is_day("That was your week") && brief::told(None).contains("still open")), Main),
         ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Here(other), Front),
         ("the look before", || { shut(); prefs::choose(|settings| settings.look = "classic".into()); first_of("winter menu"); }, Here(|| !settings::is_sky()), Main),
     ]

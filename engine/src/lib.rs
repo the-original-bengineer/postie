@@ -30,6 +30,7 @@ pub mod microsoft;
 pub mod mime;
 pub mod names;
 pub mod outbox;
+pub mod pace;
 pub mod page;
 pub mod papers;
 pub mod people;

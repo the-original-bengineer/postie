@@ -8,12 +8,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use agenda::Event;
+use agenda::wrap::{self, Week};
 use agenda::day::{self, Day, Done, Waits};
 use agenda::sky::{self, Sky, Sun, Way, mix};
 use agenda::weather::{Air, CREDIT, hand};
 use agent::brief::{self as notes, Brief, Fact, Meeting};
 use agent::promises::{self, Promise};
 use dispatch2::DispatchQueue;
+use engine::firms;
+use engine::pace::{self, Pace};
 use engine::place::Folder;
 use engine::when;
 use objc2::rc::Retained;
@@ -203,6 +206,10 @@ pub struct State {
     /// What was ticked off just now and still stands there with its tick, and since when.
     ticked: RefCell<Vec<((u32, usize), Instant)>>,
     glints: Cell<bool>,
+    /// The person wants to see their week, also when it is not over yet. How it went, and how soon they answered in it and in the one before.
+    weekly: Cell<bool>,
+    week: RefCell<Week>,
+    paces: Cell<(Pace, Pace)>,
 }
 
 define_class!(
@@ -366,6 +373,13 @@ thread_local! {
     static EVENING: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
+/// Trial only: it is Friday afternoon of this week, or now again.
+pub fn pretend_friday(on: bool) {
+    let monday = wrap::begins(when::now());
+    EVENING.set(on.then(|| when::by_clock(when::midnight(monday, -4), 18 * 60 + 10)));
+    renew();
+}
+
 /// Trial only: work is over, or goes on.
 pub fn pretend(is_evening: bool) {
     let now = when::now();
@@ -469,6 +483,7 @@ pub fn hide(w: &Window) {
     }
     close_weather();
     with_board(|board| {
+        board.ivars().weekly.set(false);
         board.ivars().roll.set(None);
         if let Some(link) = board.ivars().link.take() {
             link.invalidate();
@@ -608,9 +623,14 @@ fn offer_the_end() {
     let (on, last) = settings::with(|settings| (settings.wraps_up, settings.wrapped));
     let now = when::now();
     let day = when::midnight(now, 0);
-    if on && last != day && !is_shown() && crate::in_sight() && crate::has_accounts() && today().is_over() {
+    if !on || last == day || is_shown() || !crate::in_sight() || !crate::has_accounts() {
+        return;
+    }
+    let today = today();
+    let is_week = wrap::is_over(&today);
+    if is_week || today.is_over() {
         settings::change(|settings| settings.wrapped = day);
-        toast::show("Your day is over. Here is how it went.", Some(("Show", Box::new(open))), 15.0);
+        toast::show(if is_week { "Your week is over. Here is how it went." } else { "Your day is over. Here is how it went." }, Some(("Show", Box::new(open))), 15.0);
     }
 }
 
@@ -689,6 +709,33 @@ pub fn today() -> Day {
     let hours = settings::with(|settings| (settings.day_starts, settings.day_ends));
     let events = book.next(when::midnight(now, 0), when::midnight(now, -2)).into_iter().map(planner::named).collect();
     Day::new(now, hours, events, !book.calendars.is_empty())
+}
+
+/// How the week goes, as far as the calendars of the person know it.
+fn this_week(now: u32) -> Week {
+    let book = planner::book();
+    let mut own = vec![];
+    with_mails(|mails| own.extend(mails.accounts.borrow().iter().filter_map(|one| firms::place(&one.address))));
+    let events: Vec<Event> = book.next(wrap::begins(now), when::midnight(wrap::next_monday(now), -1)).into_iter().map(planner::named).collect();
+    let mut week = Week::new(now, &events, &own, !book.calendars.is_empty());
+    // The person may call a client something else.
+    settings::with(|settings| for one in &mut week.with {
+        if let Some(name) = settings.client_names.get(&one.place).filter(|name| !name.is_empty()) {
+            one.name.clone_from(name);
+        }
+    });
+    week
+}
+
+/// Opens the brief with how the week went.
+pub fn open_week() {
+    with_board(|board| board.ivars().weekly.set(true));
+    open();
+    with_board(|board| {
+        board.ivars().weekly.set(true);
+        board.ivars().seen.set(None);
+        board.renew();
+    });
 }
 
 /// Has Claude look at the meeting that comes next, if the person wants that and it is near enough.
@@ -1210,6 +1257,21 @@ impl Board {
         with_mails(|mails| mails.work(when::midnight(new.now, 0), move |promises, sent, to| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
             with_board(|board| board.worked(promises, sent, to));
         })));
+        if self.is_week() {
+            let week = this_week(new.now);
+            let from = week.from;
+            let is_new = state.week.replace(week.clone()) != week;
+            if is_new {
+                self.glide();
+                state.over.get().inspect(|over| over.setNeedsDisplay(true));
+            }
+            with_mails(|mails| mails.paces(from, move |now, before| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
+                with_board(|board| if board.ivars().paces.replace((now, before)) != (now, before) {
+                    board.glide();
+                    board.ivars().over.get().inspect(|over| over.setNeedsDisplay(true));
+                });
+            })));
+        }
         let mut meetings = new.all;
         meetings.extend(new.tomorrow);
         for event in meetings.iter().filter(|event| event.end > new.now && !day::people(event).is_empty()) {
@@ -1308,6 +1370,12 @@ impl Board {
         with_window(|w| w.header.weather(words));
     }
 
+    /// Whether the page is about the whole week: on Friday when it is over, and whenever the person asks.
+    fn is_week(&self) -> bool {
+        let state = self.ivars();
+        state.seen.get().is_none() && (state.weekly.get() || wrap::is_over(&state.day.borrow()))
+    }
+
     /// What stands over the sky: the line, the greeting and the words under it.
     fn head(&self) -> (String, String, String) {
         let state = self.ivars();
@@ -1317,6 +1385,10 @@ impl Board {
             return (date, hand(seen / 60 * 60), day.seen(seen));
         }
         let waits: Vec<Waits> = state.waits.borrow().iter().map(|one| Waits { name: one.name.clone(), address: one.address.clone() }).collect();
+        if self.is_week() {
+            let (week, open) = (state.week.borrow(), state.done.borrow().open);
+            return (date, week.farewell(&own_name()), week.words(state.paces.get().0.sent, open));
+        }
         if day.is_over() {
             return (date, day.farewell(&own_name()), day.wrapped(&state.done.borrow(), &waits, state.total.get()));
         }
@@ -1509,6 +1581,7 @@ impl Board {
         let is_over = day.is_over() && state.seen.get().is_none();
         page.part("first");
         let end = match &event {
+            _ if self.is_week() => self.wrap_week(&lines, PAD, 30.0, first),
             _ if is_over => self.wrap(&lines, &day, PAD, 30.0, first),
             Some(event) => self.meeting(&lines, &day, event, PAD, 30.0, first),
             None => self.nothing(&lines, &day, PAD, 30.0, first),
@@ -1851,17 +1924,9 @@ impl Board {
 
     /// The end of the day: what got done, and how tomorrow begins.
     fn wrap(&self, lines: &Lines, day: &Day, x: f64, y: f64, wide: f64) -> f64 {
-        let (look, done, sun) = (lines.look, self.ivars().done.borrow().clone(), self.ivars().sky.get().sun);
-        let pill = |words: &str, y: f64| {
-            let long = with_fonts(|f| f.date.width(words)).ceil();
-            lines.form.paint(rect(x, y, long + 41.0, 28.0), move |pen, _, area| {
-                pen.round(area, 14.0, &rgba(sun, if look.dark { 0.22 } else { 0.24 }));
-                pen.disc(rect(area.origin.x + 11.0, area.origin.y + 10.0, 8.0, 8.0), &rgb(sun));
-            });
-            lines.text(|f| &f.date, look.ink, words, x + 26.0, y, 28.0, long);
-        };
+        let (look, done) = (lines.look, self.ivars().done.borrow().clone());
         let page = lines.form.page;
-        pill("Done for today", y);
+        self.pill(lines, "Done for today", x, y);
         let mut y = y + 40.0;
         lines.text(|f| &f.title, look.ink, "What got done", x, y, 42.0, wide);
         y += 56.0;
@@ -1888,7 +1953,7 @@ impl Board {
         page.part("tomorrow");
         lines.rule(x, y, wide);
         y += 28.0;
-        pill("Tomorrow", y);
+        self.pill(lines, "Tomorrow", x, y);
         y += 38.0;
         let moves = self.ivars().promises.borrow().iter().filter(|one| one.due < when::midnight(day.now, -2)).count();
         match &day.tomorrow {
@@ -1918,7 +1983,139 @@ impl Board {
             week::open();
             week::go(tomorrow);
         }));
+        lines.link("Your week so far", x, y + 60.0, || DispatchQueue::main().exec_async(open_week));
+        y + 84.0
+    }
+
+    /// The end of the week: with whom the time went, what got done, what is still open, and how Monday begins.
+    fn wrap_week(&self, lines: &Lines, x: f64, y: f64, wide: f64) -> f64 {
+        let (state, look, sun) = (self.ivars(), lines.look, self.ivars().sky.get().sun);
+        let (week, (pace, before)) = (state.week.borrow().clone(), state.paces.get());
+        let page = lines.form.page;
+        let (is_over, now) = (wrap::is_over(&state.day.borrow()), week.now);
+        self.pill(lines, if is_over { "Done for the week" } else { "This week so far" }, x, y);
+        let mut y = y + 40.0;
+        lines.text(|f| &f.title, look.ink, "Your week", x, y, 42.0, wide);
+        y += 56.0;
+
+        let (left, room) = (x + 126.0, wide - 126.0);
+        if week.is_known {
+            page.part("time with");
+            lines.rule(x, y, wide);
+            lines.text(|f| &f.plain, look.grey, "Time with", x, y + 13.0, 22.0, 112.0);
+            y += 13.0;
+            if week.with.is_empty() {
+                lines.text(|f| &f.fact, look.ink, "Nobody. There was no meeting.", left, y, 22.0, room);
+                y += 22.0;
+            }
+            let most = week.with.first().map_or(1, |one| one.minutes.max(1));
+            for one in week.with.iter().take(5) {
+                page.part(&format!("with {}", one.name));
+                let (time, place) = (wrap::long(one.minutes), one.place.clone());
+                let long = with_fonts(|f| f.people.width(&time)).ceil();
+                lines.right(|f| &f.people, look.grey, &time, x + wide, y, 22.0);
+                let used = lines.text(|f| &f.fact, look.ink, &one.name, left, y, 22.0, room - long - 14.0);
+                let part = f64::from(one.minutes) / f64::from(most);
+                lines.form.paint(rect(left, y + 25.0, room, 5.0), move |pen, _, area| {
+                    pen.round(area, 2.5, &rgba(sun, if look.dark { 0.16 } else { 0.18 }));
+                    pen.round(rect(area.origin.x, area.origin.y, (area.size.width * part).max(5.0), 5.0), 2.5, &rgb(sun));
+                });
+                if !place.is_empty() {
+                    lines.form.hit(rect(left - 8.0, y - 2.0, used + 16.0, 26.0), 8.0, move || { let place = place.clone(); DispatchQueue::main().exec_async(move || { close(); client::open(&place); }) });
+                }
+                y += 40.0;
+            }
+            if week.with.len() > 5 {
+                lines.text(|f| &f.people, look.grey, &format!("and {} more", week.with.len() - 5), left, y - 4.0, 20.0, room);
+                y += 20.0;
+            }
+            y += 4.0;
+        }
+
+        let several = |all: &[String], none: &str| match all {
+            [] => none.to_string(),
+            all if all.len() <= 4 => all.join("\n"),
+            all => format!("{}\nand {} more", all[..3].join("\n"), all.len() - 3),
+        };
+        let mut rows = vec![];
+        if week.is_known && week.meetings > 0 {
+            rows.push(("Meetings", format!("{}, for {} in all", week.meetings, wrap::long(week.minutes))));
+        }
+        rows.push(("Mail", format!("{} sent.{}", if pace.sent == 0 { "None".into() } else { pace.sent.to_string() }, pace::told(pace, before).map_or(String::new(), |told| format!("\n{told}")))));
+        let kept = promises::kept(&dir(), week.from);
+        rows.push(("Promises kept", several(&kept, "None noted.")));
+        let open: Vec<String> = state.promises.borrow().iter().filter(|one| one.due < when::midnight(now, -1)).map(|one| one.words.clone()).collect();
+        rows.push(("Still open", several(&open, "Nothing. You kept them all.")));
+        for (name, words) in rows {
+            page.part(name);
+            lines.rule(x, y, wide);
+            lines.text(|f| &f.plain, look.grey, name, x, y + 13.0, 22.0, 112.0);
+            let mut high = 0.0;
+            for line in words.lines() {
+                page.part(&format!("{name}: {line}"));
+                high += lines.paragraph(|f| &f.fact, look.ink, line, left, y + 13.0 + high, 22.0, room, 2).0;
+            }
+            y += 26.0 + high;
+        }
+
+        page.part("monday");
+        lines.rule(x, y, wide);
+        y += 28.0;
+        self.pill(lines, "Monday", x, y);
+        y += 38.0;
+        let monday = wrap::next_monday(now);
+        for event in week.monday.iter().take(3) {
+            page.part(&format!("monday {}", event.id));
+            let time = hand(event.start);
+            lines.text(|f| &f.people, look.grey, &time, x, y, 24.0, 112.0);
+            let people = day::people(event);
+            let names: Vec<String> = people.iter().map(|guest| day::first(&day::called(guest)).to_string()).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let title = if event.title.is_empty() { "No title" } else { &event.title };
+            lines.text(|f| &f.fact, look.ink, &if names.is_empty() { title.to_string() } else { format!("{title}, with {}", day::list(&names, 2)) }, left, y, 24.0, room);
+            y += 26.0;
+        }
+        if week.monday.is_empty() && week.is_known {
+            lines.text(|f| &f.lesser, look.ink, "Nothing in the calendar", x, y, 30.0, wide);
+            y += 34.0;
+        }
+        let mut more = vec![];
+        if week.monday.len() > 3 {
+            more.push(format!("{} more in the calendar.", day::number(week.monday.len() - 3)));
+        }
+        let due = state.promises.borrow().iter().filter(|one| one.due >= when::midnight(now, -1) && one.due < when::midnight(monday, -1)).count();
+        if due > 0 {
+            more.push(if due == 1 { "One promise is due by then.".into() } else { format!("{} promises are due by then.", day::number(due)) });
+        }
+        if !more.is_empty() {
+            lines.text(|f| &f.people, look.grey, &more.join(" "), x, y + 2.0, 20.0, wide);
+            y += 26.0;
+        }
+        y += 14.0;
+        lines.button(|f| &f.button, "See Monday", x, y, 44.0, 24.0, true, move || DispatchQueue::main().exec_async(move || {
+            week::open();
+            week::go(monday);
+        }));
+        if !is_over {
+            lines.link("Back to today", x, y + 60.0, || with_board(|board| {
+                board.ivars().weekly.set(false);
+                board.glide();
+                board.ivars().over.get().inspect(|over| over.setNeedsDisplay(true));
+            }));
+            return y + 84.0;
+        }
         y + 44.0
+    }
+
+    /// A word on the colour of the sun, over what it is about.
+    fn pill(&self, lines: &Lines, words: &str, x: f64, y: f64) {
+        let (look, sun) = (lines.look, self.ivars().sky.get().sun);
+        let long = with_fonts(|f| f.date.width(words)).ceil();
+        lines.form.paint(rect(x, y, long + 41.0, 28.0), move |pen, _, area| {
+            pen.round(area, 14.0, &rgba(sun, if look.dark { 0.22 } else { 0.24 }));
+            pen.disc(rect(area.origin.x + 11.0, area.origin.y + 10.0, 8.0, 8.0), &rgb(sun));
+        });
+        lines.text(|f| &f.date, look.ink, words, x + 26.0, y, 28.0, long);
     }
 
     /// The draft that is ready, with the way to look at it and send it. Nothing leaves from here.

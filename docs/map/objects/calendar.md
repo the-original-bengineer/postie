@@ -10,7 +10,7 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: f3d2a8e54f2c0442
+Reviewed: c0c421e6dbfdcd2c
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,7 +21,7 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L87) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L172) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L21-L55) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L173) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L21-L55) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 

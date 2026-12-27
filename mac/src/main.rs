@@ -1379,6 +1379,11 @@ define_class!(
             with_window(|w| if w.window.isVisible() { read_all(w.place()) });
         }
 
+        #[unsafe(method(showWeek:))]
+        fn show_week(&self, _sender: Option<&NSObject>) {
+            brief::open_week();
+        }
+
         #[unsafe(method(showTemplates:))]
         fn show_templates(&self, _sender: Option<&NSObject>) {
             prefs::open(prefs::Tab::Templates, None);
@@ -2030,7 +2035,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Do("Your Week", sel!(showWeek:), "", none), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![

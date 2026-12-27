@@ -30,6 +30,7 @@ use engine::outbox::Unsent;
 use engine::papers::{self, Shelf};
 use engine::rhythm::Silence;
 use engine::invite::{self, Guest, Invite, Said, Wants};
+use engine::pace::{self, Pace};
 use engine::people::{People, addresses, groups};
 use engine::place::{Folder, first as put_first};
 use engine::query::{self, Context, Hits, Sure, search};
@@ -84,6 +85,8 @@ pub enum Ask {
     Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
     /// What the person has promised and not kept, and what they sent since this moment.
     Work(u32, Box<dyn FnOnce(Vec<Promise>, usize, Vec<String>) + Send>),
+    /// How much the person has sent and how soon they answered from this moment on, and in the week before it.
+    Paces(u32, Box<dyn FnOnce(Pace, Pace) + Send>),
     /// Times that were offered in a mail or taken by an answer since the last look.
     Offers(Box<dyn FnOnce(Vec<News>) + Send>),
     /// Whether somebody has answered whom the person wants to nudge, or a nudge is wanted now. The number is when in the morning that is.
@@ -779,6 +782,10 @@ impl Mails {
         self.send(Ask::Work(since, Box::new(give)));
     }
 
+    pub fn paces(&self, from: u32, give: impl FnOnce(Pace, Pace) + Send + 'static) {
+        self.send(Ask::Paces(from, Box::new(give)));
+    }
+
     /// Times that were offered in a mail or taken by an answer since the last look.
     pub fn offers(&self, give: impl FnOnce(Vec<News>) + Send + 'static) {
         self.send(Ask::Offers(Box::new(give)));
@@ -1382,6 +1389,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     }
                     give(open, count, to);
                 }
+                Ask::Paces(from, give) => give(pace::of(&index, from, u32::MAX), pace::of(&index, when::midnight(from, 7), from)),
                 // Where that cannot be looked up or written down, nothing is held, and nothing else suffers from it.
                 Ask::Offers(give) => give(holds::look(&store, &index, dir, when::now()).unwrap_or_default()),
                 Ask::Chases(minutes, give) => give(chase::look(&store, &index, dir, when::now(), minutes).unwrap_or_default()),
