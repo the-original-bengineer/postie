@@ -4,6 +4,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::time::{Duration, Instant};
 
+use agent::agreed;
 use agent::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste};
 use agent::{Helper, Reach, answer, morning};
 use dispatch2::DispatchQueue;
@@ -421,6 +422,7 @@ fn sort(dir: std::path::PathBuf, (nudges, replies): (bool, bool)) {
 const ROUNDS: usize = 20;
 
 thread_local! {
+    static AGREEING: RefCell<Option<(String, Instant, Stop)>> = const { RefCell::new(None) };
     static CLEARING: RefCell<Option<Stop>> = const { RefCell::new(None) };
 }
 
@@ -537,6 +539,70 @@ pub fn prepare(one: agent::brief::Meeting) {
         PREPARING.set(None);
         agents::prepares(None);
     }
+}
+
+/// The client for whom Claude looks what was agreed, and since when it does.
+pub fn agreeing() -> Option<(String, Instant)> {
+    AGREEING.with_borrow(|now| now.as_ref().map(|(place, since, _)| (place.clone(), *since)))
+}
+
+pub fn stop_agreeing() {
+    if let Some((.., stop)) = AGREEING.with_borrow(Clone::clone) {
+        std::thread::spawn(move || stop.now());
+    }
+}
+
+/// Has Claude go through the mail with this client and note what was agreed (`agent::agreed`), because the person has asked for it. It can search and read, and write nothing but those notes.
+pub fn agree(client: agreed::Client) {
+    if agreeing().is_some() || !crate::has_accounts() {
+        return;
+    }
+    let (dir, stop, app, taste) = (crate::brief::dir(), Stop::default(), agents::way(), taste(Helper::Claude));
+    let before = agreed::of(&dir, &client.place);
+    agents::settles(Some(client.clone()));
+    AGREEING.set(Some((client.place.clone(), Instant::now(), stop.clone())));
+    let late = stop.clone();
+    crate::later(PATIENCE, move || _ = std::thread::spawn(move || late.now()));
+    let begun = std::thread::Builder::new().name("agreed".into()).spawn(move || {
+        let started = engine::when::now();
+        let run = || -> Result<bool, String> {
+            let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
+            let (mut wrong, mut over) = (None, false);
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Agreed, taste, text: agreed::question(before.looked == 0) };
+            claude::ask(&question, &stop, |said| match said {
+                Said::Wrong(why) => wrong = Some(why),
+                Said::Done => over = true,
+                _ => {}
+            });
+            match wrong {
+                _ if stop.is_stopped() => Ok(false),
+                Some(why) => Err(why),
+                None => Ok(over),
+            }
+        };
+        let how = run();
+        if how == Ok(true) {
+            _ = agreed::looked(&dir, &client.place, started);
+        }
+        let new = agreed::of(&dir, &client.place).entries.len().saturating_sub(before.entries.len());
+        DispatchQueue::main().exec_async(move || {
+            AGREEING.set(None);
+            agents::settles(None);
+            crate::client::agreed();
+            let (name, place) = (client.name, client.place);
+            match how {
+                Ok(_) if new > 0 => toast::show(&format!("{} agreed with {name}", if new == 1 { "1 thing".into() } else { format!("{new} things") }), Some(("Show", Box::new(move || crate::client::open(&place)))), 8.0),
+                Ok(true) => toast::show(&format!("Nothing new was agreed with {name}"), None, 6.0),
+                Ok(false) => {}
+                Err(why) => toast::warn(&format!("Claude could not look. {why}")),
+            }
+        });
+    });
+    if begun.is_err() {
+        AGREEING.set(None);
+        agents::settles(None);
+    }
+    crate::client::agreed();
 }
 
 /// Shows the conversation of a mail that Claude named: in the list where it stands, in the Inbox, or else in a window of its own.

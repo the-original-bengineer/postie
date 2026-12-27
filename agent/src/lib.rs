@@ -12,6 +12,7 @@ use engine::changes::Action;
 use engine::compose::Origin;
 use engine::worker::Paper;
 
+pub mod agreed;
 pub mod answer;
 pub mod brief;
 pub mod chase;
@@ -52,13 +53,15 @@ pub enum Reach {
     Chase(u32),
     /// Looks at one meeting and at mail, and notes what it found out about that meeting. The names in it are for nobody else here.
     Brief,
+    /// Looks at mail, and notes what the person and one client have agreed.
+    Agreed,
 }
 
 /// Before the number of the mail, as `Reach::Chase` is called.
 const CHASE: &str = "chase-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 5] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief")];
+    pub const NAMED: [(Self, &str); 6] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -88,7 +91,7 @@ impl Reach {
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief => 0,
+            Self::Sort | Self::Brief | Self::Agreed => 0,
             Self::Chase(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -100,11 +103,14 @@ impl Reach {
         if self == Self::Brief {
             return matches!(tool, "read_meeting" | "search_mail" | "read_conversation" | "save_meeting_brief");
         }
+        if self == Self::Agreed {
+            return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed");
+        }
         if matches!(self, Self::Chase(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
-            "read_meeting" | "save_meeting_brief" => false,
+            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
@@ -214,4 +220,10 @@ pub trait App: Send + Sync {
 
     /// Something new is known about a meeting.
     fn prepared(&self);
+
+    /// The client about whom the person asks what was agreed. An error says that they ask about nobody now.
+    fn client(&self) -> Option<Result<agreed::Client, String>>;
+
+    /// Something was noted about that client.
+    fn agreed(&self);
 }

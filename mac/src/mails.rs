@@ -788,6 +788,11 @@ impl Mails {
         self.send(Ask::Chases(minutes, Box::new(give)));
     }
 
+    /// Whether this number still belongs to the mail with this date, and it is there.
+    pub fn is_of(&self, mail: u32, date: u32) -> bool {
+        self.store.mail(mail).is_ok_and(|one| one.date == date && one.flags & (GONE | TRASH) == 0)
+    }
+
     /// The address of the account that this mail belongs to.
     pub fn address_of(&self, mail: u32) -> String {
         let account = self.store.mail(mail).map(|mail| mail.account).ok();

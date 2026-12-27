@@ -167,6 +167,7 @@ pub fn steps() -> Vec<Step> {
         ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("all clients", || { theme("light"); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
         ("one client", || client::open("chenandmoss.example"), Late(|| stead::is(stead::What::Client) && client::has_files()), Main),
+        ("what was agreed with a client", client::pretend, Late(|| !agent::agreed::of(&brief::dir(), "chenandmoss.example").entries.is_empty()), Main),
         ("the client in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("clients who are quiet", || { theme("light"); with_window(|w| w.header.search("")); missed::pretend(&[("casaoliva.example", 23, 6.0), ("weber-messebau.example", 41, 12.0)]); }, Late(|| stead::is(stead::What::Client) && !missed::all().is_empty()), Main),
         ("all files", || { with_window(|w| w.places.choose(Place { account: None, folder: Folder::Files })); }, Late(|| stead::is(stead::What::Files) && papers::told().1 > 1), Main),

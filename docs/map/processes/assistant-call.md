@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: 9158122fcf613e9a
+Reviewed: 6414a114aac959c6
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -23,9 +23,9 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Steps
 
-1. The [headless entry](../../../mac/src/agents.rs#L41-L49) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
+1. The [headless entry](../../../mac/src/agents.rs#L44-L52) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
 2. [Line::may](../../../agent/src/talk.rs#L83-L99) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L102) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
-3. [Desk::call](../../../agent/src/desk.rs#L119-L148) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L207-L214) saves an assistant draft with no send time.
+3. [Desk::call](../../../agent/src/desk.rs#L119-L150) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L215-L222) saves an assistant draft with no send time.
 
 ## If you change this
 
@@ -38,8 +38,8 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## See
 
-[Socket startup](../../../mac/src/agents.rs#L51-L59), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
+[Socket startup](../../../mac/src/agents.rs#L54-L62), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L627) and [bridge reconnection](../../../agent/tests/whole.rs#L836).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L674) and [bridge reconnection](../../../agent/tests/whole.rs#L883).

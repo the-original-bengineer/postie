@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use agenda::{Event, Wish, day};
+use agent::agreed::{self, Entry};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use engine::firms::{self, Firm};
 use engine::index::Row;
@@ -18,6 +19,7 @@ use crate::button::{Button, Pick, Style};
 use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::mails::Told;
+use crate::spark::{self, Play};
 use crate::stead::{self, What};
 use crate::{card, claude, composer, faces, grouped, icons, missed, panes, papers, plan, planner, settings, toast, week, with_mails, with_window};
 
@@ -32,6 +34,7 @@ const OPEN: usize = 8;
 const PEOPLE: usize = 8;
 const FILES: usize = 8;
 const COMING: usize = 3;
+const SETTLED: usize = 8;
 const MOST: usize = 80;
 /// Between them and the person, and between the person and them.
 const YOURS: u32 = 0xe8_8a_1c;
@@ -53,6 +56,8 @@ struct State {
     files: Vec<(u32, u32, String, String)>,
     /// The person gives this client another name right now.
     renames: String,
+    /// The client of whom everything that was agreed is shown.
+    unfolds: String,
 }
 
 thread_local! {
@@ -395,6 +400,8 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
         y += 24.0;
     }
 
+    y = agreements(form, &firm, &files, x, y, room);
+
     if week::is_connected() {
         let (coming, last) = meetings(&firm.place);
         y = heading(form, x, y, room, "Meetings");
@@ -473,6 +480,127 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
     y + 40.0
 }
 
+/// Something new was noted about a client, or Claude begins to look or ends.
+pub fn agreed() {
+    if stead::is(What::Client) {
+        stead::renew();
+    }
+}
+
+/// A file that both sides have signed says so in its name.
+fn is_signed(name: &str) -> bool {
+    let low = name.to_lowercase();
+    ["signed", "unterschrieben", "sign\u{e9}", "firmado", "firmato", "getekend"].iter().any(|word| low.contains(word)) && !["unsigned", "to be signed", "not signed", "for signature"].iter().any(|word| low.contains(word))
+}
+
+/// What was settled with a client, the newest first: a line down the side, a dot for each, and the mail that says so behind it.
+fn agreements(form: &Form, firm: &Firm, files: &[(u32, u32, String, String)], x: f64, y: f64, room: f64) -> f64 {
+    let (now, page) = (when::now(), agreed::of(&crate::brief::dir(), &firm.place));
+    let color = |kind: agreed::Kind| match kind { agreed::Kind::Price => 0x2f_9e_5b, agreed::Kind::Date => THEIRS, agreed::Kind::Scope => QUIET };
+    // What it says, what kind of thing that is, its colour, the mail with its date, and the entry behind it.
+    let mut all: Vec<(String, &str, u32, (u32, u32), Option<Entry>)> = page.entries.iter().filter(|one| !one.is_off).map(|one| (one.words.clone(), one.kind.title(), color(one.kind), (one.mail, one.date), Some(one.clone()))).collect();
+    all.extend(files.iter().filter(|file| is_signed(&file.3)).map(|(mail, date, _, name)| (name.rsplit_once('.').map_or(&**name, |one| one.0).to_string(), "Signed", YOURS, (*mail, *date), None)));
+    all.sort_by_key(|one| std::cmp::Reverse(one.3.1));
+    let is_whole = STATE.with_borrow(|state| state.unfolds == firm.place);
+    let shown = if is_whole { all.len() } else { all.len().min(SETTLED) };
+
+    let mut y = heading(form, x, y, room, "What you agreed");
+    if shown > 0 {
+        let space = room - 46.0 - 44.0;
+        let highs: Vec<f64> = all.iter().take(shown).map(|one| 34.0 + 19.0 * themed(|t| Pen::lines(&t.side, &one.0, space)).clamp(1, 3) as f64).collect();
+        let whole: f64 = highs.iter().sum();
+        let (first, last) = (highs[0], highs[shown - 1]);
+        form.paint(rect(x, y, room, whole), move |pen, t, area| {
+            pen.round(area, 14.0, &t.field);
+            if shown > 1 {
+                pen.fill(rect(area.origin.x + 21.5, area.origin.y + first.min(24.0), 1.5, area.size.height - first.min(24.0) - last + 20.0), &t.line);
+            }
+        });
+        for ((words, kind, color, (mail, date), entry), high) in all.into_iter().take(shown).zip(highs) {
+            form.paint(rect(x + 17.0, y + 15.0, 10.0, 10.0), move |pen, t, area| {
+                pen.disc(rect(area.origin.x - 3.0, area.origin.y - 3.0, 16.0, 16.0), &t.field);
+                pen.disc(area, &rgb(color));
+            });
+            text(form, rect(x + 46.0, y + 10.0, space, high - 34.0), &words, |pen, t, area, words| pen.paragraph(&t.side, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width, 3));
+            grey(form, rect(x + 46.0, y + high - 24.0, space, 17.0), &format!("{kind} \u{b7} {}", when::in_list(date, now)));
+            if let Some(entry) = entry {
+                let (off, place) = (rect(x + room - 36.0, y + high / 2.0 - 12.0, 24.0, 24.0), firm.place.clone());
+                text(form, off, "Take this off the list", |pen, t, area, _| pen.icon(&t.icons.close, area.origin.x + 7.0, area.origin.y + 7.0, 10.0, &t.grey));
+                form.press(off, 12.0, move || put_off(&place, &entry));
+            }
+            form.hit(rect(x, y, room, high), 12.0, move || later(move || show(mail, date)));
+            y += high;
+        }
+        y += 10.0;
+    }
+    if shown < page.entries.iter().filter(|one| !one.is_off).count() || is_whole {
+        let (words, place) = (if is_whole { "Show Less" } else { "Show All" }, firm.place.clone());
+        let area = rect(x + 6.0, y, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
+        text(form, area, words, |pen, t, area, words| _ = pen.text(&t.side, &t.accent, words, area.origin.x + 8.0, area.origin.y, 26.0, area.size.width));
+        form.hit(area, 8.0, move || {
+            STATE.with_borrow_mut(|state| state.unfolds = if is_whole { String::new() } else { place.clone() });
+            stead::glide();
+        });
+        y += 34.0;
+    }
+
+    let lets_in = settings::with(|settings| settings.agents);
+    match claude::agreeing() {
+        Some((place, since)) if place == firm.place => {
+            let mark = Page::new(form.page.mtm(), 26.0);
+            mark.bare();
+            mark.setFrame(rect(x, y + 2.0, 26.0, 26.0));
+            Form::new(&mark).paint(rect(0.0, 0.0, 26.0, 26.0), move |pen, _, _| spark::draw(pen, (0.0, 0.0), 26.0, Play::Thinks, since.elapsed().as_secs_f64()));
+            form.add(&mark);
+            mark.beat(std::time::Duration::from_secs(600));
+            let words = format!("Claude is reading your mail with {}\u{2026}", firm.name);
+            let wide = themed(|t| t.side.width(&words)).ceil();
+            text(form, rect(x + 36.0, y, wide + 4.0, BUTTON), &words, |pen, t, area, words| _ = pen.text(&t.side, &t.text, words, area.origin.x, area.origin.y, BUTTON, area.size.width));
+            button(form, x + 36.0 + wide + 14.0, y, |i| &i.square, "Stop", claude::stop_agreeing);
+            y += BUTTON;
+        }
+        busy => {
+            let words = if !lets_in {
+                "Claude can list the prices, dates and scope that you settled, each with the mail that says so. Turn it on in the panel first.".to_string()
+            } else if page.looked == 0 {
+                format!("Claude can go through your mail with {} and list the prices, dates and scope that you settled, each with the mail that says so. That mail goes to Anthropic then.", firm.name)
+            } else {
+                format!("Claude looked {}. It reads only newer mail the next time.", when::in_mail(page.looked, now))
+            };
+            let lines = themed(|t| Pen::lines(&t.note, &words, room)).clamp(1, 3);
+            text(form, rect(x, y, room, 18.0 * lines as f64), &words, move |pen, t, area, words| pen.paragraph(&t.note, &t.grey, words, area.origin.x, area.origin.y, 18.0, area.size.width, lines));
+            y += 18.0 * lines as f64 + 10.0;
+            let client = agreed::Client { place: firm.place.clone(), name: firm.name.clone() };
+            if !lets_in {
+                button(form, x, y, |i| &i.spark, "Open the Panel", || crate::side::set(Some(crate::side::Side::Claude)));
+            } else if busy.is_none() {
+                button(form, x, y, |i| &i.spark, if page.looked == 0 { "Find What You Agreed" } else { "Look Again" }, move || claude::agree(client.clone()));
+            }
+            y += BUTTON;
+        }
+    }
+    y + 26.0
+}
+
+/// Opens the mail that says so. After all mail was fetched anew its number belongs to another one.
+fn show(mail: u32, date: u32) {
+    let mut is_it = false;
+    with_mails(|mails| is_it = mails.is_of(mail, date));
+    if is_it { claude::go_to(mail) } else { toast::show("This mail is not here any more", None, 5.0) }
+}
+
+fn put_off(place: &str, entry: &Entry) {
+    let put = |place: &str, entry: &Entry, is_off: bool| {
+        if let Err(trouble) = agreed::put(&crate::brief::dir(), place, entry, is_off) {
+            toast::warn(&format!("That could not be saved: {trouble}"));
+        }
+        stead::glide();
+    };
+    put(place, entry, true);
+    let (place, entry) = (place.to_string(), entry.clone());
+    toast::show("Taken off the list", Some(("Undo", Box::new(move || put(&place, &entry, false)))), 6.0);
+}
+
 /// This company is no client from now on. Its mail stays as it is.
 fn leave_out(place: String, name: String) {
     settings::change(|settings| settings.no_clients.push(place.clone()));
@@ -524,6 +652,22 @@ pub fn faced() {
     if stead::is(What::Client) {
         stead::renew();
     }
+}
+
+/// Trial only: a few things were agreed with the client on the page.
+pub fn pretend() {
+    let (place, mut mails) = STATE.with_borrow(|state| (state.place.clone(), state.mails.iter().copied().collect::<Vec<_>>()));
+    mails.sort_unstable();
+    let said = [
+        (agreed::Kind::Price, "The print costs 4,800, half of it up front."), (agreed::Kind::Scope, "The studio hangs the panels, and the frames come from the gallery."), (agreed::Kind::Date, "The panels arrive on 12 January, before ten in the morning."),
+        (agreed::Kind::Price, "The price goes to 5,200 from 4,800, because the big panel became wider."),
+    ];
+    let mut new = vec![];
+    with_mails(|all| new.extend(said.into_iter().zip(&mails).filter_map(|((kind, words), mail)| Some(Entry { kind, words: words.into(), mail: *mail, date: all.opened(*mail)?.date, is_off: false }))));
+    _ = agreed::add(&crate::brief::dir(), &place, new);
+    _ = agreed::looked(&crate::brief::dir(), &place, when::now());
+    settings::change(|settings| settings.agents = true);
+    stead::renew();
 }
 
 /// Trial only: whether the files of the client on the page are there.

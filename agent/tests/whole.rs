@@ -12,6 +12,7 @@ use agent::holds::{self, News};
 use agent::needs::{self, Group, Needs};
 use agent::promises::{self, Promise, Promises};
 use agent::free::Calendar;
+use agent::agreed;
 use agent::brief::{self, Meeting};
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
@@ -40,6 +41,7 @@ struct Fake {
     calendar: Mutex<Result<Calendar, String>>,
     wishes: Mutex<Vec<agenda::Wish>>,
     meeting: Mutex<Option<Meeting>>,
+    client: Mutex<Option<agreed::Client>>,
 }
 
 fn now() -> i64 {
@@ -129,6 +131,14 @@ impl App for Fake {
     fn prepared(&self) {
         self.sorted.fetch_add(100, Ordering::Relaxed);
     }
+
+    fn client(&self) -> Option<Result<agreed::Client, String>> {
+        Some(self.client.lock().unwrap().clone().ok_or("The person asks about nobody now.".into()))
+    }
+
+    fn agreed(&self) {
+        self.sorted.fetch_add(1_000, Ordering::Relaxed);
+    }
 }
 
 struct Trial {
@@ -145,7 +155,7 @@ impl Trial {
         let _ = std::fs::remove_dir_all(&dir);
         sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default() });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default(), client: Mutex::default() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -570,6 +580,43 @@ fn holds_what_was_offered_until_one_is_taken() {
     assert!(look().is_empty() && holds::open(&trial.app.dir).len() == 1);
     holds::end(&trial.app.dir, hold.mail).unwrap();
     assert!(holds::open(&trial.app.dir).is_empty());
+}
+
+#[test]
+fn notes_what_was_agreed_with_one_client() {
+    let trial = Trial::of("agreed", 200);
+    let say = |calls: &[(&str, Value)]| {
+        let asked: String = calls.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Agreed, Cursor::new(asked), &mut said).unwrap();
+        String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["result"].clone()).map(|one| (one["isError"] == false).then(|| serde_json::from_str::<Value>(one["content"][0]["text"].as_str().unwrap()).unwrap())).collect::<Vec<_>>()
+    };
+    // Any mail from somebody else, and one from another place.
+    let (theirs, other, place) = {
+        let found = trial.with(INBOX, SENT | DRAFT | LIST | TRASH | SPAM);
+        let store = trial.app.store.lock().unwrap();
+        let all: Vec<(u32, String)> = found.into_iter().filter_map(|mail| Some((mail, engine::firms::place(&engine::people::addresses(&store.head(mail).ok()?.from).first()?.1)?))).collect();
+        let (first, place) = all[0].clone();
+        (first, all.iter().find(|one| one.1 != place).unwrap().0, place)
+    };
+    assert!(say(&[("read_client", json!({}))])[0].is_none(), "nobody has asked");
+    *trial.app.client.lock().unwrap() = Some(agreed::Client { place: place.clone(), name: "Their Name".into() });
+    let read = say(&[("read_client", json!({}))]).remove(0).unwrap();
+    assert!(read["client"] == *place && read["query"] == engine::firms::search(&place) && read["since"].is_null() && read["noted"].as_array().unwrap().is_empty());
+    let entry = |mail: u32| json!([{ "kind": "price", "what": "The print costs 4,800.", "mail": mail }]);
+    let done = say(&[
+        ("note_agreed", json!({ "client": "other.example", "entries": entry(theirs) })), ("note_agreed", json!({ "client": place, "entries": entry(other) })), ("note_agreed", json!({ "client": place, "entries": [{ "kind": "mood", "what": "x", "mail": theirs }] })),
+        ("write_draft", json!({ "reply_to": theirs, "body": "x" })), ("organise", json!({ "mails": [theirs], "action": "archive" })), ("read_meeting", json!({})), ("note_agreed", json!({ "client": place, "entries": entry(theirs) })),
+    ]);
+    assert_eq!(done.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, false, false, false, true]);
+    assert_eq!(trial.app.sorted.load(Ordering::Relaxed), 1_000);
+    let page = agreed::of(&trial.app.dir, &place);
+    assert!(page.entries.len() == 1 && page.entries[0].mail == theirs && page.entries[0].kind == agreed::Kind::Price);
+    agreed::looked(&trial.app.dir, &place, when::now()).unwrap();
+    let read = say(&[("read_client", json!({}))]).remove(0).unwrap();
+    assert!(read["since"].is_string() && read["noted"][0]["what"] == "The print costs 4,800.");
+    // In the panel, where the person talks, there is no such thing.
+    assert!(trial.call("read_client", json!({})).is_err() && trial.call("note_agreed", json!({ "client": place, "entries": entry(theirs) })).is_err());
 }
 
 #[test]

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
+use agent::agreed::Client;
 use agent::brief::Meeting;
 use agent::free::Calendar;
 use agent::{App, Before, ONLY, Reach, TALK, Writer, door};
@@ -35,6 +36,8 @@ thread_local! {
     static HAS_DOOR: Cell<bool> = const { Cell::new(false) };
     /// The one meeting that Claude prepares now. There is none at any other time, so nobody can ask for one.
     static MEETING: RefCell<Option<Meeting>> = const { RefCell::new(None) };
+    /// The one client about whom the person asks what was agreed, while Claude looks for that.
+    static CLIENT: RefCell<Option<Client>> = const { RefCell::new(None) };
 }
 
 /// The other half of this, without a window and without mail: it speaks with the agent that started it.
@@ -131,6 +134,11 @@ fn said(count: usize, action: Action) -> String {
 /// From now on this is the meeting that Claude may read about, or none.
 pub fn prepares(one: Option<Meeting>) {
     MEETING.set(one);
+}
+
+/// From now on this is the client whose agreements Claude may note, or none.
+pub fn settles(one: Option<Client>) {
+    CLIENT.set(one);
 }
 
 /// For what the app itself writes in the same way, on a thread that is not the one of the window.
@@ -258,5 +266,13 @@ impl App for Mac {
 
     fn prepared(&self) {
         DispatchQueue::main().exec_async(crate::brief::prepared);
+    }
+
+    fn client(&self) -> Option<Result<Client, String>> {
+        there(SOON, |tell| _ = tell.send(CLIENT.with_borrow(Clone::clone).ok_or("The person asks about no client now.".to_string())))
+    }
+
+    fn agreed(&self) {
+        DispatchQueue::main().exec_async(crate::client::agreed);
     }
 }

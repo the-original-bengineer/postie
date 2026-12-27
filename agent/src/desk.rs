@@ -23,7 +23,7 @@ use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::promises;
 use crate::rest::Rest;
-use crate::{App, chase, clock, style};
+use crate::{App, agreed, chase, clock, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
 pub const ALLOWED: [&str; 11] =
@@ -139,6 +139,8 @@ impl Desk {
             "note_promises" => self.promises(given),
             "free_times" => self.free(given),
             "propose_invite" => self.propose(given),
+            "read_client" => self.client(),
+            "note_agreed" => self.agree(given),
             "read_meeting" => self.meeting(),
             "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
@@ -527,6 +529,41 @@ impl Desk {
         self.note("save_meeting_brief");
         self.app.prepared();
         Ok(json!({ "done": "Saved. The person sees it in their brief." }))
+    }
+
+    /// The client about whom the person asks what was agreed.
+    fn client(&self) -> Done<Value> {
+        let client = self.app.client().ok_or(SLOW)??;
+        let page = agreed::of(&self.dir, &client.place);
+        let noted: Vec<Value> = page.entries.iter().filter(|one| !one.is_off).map(|one| json!({ "kind": one.kind.name(), "what": one.words, "mail": one.mail, "date": clock::written(one.date) })).collect();
+        self.note("read_client");
+        let mut answer = json!({ "now": clock::written(when::now()), "client": client.place, "name": client.name, "query": engine::firms::search(&client.place), "noted": noted });
+        if let Some(since) = agreed::since(&page) {
+            answer["since"] = clock::written(since).into();
+        }
+        Ok(answer)
+    }
+
+    /// Notes down what was agreed with that client, and with no other.
+    fn agree(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let client = self.app.client().ok_or(SLOW)??;
+        if text(given_, "client")? != client.place {
+            return Err("That is not the client that read_client gives now. Call it again.".into());
+        }
+        let mut new = vec![];
+        for one in given(given_, "entries", Value::as_array)?.into_iter().flatten().take(agreed::MOST) {
+            let one = one.as_object().ok_or("Each entry has a \"kind\", \"what\" and a \"mail\".")?;
+            let kind = agreed::Kind::read(text(one, "kind")?).ok_or("\"kind\" is price, date or scope.")?;
+            let mail = given(one, "mail", number)?.ok_or("Which mail settles it? Give its \"mail\".")?;
+            let all = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was saved."))?;
+            let is_theirs = all.iter().any(|(_, head)| addresses(&head.from).iter().chain(&addresses(&head.to)).any(|(_, address)| engine::firms::place(address).as_deref() == Some(&client.place)));
+            let (found, _) = all.iter().find(|(one, _)| one.id == mail && one.flags & DRAFT == 0).filter(|_| is_theirs).ok_or_else(|| format!("{mail} is no mail with this client, and nothing was saved."))?;
+            new.push(agreed::Entry { kind, words: brief::tidy(text(one, "what")?), mail, date: found.date, is_off: false });
+        }
+        let count = agreed::add(&self.dir, &client.place, new).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.note(&format!("note_agreed: {count} new"));
+        self.app.agreed();
+        Ok(json!({ "done": format!("Saved, {count} of them new. The person sees them on the page of this client.") }))
     }
 
     /// The notes about how the person writes, and what they have sent when an agent is to make some.

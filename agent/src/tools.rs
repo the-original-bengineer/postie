@@ -83,6 +83,23 @@ fn all() -> Value {
             }),
             &["meeting"], false,
         ),
+        tool("read_client", "Read which client this is about", "The one client whose agreements the person wants to see: their name, a query for search_mail that finds all mail with them, what is noted already, and since when mail is new.", json!({}), &[], true),
+        tool(
+            "note_agreed", "Note what was agreed",
+            "Notes down what the person and this client have settled, for the page of the client in the app. Each entry has the mail that settles it, and the person can open that from there. Nothing happens to the mail or the calendar.",
+            json!({
+                "client": { "type": "string", "description": "The \"client\" that read_client gave" },
+                "entries": { "type": "array", "minItems": 1, "maxItems": 60, "items": {
+                    "type": "object", "required": ["kind", "what", "mail"], "additionalProperties": false,
+                    "properties": {
+                        "kind": { "type": "string", "enum": ["price", "date", "scope"], "description": "price: what it costs and how it is paid. date: when something is done or due. scope: what is delivered, by whom, and what is not part of it." },
+                        "what": { "type": "string", "maxLength": 180, "description": "One short plain sentence with the figures of the mail. Such as: The print costs 4,800, half of it up front" },
+                        "mail": mail,
+                    },
+                } },
+            }),
+            &["client", "entries"], false,
+        ),
         tool("what_is_open", "See what is open", "The conversation that the person has open in the app right now, with its text, and what is picked in the list. Start here when they say \"this\" or \"these\".", json!({}), &[], true),
         tool(
             "sort_needs", "Sort what needs the person",

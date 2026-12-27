@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: 228aa8556ef8669a
+Reviewed: caaa04777d561d52
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output
@@ -23,9 +23,9 @@ A useful proposal can still have the wrong account, guest or time. The user need
 
 ## Steps
 
-1. [Desk::propose](../../../agent/src/desk.rs#L474) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L242) calls [plan::propose](../../../mac/src/plan.rs#L364-L371), which checks for a writable calendar and opens the card.
+1. [Desk::propose](../../../agent/src/desk.rs#L476) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L250) calls [plan::propose](../../../mac/src/plan.rs#L364-L371), which checks for a writable calendar and opens the card.
 2. The person changes the card. A typed line sets the time, and [Plan::meant](../../../mac/src/plan.rs#L651) adds only guests whom it names without doubt and offers the others. The [send handler](../../../mac/src/plan.rs#L1124-L1152) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L325-L445) submits `Ask::Save`.
-3. [The worker](../../../agenda/src/work.rs#L174-L194) calls [Google save](../../../agenda/src/line.rs#L382) and applies a successful result to the book. A [mailed RSVP](../../../agenda/src/work.rs#L266) has a different path.
+3. [The worker](../../../agenda/src/work.rs#L117-L161) calls [Google save](../../../agenda/src/line.rs#L382) and applies a successful result to the book. A [mailed RSVP](../../../agenda/src/work.rs#L266) has a different path.
 
 ## If you change this
 
@@ -42,4 +42,4 @@ The [assistant](../objects/assistant.md) proposes. The [window](../objects/windo
 
 ## Verification
 
-Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L731), [explicit save](../../../agenda/tests/whole.rs#L281) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L367-L370). Inspect cancellation in the editor separately.
+Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L778), [explicit save](../../../agenda/tests/whole.rs#L281) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L367-L370). Inspect cancellation in the editor separately.
