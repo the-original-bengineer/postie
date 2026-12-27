@@ -110,6 +110,8 @@ pub struct Settings {
     /// Clients that stand before the others, and companies that are none, by their place.
     pub clients_first: Vec<String>,
     pub no_clients: Vec<String>,
+    /// What the person calls a client, by its place.
+    pub client_names: BTreeMap<String, String>,
     pub rules: Vec<Rule>,
     /// Who was asked to take the person off their list: their address, the own address that got their mail, and when.
     pub left: Vec<(String, String, u32)>,
@@ -261,6 +263,7 @@ impl Default for Settings {
             quiet: vec![],
             clients_first: vec![],
             no_clients: vec![],
+            client_names: BTreeMap::new(),
             rules: vec![],
             left: vec![],
             trusted: vec![],

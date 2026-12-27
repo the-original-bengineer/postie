@@ -838,6 +838,11 @@ impl Lines<'_> {
 /// The ground of a button on glass.
 pub fn capsule(pen: &Pen, area: CGRect, main: bool, look: Look) {
     let radius = area.size.height / 2.0;
+    // Where macOS has no glass the sheet is white, and white on it would be nothing.
+    if !main && !look.dark && !glass::is_there() {
+        pen.round(area, radius, &rgba(look.ink, 0.06));
+        return pen.border(area, radius, &rgba(look.ink, 0.05));
+    }
     if !main {
         pen.round(area, radius, &rgba(look.soft.0, look.soft.1));
         return pen.border(area, radius, &rgba(0xffffff, if look.dark { 0.14 } else { 0.7 }));
@@ -1220,7 +1225,7 @@ impl Board {
     /// The meetings along the way, each with its area and its place in the day.
     fn stops(&self) -> Vec<(CGRect, usize)> {
         let (day, way) = (self.ivars().day.borrow(), self.ivars().way.get());
-        let (time, (sun, down)) = (self.time(), self.sun_at());
+        let (time, (sun, down), words) = (self.time(), self.sun_at(), self.ivars().words.get());
         let widths: Vec<(f64, f64)> = day.all.iter().map(|event| {
             let wide = with_fonts(|f| f.stop.width(&event.title).max(f.time.width(&day::span(event.start, event.end)))).min(170.0);
             (way.at(event.start).0, wide.ceil() + 26.0)
@@ -1232,7 +1237,9 @@ impl Board {
             let y = match (y + 17.0).max(down + 37.0) {
                 _ if sun <= x - 40.0 || sun >= x + wide => y + 17.0,
                 under if under + 47.0 <= way.foot + UNDER - 2.0 => under,
-                _ => down - 41.0 - 47.0,
+                // Not into the words of the greeting. There it stands beside the sun.
+                _ if down - 88.0 >= words.origin.y + words.size.height => down - 88.0,
+                _ => return Some((rect(sun + 42.0, down - 24.0, wide, 47.0), n)),
             };
             Some((rect(left?, y, wide, 47.0), n))
         }).collect()

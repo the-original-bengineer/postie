@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use agenda::{Event, Wish, day};
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use engine::firms::{self, Firm};
 use engine::index::Row;
 use engine::place::Folder;
 use engine::when;
-use objc2::MainThreadOnly;
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::CGColor;
 
@@ -49,6 +49,8 @@ struct State {
     place: String,
     mails: HashSet<u32>,
     files: Vec<(u32, u32, String, String)>,
+    /// The person gives this client another name right now.
+    renames: String,
 }
 
 thread_local! {
@@ -124,12 +126,17 @@ pub fn want() {
     })));
 }
 
-/// The clients whom the person wants to see first come first.
+/// The clients whom the person wants to see first come first, each with the name that the person has for it.
 fn in_order(all: &[Firm]) -> Vec<Firm> {
     let first = settings::with(|settings| settings.clients_first.clone());
-    let mut all = all.to_vec();
+    let mut all: Vec<Firm> = all.iter().map(named).collect();
     all.sort_by_key(|firm| !first.contains(&firm.place));
     all
+}
+
+fn named(firm: &Firm) -> Firm {
+    let own = settings::with(|settings| settings.client_names.get(&firm.place).cloned()).filter(|name| !name.trim().is_empty());
+    Firm { name: own.unwrap_or_else(|| firm.name.clone()), ..firm.clone() }
 }
 
 fn is_with(event: &Event, place: &str) -> bool {
@@ -217,7 +224,7 @@ fn everybody(form: &Form, x: f64, room: f64) -> f64 {
         form.paint(rect(x, y, room, CARD), |pen, t, area| pen.round(area, 14.0, &t.field));
         logo(form, firm, rect(x + 14.0, y + (CARD - 38.0) / 2.0, 38.0, 38.0));
         let mut end = x + room - 34.0;
-        for (n, words, color) in [(theirs, "theirs", THEIRS), (yours, "yours", YOURS)] {
+        for (n, words, color) in [(theirs, "for them", THEIRS), (yours, "for you", YOURS)] {
             if n > 0 {
                 end = pill(form, end, y + CARD / 2.0, &format!("{n} {words}"), color) - 6.0;
             }
@@ -274,7 +281,8 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
         let is_it = state.place == place;
         (state.all.clone(), state.needs.clone(), state.waits.clone(), if is_it { state.mails.clone() } else { HashSet::new() }, if is_it { state.files.clone() } else { vec![] })
     });
-    let firm = all.iter().find(|firm| firm.place == place).cloned().unwrap_or_else(|| Firm { place: place.into(), name: firms::name(place), ..Firm::default() });
+    let firm = named(&all.iter().find(|firm| firm.place == place).cloned().unwrap_or_else(|| Firm { place: place.into(), name: firms::name(place), ..Firm::default() }));
+    let renames = STATE.with_borrow(|state| state.renames == place);
     let mut y = 18.0;
 
     // Back to all of them.
@@ -287,7 +295,16 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
     y += 38.0;
 
     logo(form, &firm, rect(x, y, 56.0, 56.0));
-    text(form, rect(x + 70.0, y + 4.0, room - 120.0, 28.0), &firm.name, |pen, t, area, words| _ = pen.text(&t.subject, &t.text, words, area.origin.x, area.origin.y, 28.0, area.size.width));
+    if renames {
+        let (mut line, own) = (Form::new(form.page), firm.place.clone());
+        (line.x, line.y) = (x + 70.0, y + 5.0);
+        let field = line.field("", &firm.name, "Name of this client", x + room - 60.0, move |typed| settings::change(|settings| _ = settings.client_names.insert(own.clone(), typed.trim().to_string())));
+        // The keys go there once the page stands.
+        let field = MainThreadBound::new(field, form.page.mtm());
+        later(move || if let Some(mtm) = MainThreadMarker::new() { field.get(mtm).window().inspect(|window| _ = window.makeFirstResponder(Some(&**field.get(mtm)))); });
+    } else {
+        text(form, rect(x + 70.0, y + 4.0, room - 120.0, 28.0), &firm.name, |pen, t, area, words| _ = pen.text(&t.subject, &t.text, words, area.origin.x, area.origin.y, 28.0, area.size.width));
+    }
     let sums = if firm.last == 0 { firm.place.clone() } else { format!("{} \u{b7} {} from them, {} from you", firm.place, grouped(u64::from(firm.received)), grouped(u64::from(firm.sent))) };
     grey(form, rect(x + 70.0, y + 32.0, room - 120.0, 18.0), &sums);
     let is_first = settings::with(|settings| settings.clients_first.contains(&firm.place));
@@ -345,7 +362,7 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
         for (is_yours, one) in open {
             let area = rect(x, y, room, LINE);
             face(form, &one.name, &one.address, one.trusted, rect(x + 14.0, y + 7.0, FACE, FACE));
-            let from = pill(form, x + room - 14.0, y + LINE / 2.0, if is_yours { "yours" } else { "theirs" }, if is_yours { YOURS } else { THEIRS });
+            let from = pill(form, x + room - 14.0, y + LINE / 2.0, if is_yours { "Your turn" } else { "Their turn" }, if is_yours { YOURS } else { THEIRS });
             let space = from - x - 58.0 - 10.0;
             text(form, rect(x + 58.0, y + 5.0, space, 19.0), &one.name, |pen, t, area, words| _ = pen.text(&t.chosen, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width));
             grey(form, rect(x + 58.0, y + 23.0, space, 17.0), &format!("{} \u{b7} {}", when::in_list(one.date, now), one.words));
@@ -418,9 +435,17 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
         y += 24.0;
     }
 
+    let words = if renames { "Keep This Name" } else { "Rename" };
+    let area = rect(x - 8.0, y, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
+    text(form, area, words, move |pen, t, area, words| _ = pen.text(&t.side, if renames { &t.accent } else { &t.grey }, words, area.origin.x + 8.0, area.origin.y, 26.0, area.size.width));
+    let own = firm.place.clone();
+    form.hit(area, 8.0, move || {
+        STATE.with_borrow_mut(|state| state.renames = if renames { String::new() } else { own.clone() });
+        stead::renew();
+    });
     let (place, name) = (firm.place.clone(), firm.name.clone());
     let words = "This Is Not a Client";
-    let area = rect(x - 8.0, y, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
+    let area = rect(area.origin.x + area.size.width + 6.0, y, themed(|t| t.side.width(words)).ceil() + 16.0, 26.0);
     text(form, area, words, |pen, t, area, words| _ = pen.text(&t.side, &t.grey, words, area.origin.x + 8.0, area.origin.y, 26.0, area.size.width));
     form.hit(area, 8.0, move || { let (place, name) = (place.clone(), name.clone()); later(move || leave_out(place, name)) });
     y + 40.0

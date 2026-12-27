@@ -185,7 +185,11 @@ impl Window {
         if week::is_shown() {
             return self.header.tell(&if doing.offline { "Offline".into() } else { week::told() });
         }
-        let unread = self.places.number(self.place()).filter(|n| *n > 0).map(|n| format!("{} unread", grouped(n.into())));
+        let unread = self.places.number(self.place()).filter(|n| *n > 0).map(|n| match (self.place().folder, grouped(n.into())) {
+            (Folder::Needs, n) => format!("{n} for you"),
+            (Folder::Waits, n) => format!("{n} waiting"),
+            (_, n) => format!("{n} unread"),
+        });
         let state = if doing.offline {
             Some("Offline".to_string())
         } else if doing.bringing > 0 {

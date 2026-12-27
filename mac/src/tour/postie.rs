@@ -52,7 +52,8 @@ fn calendar() {
         about: "Hi all,\n\n\n\nPlease bring the proof of page four, and say if the uncoated paper is fine.\n\nThanks,\nLaura".into(), series: "cover".into(), place: "Studio, second floor".into(),
         ..event("Cover for the winter menu", soon, 45, ANA, Answer::Yes, &[LAURA, TOMAS, HANNAH, BRAM, PAUL, MEI, JOAO])
     }];
-    let monday = -(agenda::grid::week(when::now(), 1).abs_diff(when::midnight(when::now(), 0)) as i32 / 86_400);
+    // The week that the calendar shows, whatever day it begins with on this Mac.
+    let monday = -(agenda::grid::week(when::now(), week::first()).abs_diff(when::midnight(when::now(), 0)) as i32 / 86_400) + i32::from(week::first() == 0);
     for day in monday..monday + 7 {
         let n = day - monday;
         if n < 5 && day != 0 {
@@ -151,7 +152,7 @@ pub fn steps() -> Vec<Step> {
         ("the brief in a storm", || weather::pretend(Air { cloud: 1.0, rain: 0.9, wind: 0.7, thunder: 1.0, ..Air::default() }, 19.0), Here(brief::is_shown), Main),
         ("the brief in a small window", || { weather::pretend(Air { cloud: 0.1, ..Air::default() }, 26.0); with_window(|w| w.window.setContentSize(NSSize::new(960.0, 620.0))); }, Here(brief::is_shown), Main),
         ("the brief in the dark", || { with_window(|w| w.window.setContentSize(NSSize::new(1440.0, 880.0))); theme("dark"); }, Here(brief::is_shown), Main),
-        ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(true); }, Late(|| is_day("That was your day") && brief::told(None).contains("You promised")), Main),
+        ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(true); }, Late(|| is_day("That was your day") && brief::told(None).contains("you promised")), Main),
         ("the end of the day in the dark", || theme("dark"), Here(|| is_day("That was your day")), Main),
         ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Here(other), Front),
         ("the look before", || { shut(); prefs::choose(|settings| settings.look = "classic".into()); first_of("winter menu"); }, Here(|| !settings::is_sky()), Main),

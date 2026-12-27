@@ -59,10 +59,15 @@ const POLITE: [&str; 21] = [
     "please note", "please do not reply", "please don't reply", "please do not hesitate", "please don't hesitate", "please feel free", "please be advised", "please ignore", "no need to", "please consider the environment",
 ];
 /// Words with which somebody asks for something without a question mark, in the languages that Postie's senders are likely to write.
-const WISHES: [&str; 34] = [
+const WISHES: [&str; 46] = [
     "please", "can you", "could you", "would you", "will you", "are you able", "let me know", "let us know", "need you", "need your", "waiting for you", "waiting on you", "your thoughts", "your approval", "your feedback",
     "get back to", "look forward to hearing", "asap", "remind you", "reminder", "action required", "bitte", "kannst du", "k\u{f6}nnen sie", "por favor", "s'il te pla\u{ee}t", "s'il vous pla\u{ee}t", "pourriez", "graag", "kun je",
-    "per favore", "tolong", "mohon", "let's",
+    "per favore", "tolong", "mohon", "let's", "we need", "i need", "would like", "we'd like", "i'd like", "looking for", "interested in", "payment is due", "is due on", "due by", "overdue", "to be signed",
+];
+/// A sentence that begins with one of these asks for it.
+const ORDERS: [&str; 30] = [
+    "send", "tell", "give", "sign", "call", "bring", "check", "confirm", "reply", "review", "choose", "pick", "book", "pay", "add", "update", "share", "write", "ask", "come", "join", "decide", "approve", "remember", "make", "use", "keep",
+    "try", "look", "schedule",
 ];
 /// A longer mail that asks nothing tells something. A shorter one is a word of thanks or a yes.
 const SHORT: usize = 240;
@@ -75,8 +80,10 @@ pub fn wants(words: &str) -> bool {
     for polite in POLITE {
         words = words.replace(polite, " ");
     }
+    let is_order = |sentence: &str| sentence.split_whitespace().find(|word| word.chars().any(char::is_alphanumeric)).is_some_and(|word| ORDERS.contains(&word.trim_matches(|c: char| !c.is_alphanumeric())));
     // A question mark alone stands for no question, but one behind a word does.
     words.split(' ').any(|word| word.trim_matches(['?', '!', '"', ')']).chars().any(char::is_alphanumeric) && word.contains('?'))
+        || words.split(['.', '!', ';', ':']).any(is_order)
         || WISHES.iter().any(|wish| words.match_indices(wish).any(|(at, _)| {
             let (before, after) = (words[..at].chars().next_back(), words[at + wish.len()..].chars().next());
             !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
@@ -147,12 +154,12 @@ mod tests {
     #[test]
     fn knows_a_wish() {
         for wish in [
-            "Could you send the plan by Friday", "Is it done?", "Please send me the file.", "Let me know what suits you.", "I need your approval first", "Kannst du das bitte ansehen", "How are you? Did the paper come?", "\u{201c}Really?\u{201d}",
+            "Could you send the plan by Friday", "Is it done?", "Please send me the file.", "Let me know what suits you.", "I need your approval first", "Kannst du das bitte ansehen", "How are you? Did the paper come?", "\u{201c}Really?\u{201d}", "Here is the contract. Sign the last page when you have a minute.", "The invoice is attached. Payment is due on 12 January.", "We need two hundred labels.",
         ] {
             assert!(wants(wish), "{wish}");
         }
         for word in [
-            "Thanks, all good!", "Great, see you Thursday.", "Please find the invoice attached.", "Hi, how are you? The paper came.", "See https://a.example/?q=1", "I am pleased to say it is done.", "Please don\u{2019}t hesitate to call.", "", "? ?",
+            "Thanks, all good!", "Great, see you Thursday.", "Please find the invoice attached.", "Hi, how are you? The paper came.", "See https://a.example/?q=1", "I am pleased to say it is done.", "Please don\u{2019}t hesitate to call.", "I will send it tomorrow.", "They arrived! The sender called.", "", "? ?",
         ] {
             assert!(!wants(word), "{word}");
         }

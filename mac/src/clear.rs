@@ -135,7 +135,7 @@ fn whose(rows: &[Row]) -> String {
     let mut names: Vec<String> = vec![];
     with_mails(|mails| for row in rows.iter().take(12) {
         let Some(one) = mails.told(*row) else { continue };
-        let name = agenda::day::first(&one.name).to_string();
+        let name = one.name;
         if names.len() < 3 && !names.contains(&name) {
             names.push(name);
         }

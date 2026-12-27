@@ -13,11 +13,12 @@ concurrency:
   cancel-in-progress: true
 jobs:
   look:
-    # The first is what Postie is for. GitHub does not always have one of these free, and then the pictures of the second, which has an older macOS, have to do.
+    # Postie is for a Mac with an M-series chip, as the first two have. GitHub does not always have one of these free. Then the pictures of the last one have to do: it has
+    # an older macOS without glass and only takes pictures. Nobody gets a build from here.
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15-intel]
+        mac: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:

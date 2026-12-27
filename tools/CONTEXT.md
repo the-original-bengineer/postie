@@ -19,7 +19,7 @@
 
 ### Pictures from a Mac
 
-A push to `agent` that changes more than words starts the workflow `.github/workflows/mac.yml`. Two Macs at GitHub, one with the newest macOS and one that is easier to get, build the app with [look.sh](mac/look.sh), let it go through [these steps](../mac/src/tour/postie.rs) with invented mail, calendar and company, and run the tests of the app itself. The pictures, `tour.json` and the notes of the app are the artifacts `pictures-…` of that run. A new view gets a step there. The same script runs on your own Mac: `tools/mac/look.sh <folder>`.
+A push to `agent` that changes more than words starts the workflow `.github/workflows/mac.yml`. Macs at GitHub, two with an M-series chip and an older one that is easier to get, build the app with [look.sh](mac/look.sh), let it go through [these steps](../mac/src/tour/postie.rs) with invented mail, calendar and company, and run the tests of the app itself. The pictures, `tour.json` and the notes of the app are the artifacts `pictures-…` of that run. A new view gets a step there. The same script runs on your own Mac: `tools/mac/look.sh <folder>`.
 
 ## Outputs
 

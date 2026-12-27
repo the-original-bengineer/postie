@@ -731,8 +731,8 @@ impl Board {
             let sized = |button: &Button, x: f64| button.setFrame(rect(x, y, button.room(), 28.0));
             sized(today, 16.0);
             let after = 16.0 + today.room();
-            back.setFrameOrigin(NSPoint::new(after + 6.0, y - 1.0));
-            on.setFrameOrigin(NSPoint::new(after + 34.0, y - 1.0));
+            back.setFrameOrigin(NSPoint::new(after + 4.0, y - 1.0));
+            on.setFrameOrigin(NSPoint::new(after + 35.0, y - 1.0));
             sized(new, width - 16.0 - new.room());
             sized(week, width - 28.0 - new.room() - week.room());
             sized(day, width - 30.0 - new.room() - week.room() - day.room());

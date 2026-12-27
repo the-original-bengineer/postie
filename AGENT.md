@@ -63,7 +63,7 @@ Choose one, and the page shows:
 - **People**: who is there, the closest first. A click starts a mail to them.
 - **Files**: what went back and forth lately, without pictures from signatures.
 
-The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
+The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off, and **Rename** gives it the name that you use. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
 
 ## How you write
 

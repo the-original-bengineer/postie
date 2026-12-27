@@ -238,7 +238,9 @@ impl Shelf {
 
     /// Puts everything at its place, as the calendars are now.
     fn fill(&self) {
-        let (state, book, wide) = (self.ivars(), planner::book(), self.bounds().size.width - 2.0 * EDGE);
+        // Beside a mouse the bar stands next to the page, which has less room then, and would move sideways if it were wider.
+        let room = self.enclosingScrollView().map_or(self.bounds().size.width, |scroll| scroll.contentSize().width);
+        let (state, book, wide) = (self.ivars(), planner::book(), room - 2.0 * EDGE);
         let (mut heads, mut hits) = (vec![], vec![]);
         let mut y = 2.0;
         if let Some(month) = state.month.get() {
@@ -290,8 +292,8 @@ impl Shelf {
         }
         state.heads.replace(heads);
         state.hits.replace(hits);
-        let size = NSSize::new(self.frame().size.width, y + 14.0);
-        if self.frame().size.height != size.height {
+        let size = NSSize::new(room, y + 14.0);
+        if self.frame().size.height != size.height || (self.frame().size.width - room).abs() > 0.5 {
             self.setFrameSize(size);
         }
         self.setNeedsDisplay(true);
