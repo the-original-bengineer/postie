@@ -320,6 +320,7 @@ pub fn show(event: &Event, color: u32, area: CGRect, of: &NSView) {
     let high = fill(&page, event, color, false);
     page.setFrameSize(NSSize::new(WIDE, high));
     page.on_escape(close);
+    page.in_card();
     let keeper = NSViewController::new(mtm);
     keeper.setView(&page);
     let popover = NSPopover::new(mtm);

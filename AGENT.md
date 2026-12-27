@@ -97,7 +97,7 @@ Only Google works so far. Invites from Microsoft and others still come and are a
 
 ## Your brief
 
-Press `B`, the sun beside the sidebar button, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. The sky fills the window, and the sidebar, the toolbar and the sheet float on it. Press `B` or Escape to go back to your mail.
+Press `B`, the sun beside the search field, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. The sky fills the window, and the sidebar, the toolbar and the sheet float on it. Press `B` or Escape to go back to your mail.
 
 - **The sun** stands where your day is now, on a way from your first hour to your last. Drag it, press a meeting, or use the arrow keys, and the page shows that hour: its light, its weather and the meeting that is next from there. `T` or **Back to now** brings it back.
 - **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, General, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.
@@ -117,6 +117,8 @@ The forecast comes from [Open-Meteo.com](https://open-meteo.com/), free for pers
 ## The look
 
 Everything floats: the sidebar, the buttons, and the list, the mail, the calendar and the panel on sheets of their own. Behind them is the light of the hour, in the colours that the sky of your brief has then, only paler. In a dark window it is a dark sky.
+
+Since macOS 26 what floats is the glass of macOS itself, by [Apple's rules for it](https://developer.apple.com/design/human-interface-guidelines/materials): the buttons and the search field at the top, the cards that open from something, and the short words at the foot of the window. Your mail and your calendar are content, so they stay on plain sheets. The button that hides the sidebar has no ground of its own, because the sidebar is glass already. The words at the foot come up out of the edge of the window as a drop, **Undo** leaves them as a drop of its own, and a second word runs into the first. If you have chosen less motion or less transparency in the settings of macOS, both are left out.
 
 **Settings, Appearance, Style** has three looks. **Sky** is this one. **Classic** goes from edge to edge with lines between, as Mailwoot does. **Paper** lays only the open mail on a sheet. If you had Classic before, the first start of this version changes it to Sky once. What you choose after that stays.
 

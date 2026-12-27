@@ -130,7 +130,10 @@ pub fn steps() -> Vec<Step> {
     vec![
         ("dress", dress, Late(|| { let mut all = false; with_window(|w| all = w.list.len() > 20); all }), Nothing),
         ("mail", || first_of("winter menu"), Late(|| !mails().is_empty()), Main),
-        ("my day beside the mail", || side::toggle(Side::Day), Here(|| true), Main),
+        ("a word about what was done", || crate::toast::show("Three conversations archived", Some(("Undo", Box::new(|| ()))), 60.0), Here(|| crate::toast::window().is_some()), Main),
+        ("another one after it", || crate::toast::show("Marked as done", Some(("Undo", Box::new(|| ()))), 60.0), Here(|| crate::toast::window().is_some()), Main),
+        ("without the sidebar", || { crate::toast::hide(); with_window(|w| w.header.run(crate::header::Do::Sidebar)); }, Here(|| crate::toast::window().is_none()), Main),
+        ("my day beside the mail", || { with_window(|w| w.header.run(crate::header::Do::Sidebar)); side::toggle(Side::Day); }, Here(|| true), Main),
         ("claude beside the mail", || { side::toggle(Side::Day); side::toggle(Side::Claude); }, Here(|| true), Main),
         ("mail in the dark", || { side::toggle(Side::Claude); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words() && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| clear::told().contains(words))), Main),

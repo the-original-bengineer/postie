@@ -394,6 +394,7 @@ impl Mates {
         }
         page.setFrameSize(NSSize::new(WIDE, y + 4.0));
         page.on_escape(close);
+        page.in_card();
         Some(page)
     }
 
@@ -499,7 +500,10 @@ impl Mates {
         let seen = |y: f64, high: f64| y < dirty.origin.y + dirty.size.height && y + high > dirty.origin.y;
         let rows = state.rows.borrow();
         themed(|t| {
-            pen.fill(dirty, &t.white);
+            // Since macOS 26 the card is glass, and that shows only where nothing covers it.
+            if !crate::glass::is_there() {
+                pen.fill(dirty, &t.white);
+            }
             for (n, (y, row)) in rows.iter().enumerate().filter(|(_, (y, row))| seen(*y, high(row))) {
                 let (address, name, role) = match row {
                     Row::Heading(words) => {

@@ -136,6 +136,8 @@ pub struct State {
     bare: Cell<bool>,
     /// A click counts also while another window has the keyboard.
     eager: Cell<bool>,
+    /// macOS lays glass under it, which shows only where nothing covers it.
+    on_glass: Cell<bool>,
 }
 
 define_class!(
@@ -160,7 +162,7 @@ define_class!(
         fn draw_rect(&self, dirty: NSRect) {
             let (Some(pen), state) = (Pen::current(), self.ivars()) else { return };
             themed(|t| {
-                if !state.bare.get() {
+                if !state.bare.get() && !state.on_glass.get() {
                     // What macOS asks for can be larger than the page, and then this would cover whatever stands beside it.
                     pen.fill(self.bounds(), &t.white);
                 }
@@ -293,6 +295,11 @@ impl Page {
     pub fn bare(&self) {
         self.ivars().bare.set(true);
         self.setWantsLayer(true);
+    }
+
+    /// It is all that a card of macOS shows. Since macOS 26 such a card is glass, and before that the page keeps its own ground.
+    pub fn in_card(&self) {
+        self.ivars().on_glass.set(crate::glass::is_there());
     }
 
     /// From now on it is pressed with one click, whatever window is in front.

@@ -234,6 +234,7 @@ pub fn account(area: CGRect, of: &NSView, helper: Helper, who: &SignIn, model: &
     let high = lines.y + 8.0;
     page.setFrameSize(NSSize::new(CARD, high));
     page.on_escape(close);
+    page.in_card();
     let keeper = NSViewController::new(mtm);
     keeper.setView(&page);
     let popover = NSPopover::new(mtm);

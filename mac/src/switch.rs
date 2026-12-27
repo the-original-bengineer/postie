@@ -21,7 +21,7 @@ const TRACK: f64 = 34.0;
 const EDGE: f64 = 10.0;
 /// Between the track and the knob in it.
 const AIR: f64 = 3.0;
-const ROUND: f64 = 10.0;
+const ROUND: f64 = 14.0;
 /// So long mail is held over the calendar before that opens, in milliseconds.
 const HOLD: u64 = 450;
 const SIDES: [&str; 2] = ["Mail", "Calendar"];

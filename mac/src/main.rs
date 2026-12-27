@@ -19,6 +19,7 @@ mod demo;
 mod diary;
 mod drafts;
 mod draw;
+mod drops;
 mod editor;
 mod emblem;
 mod faces;

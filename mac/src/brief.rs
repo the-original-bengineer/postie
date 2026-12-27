@@ -711,6 +711,7 @@ pub fn weather_card(of: &NSView) {
     let mtm = of.mtm();
     let page = Page::new(mtm, 400.0);
     page.on_escape(close_weather);
+    page.in_card();
     fill_weather(&page);
     let keeper = NSViewController::new(mtm);
     keeper.setView(&page);

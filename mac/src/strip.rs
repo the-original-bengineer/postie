@@ -6,7 +6,7 @@ use objc2::rc::{Retained, Weak};
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAutoresizingMaskOptions as Fit, NSEvent, NSFocusRingType, NSFont, NSSplitView, NSSplitViewDidResizeSubviewsNotification, NSTextField, NSView,
+    NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSEvent, NSFocusRingType, NSFont, NSGlassEffectContainerView, NSGlassEffectView, NSSplitView, NSSplitViewDidResizeSubviewsNotification, NSTextField, NSView,
     NSWindow, NSWindowButton, NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
@@ -23,8 +23,10 @@ use crate::touch::fade;
 /// A button and the capsule that it shares with its neighbours are so high, and a button is so wide.
 const HIGH: f64 = 36.0;
 const EACH: f64 = 38.0;
-/// Around a capsule, for its shadow.
-const EDGE: f64 = 4.0;
+/// Around a capsule that we draw ourselves, for its shadow. Glass brings its own.
+fn edge() -> f64 {
+    if glass::is_there() { 0.0 } else { 4.0 }
+}
 /// Behind the red, yellow and green button of macOS.
 const FIRST: f64 = 96.0;
 /// The search field, and the least that it is of use with. Where even that does not fit it is a button.
@@ -101,7 +103,8 @@ define_class!(
     // SAFETY: NSView may be subclassed, and only methods meant for it are overridden.
     #[unsafe(super(NSView))]
     #[name = "EmailPill"]
-    #[ivars = ()]
+    /// It lies on something that is glass already, and has no ground of its own.
+    #[ivars = Cell<bool>]
     struct Pill;
 
     impl Pill {
@@ -112,13 +115,68 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
-            if let Some(pen) = Pen::current() {
+            if let Some(pen) = Pen::current().filter(|_| !self.ivars().get()) {
                 let NSSize { width, height } = self.bounds().size;
-                themed(|t| glass::plain(&pen, t, width, height));
+                themed(|t| glass::draw(&pen, t, width, height));
             }
         }
     }
 );
+
+define_class!(
+    // SAFETY: NSView may be subclassed, and only methods meant for it are overridden.
+    #[unsafe(super(NSView))]
+    #[name = "PostieBar"]
+    #[ivars = ()]
+    /// Holds all the glass of the toolbar.
+    struct Ground;
+
+    impl Ground {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// Something in the toolbar with the glass under it, where there is any.
+struct Cup {
+    view: Retained<NSView>,
+    glass: Option<Retained<NSGlassEffectView>>,
+}
+
+impl Cup {
+    fn new(view: &NSView) -> Self {
+        let glass = glass::is_there().then(|| {
+            let glass = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(view.mtm()), view.frame());
+            glass.setCornerRadius(HIGH / 2.0);
+            glass.setContentView(Some(view));
+            glass
+        });
+        Self { view: objc2::Message::retain(view), glass }
+    }
+
+    fn outer(&self) -> &NSView {
+        self.glass.as_deref().map_or(&*self.view, |glass| glass)
+    }
+
+    fn set(&self, area: NSRect) {
+        if self.outer().frame() != area {
+            self.outer().setFrame(area);
+        }
+        if self.glass.is_some() && self.view.frame().size != area.size {
+            self.view.setFrame(rect(0.0, 0.0, area.size.width, area.size.height));
+        }
+    }
+
+    fn wide(&self) -> f64 {
+        self.outer().frame().size.width - 2.0 * edge()
+    }
+
+    fn hide(&self, hidden: bool) {
+        self.outer().setHidden(hidden);
+    }
+}
 
 #[derive(Default)]
 pub struct SearchState {
@@ -165,16 +223,16 @@ define_class!(
             let Some(pen) = Pen::current() else { return };
             let NSSize { width, height } = self.bounds().size;
             themed(|t| {
-                glass::plain(&pen, t, width, height);
+                glass::draw(&pen, t, width, height);
                 if self.ivars().active.get() {
-                    pen.border(rect(EDGE, EDGE, width - 2.0 * EDGE, height - 2.0 * EDGE), HIGH / 2.0, &t.accent);
+                    pen.border(rect(edge(), edge(), width - 2.0 * edge(), height - 2.0 * edge()), HIGH / 2.0, &t.accent);
                 }
                 let small = width < LEAST;
-                let (at, size) = if small { ((width - 18.0) / 2.0, 18.0) } else { (EDGE + 12.0, 16.0) };
+                let (at, size) = if small { ((width - 18.0) / 2.0, 18.0) } else { (edge() + 12.0, 16.0) };
                 pen.icon(&t.icons.search, at, (height - size) / 2.0, size, if small { &t.text } else { &t.grey });
                 // Not the placeholder of the text field: macOS leaves that one standing under what is typed.
                 if !small && !self.ivars().typed.get() {
-                    pen.text(&t.note, &t.grey, SEARCH, EDGE + 36.0, 0.0, height, width - 2.0 * EDGE - 44.0);
+                    pen.text(&t.note, &t.grey, SEARCH, edge() + 36.0, 0.0, height, width - 2.0 * edge() - 44.0);
                 }
             });
         }
@@ -259,26 +317,30 @@ impl Search {
         }
         field.setHidden(small);
         clear.setHidden(small || !typed);
-        field.setFrame(rect(EDGE + 34.0, (height - 17.0) / 2.0, (width - 2.0 * EDGE - 34.0 - 32.0).max(10.0), 17.0));
-        clear.setFrameOrigin(NSPoint::new(width - EDGE - 33.0, (height - 30.0) / 2.0));
+        field.setFrame(rect(edge() + 34.0, (height - 17.0) / 2.0, (width - 2.0 * edge() - 34.0 - 32.0).max(10.0), 17.0));
+        clear.setFrameOrigin(NSPoint::new(width - edge() - 33.0, (height - 30.0) / 2.0));
     }
 }
 
 pub struct StripState {
     split: Retained<NSSplitView>,
     words: Retained<Words>,
+    /// Holds all of this. Glass that lies side by side is painted in one go and looks the same.
+    ground: Retained<Ground>,
     /// The one for the sidebar, those of the list, and those of the mail.
-    side: Retained<Pill>,
-    /// The way to the brief beside it, and the weather while the brief is there.
-    brief: Retained<Pill>,
-    weather: Retained<Pill>,
+    side: Cup,
+    pill: Retained<Pill>,
+    /// The way to the brief, before the search field, and the weather while the brief is there.
+    brief: Cup,
+    weather: Cup,
     /// There is a word about the weather.
     has_weather: Cell<bool>,
     /// Leads from a mail that lies over the list to the list.
-    back: Retained<Pill>,
-    list: Retained<Pill>,
-    mail: Vec<Retained<Pill>>,
+    back: Cup,
+    list: Cup,
+    mail: Vec<Cup>,
     search: Retained<Search>,
+    field: Cup,
     /// Each with whether it needs an open mail.
     buttons: Vec<(bool, Retained<Button>)>,
     /// Goes on with the line between the list and the mail.
@@ -305,8 +367,7 @@ define_class!(
         fn hit(&self, at: NSPoint) -> Option<Retained<NSView>> {
             // SAFETY: the method of the class above takes the same point.
             let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: at] };
-            let empty = |view: &NSView| view.downcast_ref::<Strip>().is_some() || view.downcast_ref::<Pill>().is_some();
-            hit.filter(|view| !empty(view))
+            hit.filter(|view| is_ours(view))
         }
 
         #[unsafe(method(setFrameSize:))]
@@ -327,23 +388,38 @@ define_class!(
         fn lit(&self, note: &NSNotification) {
             // SAFETY: AppKit exports the name.
             let main = *note.name() == *unsafe { NSWindowDidBecomeMainNotification };
-            self.setAlphaValue(if main { 1.0 } else { 0.5 });
+            // Glass that is let through itself is no glass any more, so only what lies on it gets fainter.
+            let (state, much) = (self.ivars(), if main { 1.0 } else { 0.5 });
+            state.buttons.iter().map(|(_, button)| &***button as &NSView).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setAlphaValue(much));
             // By now macOS has made everything that belongs to its title bar.
             self.place();
         }
     }
 );
 
+/// Whether this is a button or the search field, or something inside of them.
+fn is_ours(view: &NSView) -> bool {
+    let mut view = Some(objc2::Message::retain(view));
+    while let Some(now) = view {
+        if now.downcast_ref::<Button>().is_some() || now.downcast_ref::<Search>().is_some() {
+            return true;
+        }
+        // SAFETY: a view keeps what it lies in for as long as it lies there.
+        view = if now.downcast_ref::<Strip>().is_some() { None } else { unsafe { now.superview() } };
+    }
+    false
+}
+
 fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick)], all: &mut Vec<(bool, Retained<Button>)>) -> Retained<Pill> {
     // A capsule with one button is round.
     let each = if buttons.len() == 1 { HIGH } else { EACH };
     // SAFETY: the usual way to make a view.
-    let pill: Retained<Pill> = unsafe { msg_send![super(Pill::alloc(mtm).set_ivars(())), initWithFrame: rect(0.0, 0.0, each * buttons.len() as f64 + 2.0 * EDGE, HIGH + 2.0 * EDGE)] };
+    let pill: Retained<Pill> = unsafe { msg_send![super(Pill::alloc(mtm).set_ivars(Cell::new(false))), initWithFrame: rect(0.0, 0.0, each * buttons.len() as f64 + 2.0 * edge(), HIGH + 2.0 * edge())] };
     pill.setWantsLayer(true);
     for (n, (name, does, icon)) in buttons.iter().enumerate() {
         let (header, does) = (header.clone(), *does);
         let style = if does == Do::Brief { Style::Dawn } else { Style::Bar };
-        let button = Button::new(mtm, rect(EDGE + n as f64 * each, EDGE, each, HIGH), Some((*icon, 18.0)), "", name, style, does == Do::More, move || {
+        let button = Button::new(mtm, rect(edge() + n as f64 * each, edge(), each, HIGH), Some((*icon, 18.0)), "", name, style, does == Do::More, move || {
             if let Some(header) = header.load() {
                 header.run(does);
             }
@@ -366,10 +442,9 @@ impl Strip {
         let owner = Weak::from_retained(header);
         let mut buttons = vec![];
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
-        let side = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
+        let own = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
         let brief = pill(&[(BRIEF, Do::Brief, |i| &i.sun)]);
         let weather = pill(&[(WEATHER, Do::Weather, |i| &i.sun)]);
-        weather.setHidden(true);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
         let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
         let mail = vec![
@@ -381,12 +456,19 @@ impl Strip {
         let (words, search): (Retained<Words>, Retained<Search>) = unsafe {
             (
                 msg_send![super(Words::alloc(mtm).set_ivars(WordsState::default())), initWithFrame: rect(0.0, 0.0, 100.0, HIGH)],
-                msg_send![super(Search::alloc(mtm).set_ivars(SearchState::default())), initWithFrame: rect(0.0, 0.0, FIELD, HIGH + 2.0 * EDGE)],
+                msg_send![super(Search::alloc(mtm).set_ivars(SearchState::default())), initWithFrame: rect(0.0, 0.0, FIELD, HIGH + 2.0 * edge())],
             )
         };
         search.ivars().header.set(owner.clone()).ok();
         let line = CALayer::new();
-        let state = StripState { split: split.clone(), words, side, brief, weather, has_weather: Cell::new(false), back, list, mail, search, buttons, line, away: RefCell::default() };
+        // SAFETY: the usual way to make a view.
+        let ground: Retained<Ground> = unsafe { msg_send![super(Ground::alloc(mtm).set_ivars(())), initWithFrame: bar.bounds()] };
+        ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+        let cup = |view: &Pill| Cup::new(view);
+        let state = StripState {
+            split: split.clone(), words, ground, side: cup(&own), brief: cup(&brief), weather: cup(&weather), has_weather: Cell::new(false), back: cup(&back), list: cup(&list), mail: mail.iter().map(|pill| cup(pill)).collect(),
+            field: Cup::new(&search), search, pill: own, buttons, line, away: RefCell::default(),
+        };
         // SAFETY: as above.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: bar.bounds()] };
         this.setWantsLayer(true);
@@ -395,8 +477,16 @@ impl Strip {
         this.layer().inspect(|layer| layer.addSublayer(&state.line));
         state.words.setWantsLayer(true);
         state.search.setWantsLayer(true);
-        let views = [&*state.words as &NSView, &state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(state.mail.iter().map(|pill| &***pill as &NSView)).chain([&*state.search as &NSView]);
-        views.for_each(|view| this.addSubview(view));
+        state.ground.addSubview(&state.words);
+        [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).chain([&state.field]).for_each(|cup| state.ground.addSubview(cup.outer()));
+        if glass::is_there() {
+            let whole = NSGlassEffectContainerView::initWithFrame(NSGlassEffectContainerView::alloc(mtm), this.bounds());
+            whole.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+            whole.setContentView(Some(&state.ground));
+            this.addSubview(&whole);
+        } else {
+            this.addSubview(&state.ground);
+        }
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         bar.addSubview(&this);
         let center = NSNotificationCenter::defaultCenter();
@@ -417,9 +507,10 @@ impl Strip {
         let (state, size) = (self.ivars(), self.bounds().size);
         let there = state.split.arrangedSubviews().to_vec();
         let Some(mut list) = there.get(1).map(|list| list.frame().origin.x) else { return };
-        // The way to the brief stands behind the button for the sidebar, also when that is gone.
-        let begins = FIRST + 2.0 * HIGH + 8.0;
-        let (mut over, wide_list) = (false, state.list.frame().size.width - 2.0 * EDGE);
+        // The button for the sidebar stays there, also when that is gone.
+        let begins = FIRST + HIGH;
+        let (mut over, wide_list) = (false, state.list.wide());
+        self.bare(list > begins);
         crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some() && !crate::week::is_shown());
         // Where the mail stands under the list or over it, its buttons follow those of the list.
         // The panel of Claude is a pane too, the last one, and nothing of ours stands over it.
@@ -439,56 +530,62 @@ impl Strip {
         let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
-        let put = |view: &NSView, x: f64| view.setFrameOrigin(NSPoint::new((x - EDGE).round(), (y - EDGE).round()));
-        let wide = |view: &NSView| view.frame().size.width - 2.0 * EDGE;
+        let put = |cup: &Cup, x: f64| cup.outer().setFrameOrigin(NSPoint::new((x - edge()).round(), (y - edge()).round()));
         put(&state.side, FIRST);
-        put(&state.brief, FIRST + HIGH + 8.0);
+        if state.pill.ivars().get() && state.side.glass.is_some() {
+            state.pill.setFrameOrigin(NSPoint::new(FIRST, y.round()));
+        }
         state.words.setHidden(brief);
-        state.weather.setHidden(!brief || !state.has_weather.get());
+        state.weather.hide(!brief || !state.has_weather.get());
         let mut aside = None;
         crate::with_window(|w| aside = w.panes.aside_edge());
         let right = aside.unwrap_or(size.width) - 8.0;
         if brief {
             // The sky has the whole page, so everything moves to the right and lets it be seen.
             let field = if state.search.ivars().active.get() { FIELD * 0.8 } else { HIGH };
-            self.search(rect((right - field - EDGE).round(), (y - EDGE).round(), field + 2.0 * EDGE, HIGH + 2.0 * EDGE));
-            let of_list = right - field - 8.0 - wide(&state.list);
+            self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
+            let of_brief = right - field - 8.0 - HIGH;
+            put(&state.brief, of_brief);
+            let of_list = of_brief - 8.0 - state.list.wide();
             put(&state.list, of_list);
-            let of_weather = of_list - 8.0 - wide(&state.weather);
+            let of_weather = of_list - 8.0 - state.weather.wide();
             put(&state.weather, of_weather);
             if of_weather < list.max(begins) + 8.0 {
-                state.weather.setHidden(true);
+                state.weather.hide(true);
             }
-            state.back.setHidden(true);
-            state.mail.iter().for_each(|pill| pill.setHidden(true));
+            state.back.hide(true);
+            state.mail.iter().for_each(|cup| cup.hide(true));
             state.line.setHidden(true);
             return;
         }
-        let of_list = mail - 9.0 - wide(&state.list);
+        let of_list = mail - 9.0 - state.list.wide();
         put(&state.list, of_list);
         let first = list.max(begins) + 12.0;
-        state.back.setHidden(!over);
+        state.back.hide(!over);
         put(&state.back, first);
         let words = if over { first + HIGH + 12.0 } else { first };
         state.words.setFrame(rect(words, y, (of_list - 8.0 - words).max(0.0), HIGH));
         let mut x = mail + 8.0;
         let mut ends = vec![];
-        for pill in &state.mail {
-            put(pill, x);
-            x += wide(pill) + 7.0;
+        for cup in &state.mail {
+            put(cup, x);
+            x += cup.wide() + 7.0;
             ends.push(x);
         }
-        let room = right - x;
+        // The way to the brief stands before the search field, wherever that is.
+        let before = HIGH + 8.0;
+        let room = right - x - before;
         let field = if state.search.ivars().active.get() {
-            room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0)
+            room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0 - before)
         } else if room >= LEAST {
             room.min(FIELD)
         } else {
             HIGH
         };
-        self.search(rect((right - field - EDGE).round(), (y - EDGE).round(), field + 2.0 * EDGE, HIGH + 2.0 * EDGE));
+        self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
+        put(&state.brief, right - field - before);
         // Whoever types in a narrow window sees the words, not the buttons.
-        state.mail.iter().zip(ends).for_each(|(pill, end)| pill.setHidden(calendar || end > right - field + 1.0));
+        state.mail.iter().zip(ends).for_each(|(cup, end)| cup.hide(calendar || end > right - field - before + 1.0));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));
@@ -526,12 +623,32 @@ impl Strip {
     }
 
     fn search(&self, area: NSRect) {
-        let search = &self.ivars().search;
-        if search.frame() != area {
-            search.setFrame(area);
+        let (search, field) = (&self.ivars().search, &self.ivars().field);
+        if field.outer().frame() != area {
+            field.set(area);
             search.setNeedsDisplay(true);
         }
         search.arrange();
+    }
+
+    /// The sidebar is glass itself, and glass on glass is a blot. So the button on it has no ground, and gets one when it stands alone.
+    fn bare(&self, is_bare: bool) {
+        let state = self.ivars();
+        if state.pill.ivars().replace(is_bare) == is_bare {
+            return;
+        }
+        if let Some(glass) = &state.side.glass {
+            if is_bare {
+                glass.setContentView(None);
+                state.ground.addSubview(&state.pill);
+            } else {
+                state.pill.removeFromSuperview();
+                state.pill.setFrame(rect(0.0, 0.0, HIGH, HIGH));
+                glass.setContentView(Some(&state.pill));
+            }
+            glass.setHidden(is_bare);
+        }
+        state.pill.setNeedsDisplay(true);
     }
 
     /// The weather is this now, or nothing is known about it.
@@ -542,9 +659,10 @@ impl Strip {
             button.shows(icon);
             button.says(&words);
             let wide = button.room() + 2.0;
-            button.setFrame(rect(EDGE, EDGE, wide, HIGH));
-            state.weather.setFrameSize(NSSize::new(wide + 2.0 * EDGE, HIGH + 2.0 * EDGE));
-            state.weather.setNeedsDisplay(true);
+            button.setFrame(rect(edge(), edge(), wide, HIGH));
+            let at = state.weather.outer().frame().origin;
+            state.weather.set(rect(at.x, at.y, wide + 2.0 * edge(), HIGH + 2.0 * edge()));
+            state.weather.view.setNeedsDisplay(true);
         }
         self.place();
     }
@@ -552,8 +670,14 @@ impl Strip {
     /// Everything looks different now.
     pub fn redress(&self) {
         let state = self.ivars();
-        themed(|t| state.line.setBackgroundColor(Some(&t.line)));
-        let pills = [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).map(|pill| &***pill as &NSView);
+        let is_dark = themed(|t| {
+            state.line.setBackgroundColor(Some(&t.line));
+            t.dark
+        });
+        // Glass takes after what lies under it. What we draw on it does not, so it keeps to the look of the app.
+        // SAFETY: constants that AppKit has had since macOS 10.14.
+        self.setAppearance(NSAppearance::appearanceNamed(unsafe { if is_dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
+        let pills = [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).map(|cup| &*cup.view);
         let buttons = state.buttons.iter().map(|(_, button)| &***button as &NSView);
         pills.chain(buttons).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setNeedsDisplay(true));
     }
