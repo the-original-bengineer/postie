@@ -1,6 +1,6 @@
 //! The calendars in this app: the thread that speaks with Google, what it has told, and a word before each meeting.
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
@@ -33,10 +33,25 @@ thread_local! {
     static WANTED: Cell<bool> = const { Cell::new(false) };
     /// What Google has said last, while the window is ahead of it with something that the person has just moved.
     static BEFORE: RefCell<Option<Arc<Book>>> = const { RefCell::new(None) };
-    /// How the last change is taken back.
-    static UNDO: RefCell<Option<Undo>> = const { RefCell::new(None) };
+    /// What the person has changed, the last one at the end, and how each is taken back.
+    static STEPS: RefCell<Vec<Undo>> = const { RefCell::new(vec![]) };
+    /// What Google has not answered yet.
+    static FLIGHTS: RefCell<VecDeque<Flight>> = const { RefCell::new(VecDeque::new()) };
     /// Meetings that the person has heard of already.
     static REMINDED: RefCell<HashSet<(String, u32)>> = RefCell::default();
+}
+
+/// So many changes can be taken back, one after the other.
+const STEPS_KEPT: usize = 50;
+
+/// A change on its way to Google.
+#[derive(Default)]
+struct Flight {
+    /// The event and its new time, which the window shows already.
+    moves: Option<(Box<Event>, u32, u32)>,
+    /// It can be taken back with one press, or it takes back another one.
+    is_step: bool,
+    is_back: bool,
 }
 
 enum Undo {
@@ -139,7 +154,7 @@ fn begin(wants: bool) -> Option<Sender<Ask>> {
     std::thread::Builder::new().name("calendar".into()).spawn(move || {
         engine::haste(engine::Haste::Later);
         let tell = |tell: Tell| DispatchQueue::main().exec_async(move || heard(tell));
-        Work { line: Line::new(google, zone, keys, net::sender()), book: Book::open(&dir), staff: Staff::open(&dir), dir, tell }.run(&asks);
+        Work { line: Line::new(google, zone, keys, net::sender()), book: Book::open(&dir), staff: Staff::open(&dir), dir, tell, own: HashSet::new() }.run(&asks);
     }).ok()?;
     ASK.with(|own| own.set(ask.clone()).ok());
     Some(ask)
@@ -228,8 +243,8 @@ pub fn disconnect(address: &str) {
 fn heard(tell: Tell) {
     match tell {
         Tell::Book(book) => {
-            BEFORE.set(None);
-            BOOK.set(book);
+            BOOK.set(ahead(&book));
+            BEFORE.set(FLIGHTS.with_borrow(|all| (!all.is_empty()).then_some(book)));
             crate::week::renew();
             crate::mates::renew();
             crate::with_window(|w| w.places.setNeedsDisplay(true));
@@ -253,23 +268,28 @@ fn heard(tell: Tell) {
             crate::week::renew();
         }
         Tell::Held(offer, events) => crate::holds::held(offer, &events),
-        Tell::Done(words) => match UNDO.take() {
-            Some(undo) => toast::show(&words, Some(("Undo", Box::new(move || take_back(&undo)))), 10.0),
-            None => toast::show(&words, None, 5.0),
+        Tell::Done(words) => match landed() {
+            Flight { is_step: true, .. } => toast::show(&words, Some(("Undo", Box::new(|| _ = undo()))), 10.0),
+            Flight { is_back: true, moves, .. } => toast::show(&moves.map_or(words, |(_, start, _)| format!("Moved back to {}", when::in_mail(start, when::now()))), None, 4.0),
+            _ => toast::show(&words, None, 5.0),
         },
         Tell::Key(account, key) => if !net::keep_calendar(&account, &key) && !key.is_empty() {
             toast::warn("macOS did not keep the sign-in of your calendar. After the next start it has to be connected again.");
         },
         Tell::Trouble(why, true) => {
+            landed();
             COMING.set(None);
             WANTED.set(false);
             crate::say("Google Calendar", &why, None);
         }
         Tell::Trouble(why, false) => crate::measure::log(&format!("calendar: {why}")),
         Tell::Unsaved(wish, why) => {
-            UNDO.set(None);
-            if let Some(before) = BEFORE.take() {
-                BOOK.set(before);
+            if landed().is_step {
+                STEPS.with_borrow_mut(|steps| _ = steps.pop());
+            }
+            if let Some(before) = BEFORE.with_borrow(Clone::clone) {
+                BOOK.set(ahead(&before));
+                BEFORE.set(FLIGHTS.with_borrow(|all| (!all.is_empty()).then_some(before)));
                 crate::week::renew();
             }
             crate::plan::open_again(*wish);
@@ -283,8 +303,31 @@ pub fn name() -> String {
     random::<16>().unwrap_or([7; 16]).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The first of the changes on their way has come to its end.
+fn landed() -> Flight {
+    let first = FLIGHTS.with_borrow_mut(VecDeque::pop_front).unwrap_or_default();
+    if FLIGHTS.with_borrow(VecDeque::is_empty) {
+        BEFORE.set(None);
+    }
+    first
+}
+
+/// What Google has said last, with everything that is still on its way there.
+fn ahead(book: &Arc<Book>) -> Arc<Book> {
+    let mut ahead = (**book).clone();
+    FLIGHTS.with_borrow(|all| for (event, start, end) in all.iter().filter_map(|one| one.moves.as_ref()) {
+        ahead.events.iter_mut().filter(|one| is_same(one, event)).for_each(|one| (one.start, one.end) = (*start, *end));
+    });
+    Arc::new(ahead)
+}
+
 /// Saves what the person has planned. Whoever is invited hears of it from Google.
 pub fn save(wish: Wish) {
+    send(wish, Flight::default());
+}
+
+fn send(wish: Wish, flight: Flight) {
+    FLIGHTS.with_borrow_mut(|all| all.push_back(flight));
     ask(Ask::Save { wish: Box::new(wish), random: name() });
 }
 
@@ -299,8 +342,18 @@ pub fn free(events: Vec<Event>, words: Option<String>) {
 
 /// Puts something without guests into the calendar, which one press takes out again.
 pub fn note(wish: Wish) {
-    UNDO.set(Some(Undo::New(wish.title.clone(), wish.start)));
-    save(wish);
+    step(Undo::New(wish.title.clone(), wish.start));
+    send(wish, Flight { is_step: true, ..Flight::default() });
+}
+
+fn step(one: Undo) {
+    // The key for Undo means this from now on, and not what a word at the foot of the window still tells about.
+    toast::pass();
+    STEPS.with_borrow_mut(|steps| {
+        steps.push(one);
+        let more = steps.len().saturating_sub(STEPS_KEPT);
+        steps.drain(..more);
+    });
 }
 
 /// Why the person cannot move this event, in words for them.
@@ -322,43 +375,73 @@ pub fn shift(event: &Event, start: u32, end: u32) {
     let guests = event.others().filter(|guest| !guest.is_room).count();
     let (event, wish) = (event.clone(), Wish { start, end, ..Wish::of(event) });
     if guests == 0 {
-        return go_ahead(event, wish);
+        return go_ahead(event, wish, false);
     }
     let to = crate::card::time(&Event { start, end, ..event.clone() });
     let who = if guests == 1 { "Its guest gets".to_string() } else { format!("Its {guests} guests get") };
     let about = format!("{who} an email with the new time.{}", if event.series.is_empty() { "" } else { " Only this one moves. The others of its series stay where they are." });
     let word = if guests == 1 { "Move and Tell Them" } else { "Move and Tell Everyone" };
-    crate::ask(&format!("Move \u{201c}{}\u{201d} to {to}?", event.title), &about, &[word.into()], move |_| go_ahead(event.clone(), wish.clone()));
+    crate::ask(&format!("Move \u{201c}{}\u{201d} to {to}?", event.title), &about, &[word.into()], move |_| go_ahead(event.clone(), wish.clone(), false));
 }
 
-/// Shows the event at its new time at once, while Google hears of it.
-fn go_ahead(old: Event, wish: Wish) {
+/// Shows the event at its new time at once, while Google hears of it. `is_back` says that this takes back a change, which is none of its own then.
+fn go_ahead(old: Event, wish: Wish, is_back: bool) {
     let now = book();
     BEFORE.with_borrow_mut(|before| _ = before.get_or_insert_with(|| now.clone()));
     let mut ahead = (*now).clone();
     ahead.events.iter_mut().filter(|one| is_same(one, &old)).for_each(|one| (one.start, one.end) = (wish.start, wish.end));
     BOOK.set(Arc::new(ahead));
     crate::week::renew();
-    // To take back what others have been told would only be another mail to them.
+    // To take back what others have been told is another mail to them, so there is no button that does it with one press.
     let is_alone = old.others().all(|guest| guest.is_room);
-    UNDO.set(is_alone.then(|| Undo::Move(Box::new(old))));
-    save(wish);
+    let flight = Flight { moves: Some((Box::new(old.clone()), wish.start, wish.end)), is_step: is_alone && !is_back, is_back };
+    if !is_back {
+        step(Undo::Move(Box::new(old)));
+    }
+    send(wish, flight);
 }
 
 fn is_same(one: &Event, other: &Event) -> bool {
     (&one.account, &one.calendar, &one.id) == (&other.account, &other.calendar, &other.id)
 }
 
-fn take_back(undo: &Undo) {
+/// Takes back the last thing that the person has changed in the calendar, and with the next press the one before that. False when there is nothing left.
+pub fn undo() -> bool {
+    let Some(last) = STEPS.with_borrow_mut(Vec::pop) else { return false };
     let book = book();
-    match undo {
-        Undo::Move(old) => if let Some(now) = book.events.iter().find(|one| is_same(one, old)) {
-            go_ahead(now.clone(), Wish { start: old.start, end: old.end, ..Wish::of(now) });
-        },
-        Undo::New(title, start) => if let Some(new) = book.events.iter().find(|one| one.is_mine && one.start == *start && one.title == *title && one.others().next().is_none()) {
-            ask(Ask::Remove { event: Box::new(new.clone()), all: false });
+    let gone = || toast::show("This event is not here any more", None, 4.0);
+    match last {
+        Undo::Move(old) => {
+            let Some(now) = book.events.iter().find(|one| is_same(one, &old)).cloned() else {
+                gone();
+                return true;
+            };
+            let (start, wish) = (old.start, Wish { start: old.start, end: old.end, ..Wish::of(&now) });
+            let guests = now.others().filter(|guest| !guest.is_room).count();
+            if guests == 0 {
+                go_ahead(now, wish, true);
+                crate::week::look_at(start);
+                return true;
+            }
+            // It stays until the person has said that they want this.
+            let about = format!("{} an email with the old time.", if guests == 1 { "Its guest gets".to_string() } else { format!("Its {guests} guests get") });
+            let title = format!("Move \u{201c}{}\u{201d} back to {}?", now.title, crate::card::time(&old));
+            step(Undo::Move(old));
+            crate::ask(&title, &about, &["Move Back and Tell Them".into()], move |_| {
+                STEPS.with_borrow_mut(|steps| _ = steps.pop());
+                go_ahead(now.clone(), wish.clone(), true);
+                crate::week::look_at(start);
+            });
+        }
+        Undo::New(title, start) => match book.events.iter().find(|one| one.is_mine && one.start == start && one.title == title && one.others().next().is_none()) {
+            Some(new) => {
+                FLIGHTS.with_borrow_mut(|all| all.push_back(Flight { is_back: true, ..Flight::default() }));
+                ask(Ask::Remove { event: Box::new(new.clone()), all: false });
+            }
+            None => gone(),
         },
     }
+    true
 }
 
 /// Finds out when these are busy, and says so on this thread.

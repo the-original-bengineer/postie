@@ -10,7 +10,7 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: 1dffd78e91fc3701
+Reviewed: f3d2a8e54f2c0442
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,11 +21,11 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L87) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L172) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L20-L54) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L87) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L172) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L21-L55) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L149) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
+The [Mac planner](../../../mac/src/planner.rs#L164) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience.
 
 ## If you change this
 
@@ -46,4 +46,4 @@ A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L1
 
 ## Verification
 
-Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L281), [RSVPs](../../../agenda/tests/whole.rs#L341) and [missing access](../../../agenda/tests/whole.rs#L396).
+Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L281), [RSVPs](../../../agenda/tests/whole.rs#L349) and [missing access](../../../agenda/tests/whole.rs#L404).

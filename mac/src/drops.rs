@@ -8,10 +8,10 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSColor, NSGlassEffectContainerView, NSGlassEffectView, NSView};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGPath;
-use objc2_foundation::{NSRunLoop, NSRunLoopCommonModes, NSSize};
+use objc2_foundation::{NSPoint, NSRunLoop, NSRunLoopCommonModes, NSSize};
 use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
 
-use crate::draw::{native, rect, rgb, themed};
+use crate::draw::{native, rect, rgb, rgba, themed};
 use crate::touch::is_still;
 
 /// Drops that are nearer than this run together, and two that lie beside each other are a little further apart.
@@ -100,7 +100,8 @@ struct Rest {
     has_button: bool,
 }
 
-/// What colours the glass, so that it is seen on a white page too: the one with the words has a little of the sky, and the button all of the accent colour. Under both lies a soft blue shade.
+/// What colours the glass, so that it is seen on a white page too: the one with the words has a little of the sky. The button is painted in the accent colour, because macOS makes the glass of a window
+/// grey that has not got the keys, and this one never has them. Under both lies a soft blue shade.
 const SKY: (u32, f64) = (0x3f74ff, 0.12);
 const PRESS: f64 = 0.92;
 const SHADE: (u32, f32, f64, f64) = (0x2b3a8f, 0.24, 11.0, -5.0);
@@ -133,9 +134,10 @@ impl Piece {
         let (wide, high) = (drop.wide.now.max(1.0), drop.high.now.max(1.0));
         self.glass.setFrame(rect(middle + drop.x.now - wide, drop.y.now - high, 2.0 * wide, 2.0 * high));
         self.glass.setCornerRadius(wide.min(high).min(ROUND));
+        self.ground.layer().inspect(|layer| layer.setCornerRadius(wide.min(high).min(ROUND)));
         if let Some(view) = &*self.on_it.borrow() {
             let size = view.frame().size;
-            view.setFrameOrigin(objc2_foundation::NSPoint::new(wide - size.width / 2.0, high - size.height / 2.0));
+            view.setFrameOrigin(NSPoint::new(wide - size.width / 2.0, high - size.height / 2.0));
             view.setAlphaValue(seen.clamp(0.0, 1.0));
         }
     }
@@ -203,9 +205,14 @@ impl Drops {
         ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
         let (pieces, edge) = ([Piece::new(mtm), Piece::new(mtm), Piece::new(mtm)], NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), rect(0.0, 0.0, 2.0, 2.0)));
         edge.setCornerRadius(12.0);
-        let (sky, press) = (tinted(SKY.0, SKY.1), tinted(themed(|t| t.accent_hex), PRESS));
+        let sky = tinted(SKY.0, SKY.1);
         [&pieces[0].glass, &pieces[2].glass, &edge].into_iter().for_each(|glass| glass.setTintColor(Some(&sky)));
-        pieces[1].glass.setTintColor(Some(&press));
+        if let Some(layer) = pieces[1].ground.layer() {
+            layer.setBackgroundColor(Some(&rgba(themed(|t| t.accent_hex), PRESS)));
+            layer.setBorderColor(Some(&rgba(0xffffff, 0.32)));
+            layer.setBorderWidth(0.5);
+            layer.setMasksToBounds(true);
+        }
         ground.addSubview(&edge);
         pieces.iter().for_each(|piece| ground.addSubview(&piece.glass));
         whole.setContentView(Some(&ground));
@@ -301,6 +308,13 @@ impl Drops {
             one.holds(Some(words));
             other.holds(button);
         }
+    }
+
+    /// Whether this point of the view lies on the words or on the button, and not beside them.
+    pub fn is_on(&self, at: NSPoint) -> bool {
+        let (rest, middle) = (self.ivars().rest.get(), self.bounds().size.width / 2.0);
+        let on = |[x, y, wide, high]: [f64; 4]| (at.x - middle - x).abs() <= wide + 2.0 && (at.y - y).abs() <= high + 2.0;
+        on(rest.words) || rest.has_button && on(rest.button)
     }
 
     /// Where these two lie in the end, `up` over the lower edge.

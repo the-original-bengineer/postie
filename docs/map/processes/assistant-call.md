@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: 55ede93ff491a596
+Reviewed: 9158122fcf613e9a
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output

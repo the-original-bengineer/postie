@@ -1,4 +1,5 @@
 //! Does what the window wants, one thing after the other, and tells it what is new. Nothing here waits for the window, and the window never waits for this.
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -69,6 +70,8 @@ pub struct Work<T: Fn(Tell)> {
     pub staff: Staff,
     pub dir: PathBuf,
     pub tell: T,
+    /// The versions of events that a change from here has replaced, each by the name of the event and of the version.
+    pub own: HashSet<(String, String)>,
 }
 
 impl<T: Fn(Tell)> Work<T> {
@@ -109,6 +112,49 @@ impl<T: Fn(Tell)> Work<T> {
             self.kept();
         }
         (self.tell)(Tell::Trouble(trouble.to_string(), waited));
+    }
+
+    fn save(&mut self, mut wish: Box<Wish>, random: &str) {
+        let same = |one: &&Event, old: &Event| (&one.account, &one.calendar, &one.id) == (&old.account, &old.calendar, &old.id);
+        // The person was quicker than Google: this is meant for what their last change has made of the event, and not for what it was before.
+        if let Some(old) = wish.old.as_ref().filter(|old| self.own.contains(&(old.id.clone(), old.etag.clone())))
+            && let Some(new) = self.book.events.iter().find(|one| same(one, old)).cloned()
+        {
+            *wish = wish.onto(&new);
+        }
+        match self.line.save(&wish, random) {
+            Ok(event) => {
+                let (old, asked) = (wish.old.as_deref(), event.others().count());
+                let said = match (old, asked) {
+                    (None, 0) => "Added to your calendar".into(),
+                    (None, 1) => format!("Invite sent to {}", event.others().next().map_or("your guest", |guest| guest.shown())),
+                    (None, _) => format!("Invites sent to {asked} people"),
+                    (_, 0) => "Event changed".into(),
+                    (_, _) => "Event changed, and its guests were told".into(),
+                };
+                if let Some(old) = old.filter(|old| old.etag != event.etag) {
+                    self.own.insert((old.id.clone(), old.etag.clone()));
+                }
+                let many = !event.series.is_empty() || wish.repeats != crate::Repeat::Never;
+                self.book.put(event);
+                self.kept();
+                (self.tell)(Tell::Done(said));
+                if many {
+                    // Google has made one of them for each time.
+                    self.look(false);
+                }
+            }
+            Err(trouble) => {
+                if trouble == Trouble::Changed {
+                    self.look(false);
+                    let new = wish.old.as_ref().and_then(|old| self.book.events.iter().find(|one| same(one, old))).cloned();
+                    if let Some(new) = new {
+                        *wish = wish.onto(&new);
+                    }
+                }
+                (self.tell)(Tell::Unsaved(wish, trouble.to_string()));
+            }
+        }
     }
 
     pub fn do_it(&mut self, ask: Ask) {
@@ -171,37 +217,7 @@ impl<T: Fn(Tell)> Work<T> {
                 self.book.list(&account, listed);
                 self.kept();
             }
-            Ask::Save { wish, random } => match self.line.save(&wish, &random) {
-                Ok(event) => {
-                    let (old, asked) = (wish.old.as_deref(), event.others().count());
-                    let said = match (old, asked) {
-                        (None, 0) => "Added to your calendar".into(),
-                        (None, 1) => format!("Invite sent to {}", event.others().next().map_or("your guest", |guest| guest.shown())),
-                        (None, _) => format!("Invites sent to {asked} people"),
-                        (_, 0) => "Event changed".into(),
-                        (_, _) => "Event changed, and its guests were told".into(),
-                    };
-                    let many = !event.series.is_empty() || wish.repeats != crate::Repeat::Never;
-                    self.book.put(event);
-                    self.kept();
-                    (self.tell)(Tell::Done(said));
-                    if many {
-                        // Google has made one of them for each time.
-                        self.look(false);
-                    }
-                }
-                Err(trouble) => {
-                    let mut wish = *wish;
-                    if trouble == Trouble::Changed {
-                        self.look(false);
-                        let new = wish.old.as_ref().and_then(|old| self.book.events.iter().find(|one| (&one.account, &one.calendar, &one.id) == (&old.account, &old.calendar, &old.id))).cloned();
-                        if let Some(new) = new {
-                            wish = wish.onto(&new);
-                        }
-                    }
-                    (self.tell)(Tell::Unsaved(Box::new(wish), trouble.to_string()));
-                }
-            },
+            Ask::Save { wish, random } => self.save(wish, &random),
             Ask::Hold { offer, wishes } => {
                 let mut held = vec![];
                 for one in wishes {

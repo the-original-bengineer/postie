@@ -528,6 +528,15 @@ pub fn go(time: u32) {
     });
 }
 
+/// Goes to the day of this moment, unless it is in sight already.
+pub fn look_at(time: u32) {
+    let mut is_seen = true;
+    with_board(|board| is_seen = board.ivars().seen.borrow().days.windows(2).any(|two| (two[0]..two[1]).contains(&time)));
+    if is_shown() && !is_seen {
+        go(time);
+    }
+}
+
 /// While the calendar is in front, no key may do something to a mail that nobody sees. Says whether this one ends here.
 pub fn takes(what: What) -> bool {
     if !is_shown() || crate::reader::front().is_some() {

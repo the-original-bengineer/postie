@@ -1779,7 +1779,8 @@ pub fn root(mtm: MainThreadMarker, wide: f64, high: f64) -> Retained<Root> {
 /// The window that the person works in, or the one with the mail.
 pub fn with_front_window(f: impl FnOnce(&NSWindow)) {
     let Some(mtm) = MainThreadMarker::new() else { return };
-    match NSApplication::sharedApplication(mtm).keyWindow().filter(|window| window.sheetParent().is_none()) {
+    // A card that opens from something has the keys too, but it is no window that anything stands in.
+    match NSApplication::sharedApplication(mtm).keyWindow().filter(|window| window.sheetParent().is_none() && window.isVisible() && window.styleMask().contains(NSWindowStyleMask::Titled)) {
         Some(window) => f(&window),
         None => with_window(|w| f(&w.window)),
     }

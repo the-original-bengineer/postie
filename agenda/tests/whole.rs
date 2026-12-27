@@ -1,5 +1,5 @@
 //! The calendar from the sign-in to the last change, with a Google that is made up here: the real requests, and answers as Google writes them.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::mpsc::channel;
@@ -181,7 +181,7 @@ impl Trial {
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
             Tell::Unsaved(wish, why) => format!("unsaved {} at {} {why}", wish.title, wish.start),
         }));
-        Self { cloud, told, work: Work { line, book: Book::open(&dir), staff: Staff::open(&dir), dir, tell } }
+        Self { cloud, told, work: Work { line, book: Book::open(&dir), staff: Staff::open(&dir), dir, tell, own: HashSet::new() } }
     }
 
     fn connect(&mut self) {
@@ -302,7 +302,15 @@ fn invites_changes_and_cancels() {
     let (way, path, body) = trial.asked().remove(0);
     assert!(way == "Patch" && path.contains("sendUpdates=all") && body["attendees"].is_null() && body["conferenceData"].is_null(), "{body}");
     assert_eq!(trial.event("Final sizes").start, wish.start + 1800);
-    trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Late".into(), ..Wish::of(&made) }), random: "r3".into() });
+    // The person was quicker than Google, so this one was made on what stood there before. It is meant for what their own change has made of it.
+    trial.work.do_it(Ask::Save { wish: Box::new(Wish { place: "Studio".into(), ..Wish::of(&made) }), random: "r3".into() });
+    assert_eq!(trial.told(), ["Event changed, and its guests were told"]);
+    let now = trial.event("Final sizes");
+    assert_eq!((now.start, &*now.place), (wish.start + 1800, "Studio"));
+    for events in trial.cloud.lock().unwrap().events.values_mut() {
+        events.iter_mut().filter(|one| one["summary"] == "Final sizes").for_each(|one| one["etag"] = "\"somebody\"".into());
+    }
+    trial.work.do_it(Ask::Save { wish: Box::new(Wish { title: "Late".into(), ..Wish::of(&now) }), random: "r4".into() });
     // What the person changed stays, and what somebody else did stays as well.
     assert!(trial.told()[0].starts_with(&format!("unsaved Late at {} Somebody has changed this event", at(&format!("{day}T14:30")))));
 

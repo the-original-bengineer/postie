@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType, NSColor, NSControlSize, NSEvent,
     NSPanel, NSProgressIndicator, NSProgressIndicatorStyle, NSView, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_foundation::{NSIntersectsRect, NSPointInRect, NSRect, NSString};
+use objc2_foundation::{NSIntersectsRect, NSPoint, NSPointInRect, NSRect, NSString};
 
 use crate::button::{Button, Style};
 use crate::draw::{Pen, rect, themed};
@@ -87,6 +87,8 @@ thread_local! {
     /// What the button in it does.
     static BACK: RefCell<Option<Back>> = const { RefCell::new(None) };
     static TURN: Cell<u32> = const { Cell::new(0) };
+    /// Whether clicks go through it, and since which one that was said.
+    static IGNORES: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
     /// Something else was done after what it tells about.
     static PASSED: Cell<bool> = const { Cell::new(false) };
 }
@@ -112,6 +114,8 @@ pub fn wait(text: &str, seconds: f64) {
     put(Sign::Wait, text, None, seconds, 0);
 }
 
+/// It looks where the pointer is every so many milliseconds.
+const LOOKS: u64 = 25;
 /// So far over the foot of the window it stands when nothing is in the way.
 const FOOT: f64 = 28.0;
 
@@ -267,7 +271,35 @@ fn pour(mtm: MainThreadMarker, sign: Sign, text: &str, back: Option<Back>, secon
         speak(&toast, text);
         NOW.set(Some(panel));
     });
+    watch(turn);
     stay(turn, seconds, holds);
+}
+
+/// macOS hands a click on glass to whatever lies under it, because it finds nothing painted there. So as long as the pointer is on the words or on the button all clicks are for them, and
+/// beside them they are for the window.
+fn watch(turn: u32) {
+    if TURN.get() != turn {
+        return;
+    }
+    let Some(panel) = window() else { return };
+    let Some(drops) = panel.contentView().and_then(|view| view.downcast::<Drops>().ok()) else { return };
+    let ignores = !drops.is_on(panel.convertPointFromScreen(NSEvent::mouseLocation()));
+    // It has to be said once in any case, or macOS goes on deciding by itself.
+    if IGNORES.replace(Some((turn, ignores))) != Some((turn, ignores)) {
+        panel.setIgnoresMouseEvents(ignores);
+    }
+    follow();
+    crate::later(LOOKS, move || watch(turn));
+}
+
+/// Keeps it in the middle of its window, also when that gets another size.
+fn follow() {
+    let Some(panel) = window() else { return };
+    let Some(around) = panel.parentWindow().map(|window| window.frame()) else { return };
+    let (area, x) = (panel.frame(), (around.origin.x + (around.size.width - panel.frame().size.width) / 2.0).round());
+    if (area.origin.x - x).abs() > 1.0 || (area.origin.y - around.origin.y).abs() > 1.0 {
+        panel.setFrameOrigin(NSPoint::new(x, around.origin.y));
+    }
 }
 
 /// Hides it after so many seconds, unless it is held: then it looks again a little later, so many times.
@@ -338,6 +370,8 @@ pub fn hide() {
     BACK.set(None);
     let Some(panel) = NOW.take() else { return };
     if let Some(drops) = panel.contentView().and_then(|view| view.downcast::<Drops>().ok()) {
+        // What sinks is not pressed any more.
+        panel.setIgnoresMouseEvents(true);
         LEAVES.set(Some(panel));
         // Whoever hides one often has another one to show at once.
         let drops = dispatch2::MainThreadBound::new(drops.clone(), drops.mtm());

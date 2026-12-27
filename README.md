@@ -20,6 +20,8 @@
 | **Needs You** | A list of what waits for your answer, with the reason once Claude has sorted it. Cancelled invitations, receipts and thank-yous stay out, and a page beside it clears the rest out of your Inbox in batches. |
 | **Clients** | One page for each company that you work with: what is open, the next meeting, the people and the files. |
 | **Follow Up** | A list of whom you asked something and who has not answered for three days. |
+| **Nudges** | Choose *After 3 days, then 7* when you send something. If nobody answers, the nudge is written and waits for you to send it. The first answer ends it. |
+| **Check before you send** | A mail with a gap such as *[Thursday or Friday?]*, with a file that is only spoken of, or with a time at which you are not free, does not leave without a question. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |
 | **Calendar** | Your day beside your mail and your week at Google, drawn by the app: your colleagues in a list to tick, events typed in one line, invites with guests and Google Meet, answers, reminders. Drop a mail on an hour to make time for it. Times that you offer somebody are held until one is taken. |
 | **Promises** | What you said you would do in mail that you sent, in your brief on the day it is due. |

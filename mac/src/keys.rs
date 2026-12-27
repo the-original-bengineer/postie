@@ -327,7 +327,10 @@ pub fn run(what: What) {
         What::New => composer::open(Start::New),
         What::Search => with_window(|w| w.header.focus()),
         // First what the note under the list tells about, which can be a mail that is about to leave.
-        What::Undo => if !crate::toast::undo() { with_mails(|mails| mails.tell(Event::Undo)) },
+        What::Undo if crate::toast::undo() => {}
+        // In the calendar it goes back through what was changed there, one press for each, and never does something to a mail that nobody sees.
+        What::Undo if crate::week::is_shown() && crate::reader::front().is_none() => if !crate::planner::undo() { crate::toast::show("Nothing to undo in the calendar", None, 3.0) },
+        What::Undo => with_mails(|mails| mails.tell(Event::Undo)),
         What::Refresh => {
             with_mails(|mails| mails.tell(Event::Check));
             crate::planner::ask(agenda::work::Ask::Look);
