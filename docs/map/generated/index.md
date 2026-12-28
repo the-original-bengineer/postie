@@ -50,7 +50,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/objects/CONTEXT.md](../../../docs/map/objects/CONTEXT.md) `cdac2a860715`
 - [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `461a0e55011f`
 - [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `fd821dfa73c3`
-- [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `95c8d2f3910f`
+- [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `93cad34cb4b9`
 - [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `2674e60572f8`
 - [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `f0f402a4ab41`
 - [docs/map/objects/mail.md](../../../docs/map/objects/mail.md) `a222b41b0f2b`
@@ -64,7 +64,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 
 - [.gitattributes](../../../.gitattributes) `8189bc01eeb7`
 - [.gitignore](../../../.gitignore) `9c1fe3bdd55a`
-- [AGENT.md](../../../AGENT.md) `bf387de3d8fb`
+- [AGENT.md](../../../AGENT.md) `a20f009f046c`
 - [AGENTS.md](../../../AGENTS.md) `5795d7471e27`
 - [CLAUDE.md](../../../CLAUDE.md) `336cc4fbf19b`
 - [CODE_OF_CONDUCT.md](../../../CODE_OF_CONDUCT.md) `c967f5a62201`
@@ -123,7 +123,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agent/src/answer.rs](../../../agent/src/answer.rs) `7616a85d9b39` · Block, Kind, Run, model(), read()
 - [agent/src/brief.rs](../../../agent/src/brief.rs) `97bcc3a77ab1` · Brief, Fact, Meeting, begins(), follow_up(), forget(), is_due(), key(), link(), of(), question(), save(), tidy(), with()
 - [agent/src/calls/hear.rs](../../../agent/src/calls/hear.rs) `54ab6b800378` · Cut, Echo, Levels, Pace, Piece, Rate, Tape, level(), mend(), read()
-- [agent/src/calls/mod.rs](../../../agent/src/calls/mod.rs) `231377069b53` · Call, Line, Point, Share, Summary, Task, Topic, Voice, add(), all(), change(), clear_sounds(), clock(), drop_sound(), file_name(), fits(), folder(), given(), length(), of(), others(), question(), read_summary(), remove(), save(), sound(), tell_apart(), text()
+- [agent/src/calls/mod.rs](../../../agent/src/calls/mod.rs) `d89581d7c79b` · Call, Line, Point, Share, Summary, Task, Topic, Voice, add(), all(), change(), clear_sounds(), clock(), drop_sound(), file_name(), fits(), folder(), given(), length(), of(), others(), question(), read_summary(), remove(), save(), sound(), tell_apart(), text()
 - [agent/src/calls/names.rs](../../../agent/src/calls/names.rs) `4c56850f3145` · Part, Turn, Who, settle(), tiles(), voices()
 - [agent/src/calls/recap.rs](../../../agent/src/calls/recap.rs) `2ee750afb798` · Recap, read()
 - [agent/src/calls/watch.rs](../../../agent/src/calls/watch.rs) `1fd5b09379a7` · Do, Starts, Used, Watch, app(), meeting()
@@ -174,7 +174,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [engine/src/doubt.rs](../../../engine/src/doubt.rs) `151f36e99426` · Doubt, Known, Names, failed(), is_public(), unchecked()
 - [engine/src/draft.rs](../../../engine/src/draft.rs) `6c920b335a28` · Ask, Piece, apple(), ask(), fetch(), is_here(), model(), size(), stand_in(), write()
 - [engine/src/face.rs](../../../engine/src/face.rs) `e234b387c47e` · Faces, Known, be_painter(), dress(), host(), icons(), is_drawing(), is_outside(), is_public(), paint(), paint_apart(), place(), published()
-- [engine/src/firms.rs](../../../engine/src/firms.rs) `51c5fb3087f1` · Clients, Firm, Talks, firms(), hide(), is_decoration(), name(), piece(), place(), search()
+- [engine/src/firms.rs](../../../engine/src/firms.rs) `3db3c6514d2a` · Clients, Firm, Talks, by_name(), firms(), hide(), is_decoration(), name(), piece(), place(), search()
 - [engine/src/first.rs](../../../engine/src/first.rs) `104ddc4c2461` · read(), save()
 - [engine/src/google.rs](../../../engine/src/google.rs) `bfa697237dfa` · Code, Door, Google, Token, form()
 - [engine/src/guard.rs](../../../engine/src/guard.rs) `bb056862770e` · clean(), escaped(), host(), lies(), owned(), whole()
@@ -251,7 +251,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/bulk.rs](../../../mac/src/bulk.rs) `2cfaaef58293` · Bulk, Now, State, messages()
 - [mac/src/button.rs](../../../mac/src/button.rs) `cd09dd4b4144` · Button, Pick, Service, State, Style, shown(), tight()
 - [mac/src/calls.rs](../../../mac/src/calls.rs) `08afe14ecc35` · act(), back(), before(), client_of(), count(), has_player(), hide(), is_gone(), is_hidden(), is_wanted(), leave(), leaves(), linked(), live(), of(), open(), pretend(), renew(), step(), tell(), told(), turn_to(), want(), with()
-- [mac/src/calls/page.rs](../../../mac/src/calls/page.rs) `5df071d25c12` · Card, Do, Ink, Looks, Which, button(), capsule(), capsule_wide(), card(), chip(), chip_wide(), close_share(), fill(), height(), how_long(), ink(), is_fresh(), is_shared(), line(), link(), list(), lit(), looks(), mixed(), of_client(), on_day(), paragraph(), player(), reveal(), segments(), star(), width(), write_in()
+- [mac/src/calls/page.rs](../../../mac/src/calls/page.rs) `8ae29f314d94` · Card, Do, Ink, Looks, Which, button(), capsule(), capsule_wide(), card(), chip(), chip_wide(), close_share(), fill(), height(), how_long(), ink(), is_fresh(), is_shared(), line(), link(), list(), lit(), looks(), mixed(), of_client(), on_day(), paragraph(), player(), reveal(), segments(), star(), width(), write_in()
 - [mac/src/capsule.rs](../../../mac/src/capsule.rs) `e1ef3296d20b` · known(), round()
 - [mac/src/card.rs](../../../mac/src/card.rs) `9982a78896df` · answer(), choose(), close(), faced(), is_open(), remove(), show(), time()
 - [mac/src/chase.rs](../../../mac/src/chase.rs) `efde5a55aa72` · ask(), day(), leaves(), look(), of(), read(), stop(), told(), want(), wanted()

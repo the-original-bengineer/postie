@@ -120,7 +120,7 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 **On the page of a call** three tabs show what was written up, the transcript and your notes. In the summary your own words are dark and what was added is grey. Press a line for the words behind it, and the bar at the foot jumps there to play them. Beside that are the promises to tick off, what the call is linked to, and the recap mail or when you sent it. With both Claude and ChatGPT on, press the other name in the summary to have that one write it. **…** has the rest: rename, write it again, keep the sound, delete.
 
-**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**.
+**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**. The clients to choose from stand in the order of the alphabet, and typing the first letters goes to one.
 
 **Share** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
 

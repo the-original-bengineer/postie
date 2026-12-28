@@ -57,6 +57,11 @@ pub fn name(place: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
+/// By the alphabet, for whoever looks for one of them in a list. Two that are called the same stay in their order.
+pub fn by_name(all: &mut [Firm]) {
+    all.sort_by_cached_key(|firm| firm.name.trim().to_lowercase());
+}
+
 /// The search that finds everything with them.
 pub fn search(place: &str) -> String {
     format!("with:{place}")
@@ -226,6 +231,13 @@ mod tests {
         assert!((0..83).all(|ago| of(ago) >= of(ago + 1)));
         // The clock of the sender can be ahead of ours.
         assert_eq!(piece(now + 3 * DAY, now), None);
+    }
+
+    #[test]
+    fn puts_them_in_the_order_of_the_alphabet() {
+        let mut all = ["weber", "ABC", "Casa Oliva", " brio", "4 Seasons", "Weber"].map(|name| Firm { name: name.into(), ..Firm::default() });
+        by_name(&mut all);
+        assert_eq!(all.each_ref().map(|firm| &*firm.name), ["4 Seasons", "ABC", " brio", "Casa Oliva", "weber", "Weber"]);
     }
 
     #[test]
