@@ -18,7 +18,7 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{NSFont, NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSSound, NSTextView};
 use objc2_foundation::{NSRange, NSString};
-pub use page::{Card, FOOT, fill, is_shared, list, of_client, player};
+pub use page::{Card, Do, FOOT, fill, is_shared, list, of_client, player};
 
 use crate::brief::{dir, own_name};
 use crate::client::named;
@@ -60,6 +60,8 @@ struct State {
     /// The conversations that a call can belong to: which mail, its date, and what it is about.
     choices: (u32, Vec<(u32, u32, String)>),
     sound: Option<(u32, Retained<NSSound>)>,
+    /// The mails to the others that were opened just now, by their markers, and which call each is about.
+    mails: HashMap<String, u32>,
     /// The words behind this line of the summary are open.
     open: Option<usize>,
     /// The person types the name of this voice, because it is nobody who was invited.
@@ -192,6 +194,19 @@ pub fn with(mails: &[u32]) -> Vec<Card> {
     let mut is_of = vec![];
     with_mails(|all| STATE.with_borrow(|state| is_of = state.all.iter().filter(|call| !state.hidden.contains(&call.id)).filter(|call| call.mail.is_some_and(|(mail, date)| mails.contains(&mail) && all.is_of(mail, date))).take(OVER).cloned().collect()));
     is_of.iter().enumerate().map(|(n, call)| Card::new(call, n == 0)).collect()
+}
+
+/// Does what the person has pressed on that card.
+pub fn act(id: u32, what: Do) {
+    match what {
+        Do::Open => open(id),
+        Do::Read => follow_up(id, false),
+        Do::Send => follow_up(id, true),
+        Do::Dismiss => {
+            change(id, |call| call.recap.is_off = true);
+            toast::show("The recap stays on the page of the call", Some(("Undo", Box::new(move || change(id, |call| call.recap.is_off = false)))), 6.0);
+        }
+    }
 }
 
 /// Goes to this call from somewhere else in the app.
@@ -485,17 +500,68 @@ fn mail(call: &Call) {
     write(call, part_of(call));
 }
 
-/// The same with the summary alone.
-fn recap(call: &Call) {
-    write(call, Share::Summary);
+/// Opens the mail that comes after a call, as it was written with the summary. Where nobody has written one, the summary itself is in it. The person reads it, changes it and sends it, or has read it
+/// already and sends it `at_once`.
+fn follow_up(id: u32, at_once: bool) {
+    keep_notes();
+    let Some(call) = calls::of(&dir(), id) else { return };
+    let marker = &call.recap.marker;
+    // Two presses are one mail. The first of them may have had to wait for the text of the mail that this one answers.
+    if !marker.is_empty() && (at_once || is_sent(&call) || composer::go_on(marker)) {
+        return;
+    }
+    let mut old = None;
+    if let Some((mail, date)) = call.mail {
+        with_mails(|mails| if mails.is_of(mail, date) { old = mails.newest_with(mail, |from, to| call.may_answer(from, to)) });
+    }
+    if let Some(old) = old && !crate::deed::has_text(&[old], move || follow_up(id, at_once)) {
+        return;
+    }
+    let (to, text) = (receivers(&call), if call.recap.text.is_empty() { letter(&call, Share::Summary) } else { call.recap.text.clone() });
+    let new = match old { Some(old) => composer::answer_for(old, &to, &text), None => composer::new_for(&call.account, &to, &subject(&call), &text) };
+    let Some(new) = new else { return };
+    if !marker.is_empty() {
+        toast::show("This is the recap as it was written. If you changed it before, that one is in Drafts.", None, 8.0);
+    }
+    STATE.with_borrow_mut(|state| _ = state.mails.insert(new.clone(), id));
+    change(id, |call| call.recap.marker.clone_from(&new));
+    if at_once {
+        composer::send_now(&new);
+    }
 }
 
-fn write(call: &Call, part: Share) {
-    let to: Vec<String> = call.guests.iter().map(|(name, address)| engine::compose::person(name, address)).collect();
+/// The mail with this marker leaves at this time, or with 0 it does not after all.
+pub fn leaves(marker: &str, at: u32) {
+    let id = STATE.with_borrow(|state| state.mails.get(marker).copied().or_else(|| state.all.iter().find(|call| !marker.is_empty() && call.recap.marker == marker).map(|call| call.id)));
+    if let Some(id) = id {
+        change(id, |call| call.recap.sent = at);
+    }
+}
+
+/// Whether the mail after a call has left. One that leaves later is still among the drafts, and the person may take it back from there.
+fn is_sent(call: &Call) -> bool {
+    let mut is_sent = call.recap.sent > 0;
+    with_mails(|mails| is_sent = is_sent && mails.marked(&call.recap.marker).is_none());
+    is_sent
+}
+
+fn receivers(call: &Call) -> String {
+    call.receivers().iter().map(|(name, address)| engine::compose::person(name, address)).collect::<Vec<_>>().join(", ")
+}
+
+fn subject(call: &Call) -> String {
+    format!("{}: notes", call.title)
+}
+
+/// A plain mail with these parts of the call, as nobody has written it.
+fn letter(call: &Call, part: Share) -> String {
     let names: Vec<&str> = call.guests.iter().map(|(name, _)| agenda::day::first(name)).filter(|name| !name.is_empty()).collect();
     let hello = if names.is_empty() { "Hi,".to_string() } else { format!("Hi {},", agenda::day::list(&names, 3)) };
     let begin = match part { Share::Transcript => "Here is the transcript of our call.", Share::Summary => "Here are the notes from our call.", Share::Both => "Here are the notes from our call. The transcript is attached." };
-    let body = if part == Share::Transcript { format!("{hello}\n\n{begin}\n") } else { format!("{hello}\n\n{begin}\n\n{}", words(call, Share::Summary)) };
+    if part == Share::Transcript { format!("{hello}\n\n{begin}\n") } else { format!("{hello}\n\n{begin}\n\n{}", words(call, Share::Summary)) }
+}
+
+fn write(call: &Call, part: Share) {
     let mut file = None;
     if part != Share::Summary {
         let folder = std::env::temp_dir().join(format!("mailwoot/calls/{}", call.id));
@@ -505,7 +571,7 @@ fn write(call: &Call, part: Share) {
         }
         file = Some(path);
     }
-    composer::write_for(&call.account, &to.join(", "), &format!("{}: notes", call.title), &body);
+    composer::write_for(&call.account, &receivers(call), &subject(call), &letter(call, part));
     file.inspect(|file| composer::attach_to_new(std::slice::from_ref(file)));
 }
 
@@ -583,7 +649,7 @@ fn heads(words: &str) -> Vec<(NSRange, f64)> {
 
 /// Trial only: three calls that nobody had, one of them with everything on it.
 pub fn pretend() {
-    use agent::calls::{Line, Summary, Task, Topic};
+    use agent::calls::{Line, Summary, Task, Topic, recap::Recap};
     let (now, dir) = (when::now(), dir());
     let guests = |all: &[(&str, &str)]| all.iter().map(|(name, address)| (name.to_string(), address.to_string())).collect::<Vec<_>>();
     let line = |from: f32, till: f32, voice: Voice, words: &str| Line { from, till, voice, words: words.into(), times: vec![] };
@@ -611,6 +677,11 @@ pub fn pretend() {
             ],
             tasks: vec![task("", "Send the new price", "tomorrow", 40.0, true), task("Owen Moss", "Confirm the oak frame", "", 26.0, false)],
             by: "Claude".into(), made: now - 3_400, ..Summary::default()
+        },
+        recap: Recap {
+            text: "Hi Laura, hi Owen,\n\nThank you for the call.\n\n- The big panel is 3.40 m wide now, as wide as the wall.\n- The frame is oak, if the price stays under 6,000.\n- The panels come on 12 January, before ten in the morning.\n\n\
+                I send you the new price tomorrow. Owen, can you then confirm the oak?".into(),
+            ..Recap::default()
         },
         ..Call::default()
     };

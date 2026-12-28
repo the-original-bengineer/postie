@@ -1002,6 +1002,11 @@ impl Mails {
         self.warning(&self.known(), &about, &name, &address).is_some_and(|warning| warning.strong)
     }
 
+    /// The newest mail in the conversation of this one of which this is true, by its lines From and To. Drafts, and what was thrown away, do not count.
+    pub fn newest_with(&self, mail: u32, is: impl Fn(&str, &str) -> bool) -> Option<u32> {
+        self.around(mail).iter().rev().find(|(one, head)| one.flags & (TRASH | SPAM | GONE | DRAFT) == 0 && is(&head.from, &head.to)).map(|(one, _)| one.id)
+    }
+
     /// The account of a mail, and all mails of its conversation.
     pub fn conversation(&self, mail: u32) -> Option<(u16, Vec<u32>)> {
         let mails = self.around(mail);

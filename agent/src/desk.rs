@@ -20,6 +20,7 @@ use engine::worker::{Paper, Receipt};
 use serde_json::{Map, Value, json};
 
 use crate::brief::{self, Brief, Fact};
+use crate::calls::recap::{self, Recap};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::promises;
@@ -145,6 +146,7 @@ impl Desk {
             "note_agreed" => self.agree(given),
             "read_call" => self.call_said(given),
             "save_call_summary" => self.call_summary(given),
+            "save_call_recap" => self.call_recap(given),
             "read_meeting" => self.meeting(),
             "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
@@ -551,10 +553,36 @@ impl Desk {
         }
         let call = calls::of(&self.dir, id).ok_or("That call is not here any more.")?;
         let summary = calls::read_summary(&Value::Object(given_.clone()), &call, when::now())?;
-        calls::change(&self.dir, id, |call| call.summary = summary).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        calls::change(&self.dir, id, |call| {
+            call.summary = summary;
+            // The mail of an older summary could say something else than this one.
+            if call.wants_recap() {
+                call.recap = Recap::default();
+            }
+        }).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.note("save_call_summary");
         self.app.summed();
         Ok(json!({ "done": "Saved. The person sees it with the call." }))
+    }
+
+    /// Keeps the mail that comes after that call beside it. It does not leave, and no mail service gets it.
+    fn call_recap(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let id = self.app.call().ok_or(SLOW)??;
+        if given(given_, "call", number)? != Some(id) {
+            return Err("That is not the call that read_call gives now. Call it again.".into());
+        }
+        let text = recap::read(text(given_, "body")?)?;
+        let mut is_kept = false;
+        calls::change(&self.dir, id, |call| if call.wants_recap() {
+            call.recap = Recap { text, ..Recap::default() };
+            is_kept = true;
+        }).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        if !is_kept {
+            return Err("There is no mail to write after this call. Leave it at the summary.".into());
+        }
+        self.note("save_call_recap");
+        self.app.summed();
+        Ok(json!({ "done": "Saved. The person reads it, changes it and sends it." }))
     }
 
     /// The client about whom the person asks what was agreed.
