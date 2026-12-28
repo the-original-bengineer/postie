@@ -812,10 +812,10 @@ fn said(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     let more = |y: f64, words: &str, act: fn(u32)| { link(form, left - 8.0, y, words, move || act(id)); 32.0 };
     if !call.strangers().is_empty() && settings::with(|settings| settings.reads_meet) {
         if !meet::is_allowed() {
-            y += more(y, "Read names from Google Meet next time\u{2026}", |_| meet::ask());
+            y += more(y, "Read names from Google Meet and Teams next time\u{2026}", |_| meet::ask());
         } else if call.turns.is_empty() && recorder::meet_log(&dir(), id).is_file() {
             // For whoever repairs this. It has no names and nothing of what was said.
-            y += more(y, "Meet has shown no names. Show what was seen", |id| _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(recorder::meet_log(&dir(), id)).spawn());
+            y += more(y, "The call has shown no names. Show what was seen", |id| _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(recorder::meet_log(&dir(), id)).spawn());
         }
     }
     if !has_sound && doing.is_none() {

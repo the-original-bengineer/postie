@@ -1,4 +1,4 @@
-//! Who speaks, from the page of Google Meet as macOS describes it to people who cannot see it. Everybody has a tile there with their name, and Meet marks the tile of whoever speaks. Nothing here knows
+//! Who speaks, from the page of Google Meet as macOS describes it to people who cannot see it. The windows of Microsoft Teams are read in `teams`, and the turns that come of both are kept here. Everybody has a tile there with their name, and Meet marks the tile of whoever speaks. Nothing here knows
 //! about macOS: the app gives the parts of the page, and this finds the tiles, remembers whose turn it was and says at the end which voice belongs to whom.
 //!
 //! Google can change that page on any day. So a mark only counts once it has come and gone, a name needs seconds of proof, and where there is none the person is asked as before.
@@ -8,7 +8,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use super::watch::Room;
-use super::{Call, Line, Voice};
+use super::{teams, Call, Line, Voice};
 
 /// The class of a tile, and the one that it has while its person speaks.
 const TILE: &str = "oZRSLe";
@@ -59,7 +59,7 @@ pub struct Turn {
 }
 
 /// A part with everything in it.
-fn whole(parts: &[Part], at: usize) -> Range<usize> {
+pub fn whole(parts: &[Part], at: usize) -> Range<usize> {
     at..parts[at + 1..].iter().position(|part| part.depth <= parts[at].depth).map_or(parts.len(), |more| at + 1 + more)
 }
 
@@ -114,7 +114,6 @@ fn name(tile: &[Part], me: &[String]) -> Option<String> {
             texts.extend(part.words.iter().map(|words| (words.trim(), part.classes.iter().any(|class| class == "notranslate"))));
         }
     }
-    let is_me = |name: &str| { let name = plain(name); name == "you" || me.iter().any(|own| !own.is_empty() && plain(own) == name) };
     if texts.iter().any(|(words, _)| words.ends_with("(You)") || *words == "You") {
         return None;
     }
@@ -125,7 +124,13 @@ fn name(tile: &[Part], me: &[String]) -> Option<String> {
     let name = on_button.or_else(written)?;
     // "Laura Chen (Presenting)".
     let name = name.split(" (").next().unwrap_or(name).trim();
-    (!name.is_empty() && !is_me(name)).then(|| name.to_string())
+    (!name.is_empty() && !is_me(name, me)).then(|| name.to_string())
+}
+
+/// Whether this is the person, who can be called several things.
+pub fn is_me(name: &str, me: &[String]) -> bool {
+    let name = plain(name);
+    name == "you" || me.iter().any(|own| !own.is_empty() && plain(own) == name)
 }
 
 fn plain(name: &str) -> String {
@@ -202,12 +207,14 @@ impl Who {
     pub fn look(&mut self, at: f32, tiles: &[Vec<Part>]) {
         let (mut marked, mut moved) = (BTreeSet::new(), BTreeSet::new());
         for tile in tiles {
-            let Some(name) = name(tile, &self.me) else { continue };
+            let has_mark = || tile.iter().flat_map(|part| &part.classes).any(|class| class == SPEAKS);
+            let (name, speaks) = teams::read(tile, &self.me).unwrap_or_else(|| (name(tile, &self.me), has_mark()));
+            let Some(name) = name else { continue };
             let who = self.people.iter().position(|one| one.0 == name).unwrap_or_else(|| { self.people.push((name.clone(), 0)); self.people.len() - 1 });
             self.people[who].1 += 1;
             let mut classes: BTreeMap<String, usize> = BTreeMap::new();
             tile.iter().flat_map(|part| &part.classes).for_each(|class| *classes.entry(class.clone()).or_default() += 1);
-            if classes.contains_key(SPEAKS) {
+            if speaks {
                 marked.insert(name.clone());
             }
             let is_new = !self.tiles.contains_key(&name);
@@ -260,9 +267,9 @@ impl Who {
 
 /// The same words without what they say. The names of icons and what stands on buttons stay.
 fn hidden(words: &str) -> String {
-    const STAY: [&str; 32] = ["More", "options", "for", "Pin", "Unpin", "Mute", "microphone", "camera", "Turn", "on", "off", "to", "your", "main", "screen", "You", "People", "Leave", "call", "Call", "controls", "Presenting", "others", "Captions", "captions", "Reframe", "Chat", "Meet", "is", "speaking", "muted", "remove"];
+    const STAY: [&str; 45] = ["More", "options", "for", "Pin", "Unpin", "Mute", "microphone", "camera", "Turn", "on", "off", "to", "your", "main", "screen", "You", "People", "Leave", "call", "Call", "controls", "Presenting", "others", "Captions", "captions", "Reframe", "Chat", "Meet", "is", "speaking", "muted", "remove", "Context", "context", "menu", "available", "Has", "Myself", "video", "Nobody", "Unmuted", "Muted", "Microsoft", "Teams", "compact"];
     let words: String = words.chars().take(120).collect();
-    words.split(' ').map(|word| if STAY.contains(&word) || word.contains('_') && word.chars().all(|c| c.is_ascii_lowercase() || c == '_') { word.to_string() } else {
+    words.split(' ').map(|word| if STAY.contains(&word.trim_end_matches(',')) || word.contains('_') && word.chars().all(|c| c.is_ascii_lowercase() || c == '_') { word.to_string() } else {
         word.chars().map(|c| if c.is_uppercase() { 'X' } else if c.is_alphabetic() { 'x' } else if c.is_numeric() { '0' } else { c }).collect()
     }).collect::<Vec<_>>().join(" ")
 }

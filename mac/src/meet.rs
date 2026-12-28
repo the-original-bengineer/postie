@@ -1,8 +1,10 @@
-//! The page of Google Meet while a call is recorded, read the way a screen reader does it. `agent::calls::names` finds out from it who speaks. Nothing on the page is pressed or changed.
+//! The page of Google Meet or the window of Microsoft Teams while a call is recorded, read the way a screen reader does it. `agent::calls::names` finds out from it who speaks. Nothing there is pressed or changed.
 //!
 //! macOS lets an app do that once the person allows it under Accessibility. Chrome describes its pages only when it is asked to, so it is asked for the time of the call. A page that nobody has in front of
-//! them, because another tab is, cannot be read, and the call has no names for that time.
+//! them, because another tab is, cannot be read, and the call has no names for that time. Teams has to be asked as well. It opens a small window with the call while the person works on something else, so that
+//! one is read then.
 use std::collections::HashSet;
+use std::ops::Range;
 use std::ptr::null_mut;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,14 +12,20 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use agent::calls::names::{self, Part, STEP, Who};
-use agent::calls::watch;
+use agent::calls::{teams, watch};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 
+use crate::sound;
+
 type Element = Retained<AnyObject>;
+/// What was found: the parts, the elements to go with them, and where the people are.
+type Found = (Vec<Part>, Vec<Element>, Vec<Range<usize>>);
+/// The apps that describe their windows because this one has asked for it: the process, how it was asked, and the app.
+type Woken = Vec<(i32, &'static str, Element)>;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -34,6 +42,8 @@ unsafe extern "C" {
 /// The page is looked for this often while it is not found, and gone through as a whole this often once it is, because people come and go.
 const AGAIN: Duration = Duration::from_secs(3);
 const WHOLE: Duration = Duration::from_secs(8);
+/// Teams changes between its large window and the small one, so it is looked for more often.
+const TEAMS: Duration = Duration::from_secs(4);
 /// A browser that does not answer is not waited for.
 const ANSWERS: f32 = 0.5;
 const PATIENCE: Duration = Duration::from_millis(1_500);
@@ -43,7 +53,11 @@ const TILE: usize = 200;
 const WINDOW: usize = 1_500;
 /// The page is written down so many times, for the day on which the names are not found any more.
 const NOTES: u32 = 3;
+/// The two ways to ask a program that is made of web pages to describe them.
 const SPEAKING: &str = "AXEnhancedUserInterface";
+const MANUAL: &str = "AXManualAccessibility";
+/// So many windows of Teams are looked into, at most.
+const WINDOWS: usize = 4;
 
 /// Whether the person lets this app read what other apps show.
 pub fn is_allowed() -> bool {
@@ -79,17 +93,17 @@ pub fn look(who: Arc<Mutex<Who>>, at: impl Fn() -> f32 + Send + 'static) -> Opti
     let worker = std::thread::Builder::new().name("meet".into()).spawn(move || {
         // SAFETY: the element is owned, and the time holds for everything that this app asks others.
         unsafe { Element::from_raw(AXUIElementCreateSystemWide()).inspect(|all| _ = AXUIElementSetMessagingTimeout(all, ANSWERS)) };
-        let mut woken: Vec<Element> = vec![];
+        let mut woken: Woken = vec![];
         go_on(&ends, &who, &at, &mut woken);
         // A browser that goes on describing its pages is slower than it has to be.
-        woken.iter().for_each(|app| _ = set(app, SPEAKING, false));
+        woken.iter().for_each(|(_, way, app)| _ = set(app, way, false));
     }).ok()?;
     Some(Eyes { end: Some(end), worker: Some(worker) })
 }
 
-fn go_on(ends: &Receiver<()>, who: &Mutex<Who>, at: &impl Fn() -> f32, woken: &mut Vec<Element>) {
+fn go_on(ends: &Receiver<()>, who: &Mutex<Who>, at: &impl Fn() -> f32, woken: &mut Woken) {
     let (mut page, mut tiles): (Option<Element>, Vec<Element>) = (None, vec![]);
-    let (mut looked, mut last, mut noted) = (None::<Instant>, -1.0, 0);
+    let (mut looked, mut last, mut noted, mut every) = (None::<Instant>, -1.0, 0, WHOLE);
     while let Err(RecvTimeoutError::Timeout) = ends.recv_timeout(Duration::from_secs_f32(STEP)) {
         let now = at();
         if now == last {
@@ -97,17 +111,27 @@ fn go_on(ends: &Receiver<()>, who: &Mutex<Who>, at: &impl Fn() -> f32, woken: &m
         }
         last = now;
         autoreleasepool(|_| {
-            if looked.is_none_or(|time| time.elapsed() > if tiles.is_empty() { AGAIN } else { WHOLE }) {
+            if looked.is_none_or(|time| time.elapsed() > if tiles.is_empty() { AGAIN } else { every }) {
                 looked = Some(Instant::now());
-                // The same page as long as it answers.
-                page = page.take().filter(is_meet).or_else(|| find(woken));
                 tiles.clear();
-                if let Some(page) = &page {
-                    let (parts, elements, is_whole) = walk(page, PAGE);
-                    if is_whole {
-                        locked(who).stay(now, &parts);
-                    }
-                    let found = names::tiles(&parts);
+                let seen = if sound::is_in_teams() == Some(true) {
+                    // When that call is over is known without its window.
+                    (page, every) = (None, TEAMS);
+                    in_teams(woken)
+                } else {
+                    every = WHOLE;
+                    // The same page as long as it answers.
+                    page = page.take().filter(is_meet).or_else(|| find(woken));
+                    page.as_ref().map(|page| {
+                        let (parts, elements, is_whole) = walk(page, PAGE);
+                        if is_whole {
+                            locked(who).stay(now, &parts);
+                        }
+                        let found = names::tiles(&parts);
+                        (parts, elements, found)
+                    })
+                };
+                if let Some((parts, elements, found)) = seen {
                     tiles.extend(found.iter().map(|tile| elements[tile.start].clone()));
                     // Before the first people are there, and some time later once more.
                     if parts.len() > 50 && noted < NOTES && now > [5.0, 60.0, 300.0][noted as usize] {
@@ -119,7 +143,7 @@ fn go_on(ends: &Receiver<()>, who: &Mutex<Who>, at: &impl Fn() -> f32, woken: &m
             let all: Vec<Vec<Part>> = tiles.iter().map(|tile| walk(tile, TILE).0).filter(|parts| !parts.is_empty()).collect();
             if all.len() < tiles.len() {
                 // Somebody left, or the page has moved everybody.
-                looked = looked.map(|time| time.checked_sub(WHOLE - AGAIN).unwrap_or(time));
+                looked = looked.map(|time| time.checked_sub(every - AGAIN).unwrap_or(time));
             }
             if !all.is_empty() {
                 locked(who).look(now, &all);
@@ -146,6 +170,10 @@ fn set(element: &AnyObject, name: &str, on: bool) -> bool {
     unsafe { AXUIElementSetAttributeValue(element, &NSString::from_str(name), NSNumber::new_bool(on).as_ref()) == 0 }
 }
 
+fn is_yes(element: &AnyObject, name: &str) -> bool {
+    value(element, name).and_then(|is| is.downcast::<NSNumber>().ok()).is_some_and(|is| is.as_bool())
+}
+
 fn text(value: Element) -> Option<String> {
     value.downcast::<NSString>().ok().map(|text| text.to_string())
 }
@@ -163,7 +191,7 @@ fn is_meet(page: &Element) -> bool {
 }
 
 /// The page of the call in one of the browsers. The app that Chrome makes of Meet is one as well, by its name.
-fn find(woken: &mut Vec<Element>) -> Option<Element> {
+fn find(woken: &mut Woken) -> Option<Element> {
     let mut seen = HashSet::new();
     for app in NSWorkspace::sharedWorkspace().runningApplications().to_vec() {
         // SAFETY: the method gives a pid_t.
@@ -178,15 +206,50 @@ fn find(woken: &mut Vec<Element>) -> Option<Element> {
         if windows.is_empty() {
             continue;
         }
-        if value(&app, SPEAKING).and_then(|on| on.downcast::<NSNumber>().ok()).is_none_or(|on| !on.as_bool()) && set(&app, SPEAKING, true) {
-            // It takes some seconds until the page is there, and until then there is none.
-            woken.push(app.clone());
-        }
+        wake(pid, &app, SPEAKING, woken);
         if let Some(page) = windows.iter().find_map(page_in) {
             return Some(page);
         }
     }
     None
+}
+
+/// Asks an app to describe what it shows, unless it does so already. It takes some seconds until that is there, and until then there is nothing.
+fn wake(pid: i32, app: &Element, way: &'static str, woken: &mut Woken) {
+    if is_yes(app, way) {
+        return;
+    }
+    // Teams can say that it does not know this, and does it all the same.
+    set(app, way, true);
+    if !woken.iter().any(|one| (one.0, one.1) == (pid, way)) {
+        woken.push((pid, way, app.clone()));
+    }
+}
+
+/// The window of Teams with the call, and the people in it. The windows with chats and the calendar are not looked into.
+fn in_teams(woken: &mut Woken) -> Option<Found> {
+    let is_teams = |app: &NSRunningApplication| app.bundleIdentifier().and_then(|name| watch::app(&name.to_string())).is_some_and(|one| one.0 == teams::APP);
+    let app = NSWorkspace::sharedWorkspace().runningApplications().to_vec().into_iter().find(|app| is_teams(app))?;
+    // SAFETY: the method gives a pid_t.
+    let pid: i32 = unsafe { msg_send![&app, processIdentifier] };
+    // SAFETY: the element is owned. An app that is gone gives no values.
+    let app = unsafe { Element::from_raw(AXUIElementCreateApplication(pid)) }?;
+    [SPEAKING, MANUAL].into_iter().for_each(|way| wake(pid, &app, way, woken));
+    let mut windows: Vec<(u32, Element)> = value(&app, "AXWindows").map(list).unwrap_or_default().into_iter().filter_map(|window| Some((teams::rank(&value(&window, "AXTitle").and_then(text).unwrap_or_default())?, window))).collect();
+    windows.sort_by_key(|one| one.0);
+    let mut empty: Option<Found> = None;
+    for (_, window) in windows.into_iter().filter(|one| !is_yes(&one.1, "AXMinimized")).take(WINDOWS) {
+        let (parts, elements, _) = walk(&window, PAGE);
+        let found = teams::tiles(&parts);
+        if !found.is_empty() {
+            return Some((parts, elements, found));
+        }
+        // The largest one is worth a note where nobody is found.
+        if empty.as_ref().is_none_or(|one| one.0.len() < parts.len()) {
+            empty = Some((parts, elements, found));
+        }
+    }
+    empty
 }
 
 /// The page of Meet in a window. Other pages are not looked into.

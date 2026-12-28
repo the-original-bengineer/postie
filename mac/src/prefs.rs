@@ -1796,7 +1796,7 @@ fn calls(form: &mut Form, now: &Settings) {
         form.row();
         form.say("macOS does not give these keys to Mailwoot, perhaps because another app has them. You can still start a recording from the menu bar.", WIDE - 2.0 * LEFT);
     }
-    form.check("Read who is speaking from Google Meet", now.reads_meet, |on| {
+    form.check("Read who is speaking from Google Meet and Teams", now.reads_meet, |on| {
         set(|settings| settings.reads_meet = on);
         again();
     });
@@ -1805,7 +1805,7 @@ fn calls(form: &mut Form, now: &Settings) {
         form.before("macOS has to allow that");
         press(form, WIDE - LEFT, form.y - 3.0, true, "Allow\u{2026}", crate::meet::ask);
         form.y += STEP;
-        form.say("Turn Mailwoot on under Privacy & Security, Accessibility. While a call is recorded it reads the names and who speaks from the page of the call, and nothing from other pages.", WIDE - 2.0 * LEFT);
+        form.say("Turn Mailwoot on under Privacy & Security, Accessibility. While a call is recorded it reads the names and who speaks from the page of the call, or from its window in the Teams app, and nothing from other pages and windows.", WIDE - 2.0 * LEFT);
     }
     if matches!(crate::sound::leave(), crate::sound::Leave::Open | crate::sound::Leave::Refused) {
         form.row();
