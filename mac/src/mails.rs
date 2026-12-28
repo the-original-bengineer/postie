@@ -68,6 +68,17 @@ impl Default for Place {
     }
 }
 
+/// What the person has promised in mails and calls, and what they did.
+pub struct Worked {
+    /// Not kept yet, the soonest first.
+    pub open: Vec<Promise>,
+    /// What they have ticked off in the last two weeks, and when.
+    pub kept: Vec<(u32, String)>,
+    /// So many mails they have sent since that moment, and to whom, each once.
+    pub sent: usize,
+    pub to: Vec<String>,
+}
+
 pub enum Ask {
     /// The conversations of a place, or those that fit the text.
     List { number: u64, place: Place, text: String },
@@ -83,8 +94,8 @@ pub enum Ask {
     /// What needs the person and what they wait for in all accounts, for the brief.
     Owed(Box<dyn FnOnce(Vec<Row>, Vec<Row>) + Send>),
     Rests(Box<dyn FnOnce(Vec<Row>, Vec<(Rest, Row)>, usize) + Send>),
-    /// What the person has promised and not kept, and what they sent since this moment.
-    Work(u32, Box<dyn FnOnce(Vec<Promise>, usize, Vec<String>) + Send>),
+    /// What the person has promised, and what they did since this moment.
+    Work(u32, Box<dyn FnOnce(Worked) + Send>),
     /// How much the person has sent and how soon they answered from this moment on, and in the week before it.
     Paces(u32, Box<dyn FnOnce(Pace, Pace) + Send>),
     /// Times that were offered in a mail or taken by an answer since the last look.
@@ -785,8 +796,8 @@ impl Mails {
         self.send(Ask::Rests(Box::new(give)));
     }
 
-    /// What the person has promised and not kept, how many mails they have sent since this moment, and to whom, each once.
-    pub fn work(&self, since: u32, give: impl FnOnce(Vec<Promise>, usize, Vec<String>) + Send + 'static) {
+    /// What the person has promised, and what they have sent since this moment.
+    pub fn work(&self, since: u32, give: impl FnOnce(Worked) + Send + 'static) {
         self.send(Ask::Work(since, Box::new(give)));
     }
 
@@ -1322,6 +1333,8 @@ const FIRST_LOOK: Duration = Duration::from_millis(4);
 const NEXT_LOOK: Duration = Duration::from_millis(25);
 /// Files are looked through for the words of a search for so long at a time.
 const FILES_LOOK: Duration = Duration::from_millis(8);
+/// The page of a week tells which promises were kept in it, and this is surely as far back.
+const FORTNIGHT: u32 = 14 * 86_400;
 /// The list grows at most this often.
 const GROWS: Duration = Duration::from_millis(100);
 
@@ -1429,7 +1442,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                             }
                         }
                     }
-                    give(open, count, to);
+                    let kept = promised.kept(dir, since.saturating_sub(FORTNIGHT));
+                    give(Worked { open, kept, sent: count, to });
                 }
                 Ask::Paces(from, give) => give(pace::of(&index, from, u32::MAX), pace::of(&index, when::midnight(from, 7), from)),
                 // Where that cannot be looked up or written down, nothing is held, and nothing else suffers from it.

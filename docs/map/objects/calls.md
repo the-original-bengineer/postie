@@ -10,8 +10,8 @@ entity: agent/src/calls/mod.rs
 
 # Recorded calls
 
-Reviewed: 247a54d435ee4ccf
-Sources: `agent/src/calls/mod.rs`, `agent/src/calls/recap.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `agent/src/calls/names.rs`, `mac/src/recorder.rs`, `mac/src/meet.rs`, `mac/src/sound.rs`, `mac/listen/Sources/listen/main.swift`
+Reviewed: 85579386cec56b86
+Sources: `agent/src/calls/mod.rs`, `agent/src/calls/recap.rs`, `agent/src/calls/promised.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `agent/src/calls/names.rs`, `mac/src/recorder.rs`, `mac/src/meet.rs`, `mac/src/sound.rs`, `mac/listen/Sources/listen/main.swift`
 
 A `Call` is one recording with its lines, notes, summary, recap mail and links. It lives in `calls/<id>/call.json` in the folder with the mail, beside its sound.
 
@@ -19,11 +19,13 @@ A `Call` is one recording with its lines, notes, summary, recap mail and links. 
 
 The app can end in the middle of a call, so the sound is written as it comes and the words can be read from it again. The speech model is Swift and large, so it runs in a helper program. A build without that helper still records.
 
-The others come from a tap on what the Mac plays. macOS gives silence instead of an error when the person has not allowed it, and it keeps an old answer for a build that is another app to it. So [ask_others](../../../mac/src/sound.rs#L207) forgets that answer first and has macOS ask anew, through two functions that Apple does not document, and [is_one_sided](../../../agent/src/calls/mod.rs#L211) tells the page and the assistant that half of the call is missing. [Echo](../../../agent/src/calls/hear.rs#L104) keeps the loudspeakers out of the person's words, while the file has the microphone as it was.
+The others come from a tap on what the Mac plays. macOS gives silence instead of an error when the person has not allowed it, and it keeps an old answer for a build that is another app to it. So [ask_others](../../../mac/src/sound.rs#L207) forgets that answer first and has macOS ask anew, through two functions that Apple does not document, and [is_one_sided](../../../agent/src/calls/mod.rs#L219) tells the page and the assistant that half of the call is missing. [Echo](../../../agent/src/calls/hear.rs#L104) keeps the loudspeakers out of the person's words, while the file has the microphone as it was.
 
 ## Shape
 
-[Call](../../../agent/src/calls/mod.rs#L120) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L565). [Watch](../../../agent/src/calls/watch.rs#L128) decides from the use of the microphone when a call begins and ends. It goes by the app, so another tab that plays would keep a call going. [room](../../../agent/src/calls/names.rs#L192) says from the button to leave on the page of Meet whether the person is still there, and [means](../../../agent/src/calls/watch.rs#L105) takes what they chose on the card of the meeting, so that nobody asks twice. [begin](../../../mac/src/recorder.rs#L362) starts the recording, and [listen](../../../mac/src/recorder.rs#L983) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L686) has the assistant write the summary, one call after the other, and the same run writes the [Recap](../../../agent/src/calls/recap.rs#L15), the mail to the guests. [Eyes](../../../mac/src/meet.rs#L77) read the page of Google Meet through Accessibility, and [settle](../../../agent/src/calls/names.rs#L304) names the voices from it. The class names of that page are Google's and can change on any day, so a name needs seconds of proof, and `meet.txt` beside the call shows how the page was made.
+[Call](../../../agent/src/calls/mod.rs#L128) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L576). [Watch](../../../agent/src/calls/watch.rs#L128) decides from the use of the microphone when a call begins and ends. It goes by the app, so another tab that plays would keep a call going. [room](../../../agent/src/calls/names.rs#L192) says from the button to leave on the page of Meet whether the person is still there, and [means](../../../agent/src/calls/watch.rs#L105) takes what they chose on the card of the meeting, so that nobody asks twice. [begin](../../../mac/src/recorder.rs#L362) starts the recording, and [listen](../../../mac/src/recorder.rs#L983) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L686) has the assistant write the summary, one call after the other, and the same run writes the [Recap](../../../agent/src/calls/recap.rs#L15), the mail to the guests. [Eyes](../../../mac/src/meet.rs#L77) read the page of Google Meet through Accessibility, and [settle](../../../agent/src/calls/names.rs#L304) names the voices from it. The class names of that page are Google's and can change on any day, so a name needs seconds of proof, and `meet.txt` beside the call shows how the page was made.
+
+A [Task](../../../agent/src/calls/mod.rs#L82) of the person is a promise, and it is kept nowhere else: a tick or a delay from the brief goes into the summary of the call through [in_call](../../../agent/src/promises.rs#L172). It is found there by its words, so [keep_ticks](../../../agent/src/calls/promised.rs#L117) carries both over when the summary is written again. [said](../../../agent/src/promises.rs#L364) leaves out a promise in a mail that [is_same](../../../agent/src/calls/promised.rs#L92) as one from a call, and the mail with the recap keeps none, because it says all of them again.
 
 ## Connected to
 
@@ -32,17 +34,17 @@ The others come from a tap on what the Mac plays. macOS gives silence instead of
 
 ## If you change this
 
-- **Hits** — the floating bar and notes, the Calls page, the client page, the mark on a [mail row](window.md), the menu bar, the [assistant's reach](assistant.md) and what the person shares.
+- **Hits** — the floating bar and notes, the Calls page, the promises in the brief and beside the assistant, the client page, the mark on a [mail row](window.md), the menu bar, the [assistant's reach](assistant.md) and what the person shares.
 - **Does not hit** — mail storage, sync or delivery. A shared call opens as a draft that the person sends.
 
 ## Surfaces
 
-The person reads and edits a call on [its page](../../../mac/src/calls/page.rs), which [calls](../../../mac/src/calls.rs) keeps. The list lies over the list of mail and the player at the foot of the page, both as a [Stead](../../../mac/src/stead.rs). A conversation shows its calls as a [Card](../../../mac/src/calls/page.rs#L1262). While it is recorded, [keep](../../../mac/src/recorder.rs#L514) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary and its recap mail. It never gets the sound, other mails or a way to send. The recap stands on the same Card until the person deals with it. [follow_up](../../../mac/src/calls.rs#L536) opens it in the window for writing, and [may_answer](../../../agent/src/calls/recap.rs#L44) lets it answer only a mail that every guest was on, because that mail is quoted under it.
+The person reads and edits a call on [its page](../../../mac/src/calls/page.rs), which [calls](../../../mac/src/calls.rs) keeps. The list lies over the list of mail and the player at the foot of the page, both as a [Stead](../../../mac/src/stead.rs). A conversation shows its calls as a [Card](../../../mac/src/calls/page.rs#L1275). While it is recorded, [keep](../../../mac/src/recorder.rs#L514) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary and its recap mail. It never gets the sound, other mails or a way to send. The recap stands on the same Card until the person deals with it. [follow_up](../../../mac/src/calls.rs#L558) opens it in the window for writing, and [may_answer](../../../agent/src/calls/recap.rs#L44) lets it answer only a mail that every guest was on, because that mail is quoted under it.
 
 ## See
 
-[What the assistant gets](../../../agent/src/calls/mod.rs#L384) and [what it may write](../../../agent/src/calls/mod.rs#L407). [Old sound is cleared](../../../agent/src/calls/mod.rs#L588) after 30 days.
+[What the assistant gets](../../../agent/src/calls/mod.rs#L392) and [what it may write](../../../agent/src/calls/mod.rs#L416). [Old sound is cleared](../../../agent/src/calls/mod.rs#L599) after 30 days.
 
 ## Verification
 
-Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L675) and [its recap mail](../../../agent/tests/whole.rs#L704). Capture, permissions, the helper, the page of Meet and the windows need a Mac and a real call. `--sample` data does not record.
+Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L745) and [its recap mail](../../../agent/tests/whole.rs#L774). Capture, permissions, the helper, the page of Meet and the windows need a Mac and a real call. `--sample` data does not record.

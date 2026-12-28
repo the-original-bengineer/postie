@@ -10,11 +10,11 @@ use agent::claude::{self, Question, Said, SignIn, Stop};
 use agent::codex;
 use agent::holds::{self, News};
 use agent::needs::{self, Group, Needs};
-use agent::promises::{self, Promise, Promises};
+use agent::promises::{self, Place, Promise, Promises};
 use agent::free::Calendar;
 use agent::agreed;
 use agent::brief::{self, Meeting};
-use agent::calls;
+use agent::calls::{self, Call, Summary, Task};
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
@@ -544,7 +544,7 @@ fn remembers_what_was_promised() {
     let words = |all: &[Promise]| all.iter().map(|one| one.words.clone()).collect::<Vec<_>>();
     let all = open();
     assert_eq!(words(&all), ["I'll send you the plan tomorrow", "I'll check with Tom and let you know"], "a kept one, somebody else's and an old one are none");
-    assert_eq!((all[0].due, all[0].is_dated, all[1].is_dated, &*all[0].to.0), (when::midnight(when::now(), 2), true, false, "Laura Chen"));
+    assert_eq!((all[0].due, all[0].is_dated, all[1].is_dated, &*all[0].told()), (when::midnight(when::now(), 2), true, false, "To Laura"));
     let before = promises::done(&trial.app.dir, &all[0], when::now()).unwrap();
     assert_eq!(open().len(), 1);
     promises::restore(&trial.app.dir, &before).unwrap();
@@ -553,14 +553,84 @@ fn remembers_what_was_promised() {
     let sent = trial.call("sent_lately", json!({ "limit": 10 })).unwrap()["mails"].as_array().unwrap().clone();
     assert_eq!((sent.len(), &sent[0]["maybe"][0]), (4, &json!("I'll check with Tom and let you know")));
     trial.call("note_promises", json!({ "mails": [
-        { "mail": all[1].mail, "promises": [{ "words": "Ask Tom about the boxes", "due": "2099-01-01" }] }, { "mail": all[0].mail, "promises": [] },
+        { "mail": mail_of(&all[1]), "promises": [{ "words": "Ask Tom about the boxes", "due": "2099-01-01" }] }, { "mail": mail_of(&all[0]), "promises": [] },
     ] })).unwrap();
     assert_eq!(words(&open()), ["Ask Tom about the boxes"]);
     assert_eq!(trial.call("sent_lately", json!({})).unwrap()["mails"].as_array().unwrap().len(), 2);
     let theirs = trial.with(INBOX, SENT)[0];
-    for wrong in [json!([]), json!([{ "mail": theirs, "promises": [] }]), json!([{ "mail": all[0].mail }]), json!([{ "mail": all[0].mail, "promises": [{ "words": "x", "due": "soon" }] }])] {
+    for wrong in [json!([]), json!([{ "mail": theirs, "promises": [] }]), json!([{ "mail": mail_of(&all[0]) }]), json!([{ "mail": mail_of(&all[0]), "promises": [{ "words": "x", "due": "soon" }] }])] {
         assert!(trial.call("note_promises", json!({ "mails": wrong })).is_err());
     }
+}
+
+fn mail_of(one: &Promise) -> u32 {
+    match one.place { Place::Mail(mail) => mail, Place::Call(call) => panic!("{call} is a call") }
+}
+
+#[test]
+fn remembers_what_was_promised_in_a_call() {
+    let trial = Trial::of("said", 0);
+    let (dir, now) = (trial.app.dir.clone(), when::now());
+    let me = trial.app.store.lock().unwrap().accounts().unwrap()[0].address.clone();
+    let write = |thread: u64, hours: u32, files: &str, subject: &str, body: &str| {
+        let mut store = trial.app.store.lock().unwrap();
+        let mail = Mail { id: 0, account: 0, thread, date: now - hours * 3_600, flags: SENT | if files.is_empty() { 0 } else { FILES }, labels: vec![] };
+        let head = Head { from: format!("Ana Reyes <{me}>"), to: "Laura Chen <laura@chenandmoss.example>".into(), subject: subject.into(), preview: String::new(), files: files.into() };
+        store.add(&mut vec![New { gmail: 90_000 + thread * 100 + u64::from(hours), history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some(body.into()) }]).unwrap();
+    };
+    let call = |hours: u32, guests: &[(&str, &str)], tasks: &[(&str, &str, &str)]| {
+        let id = now - hours * 3_600;
+        let tasks = tasks.iter().map(|(who, words, by)| Task { who: (*who).into(), words: (*words).into(), by: (*by).into(), at: Some(61.0), is_mine: *who == "You", ..Task::default() }).collect();
+        let guests = guests.iter().map(|(name, address)| (name.to_string(), address.to_string())).collect();
+        calls::save(&dir, &Call { id, end: id + 1_800, long: 1_800.0, guests, summary: Summary { tasks, ..Summary::default() }, ..Call::default() }).unwrap();
+        id
+    };
+    let mut promised = Promises::default();
+    let mut open = || {
+        let store = trial.app.store.lock().unwrap();
+        promised.open(&store, &store.load(false).unwrap(), &dir, now).unwrap()
+    };
+    let words = |all: &[Promise]| { let mut all: Vec<String> = all.iter().map(|one| one.words.clone()).collect(); all.sort(); all };
+    let (laura, tomas) = (("Laura Chen", "laura@chenandmoss.example"), ("Tomas Vik", "tomas@vik.example"));
+    // The first call is too long ago, and what was said in the second one was said again in the third.
+    call(24 * 31, &[laura], &[("You", "print the big sheets", "")]);
+    call(80, &[laura], &[("You", "send Laura the paper samples", "")]);
+    let id = call(50, &[laura, tomas], &[("You", "send the paper samples", "tomorrow"), ("Laura", "sends the logo", ""), ("You", "send the last page.", ""), ("You", "ask the printer about the boxes", "")]);
+    let all = open();
+    assert_eq!(words(&all), ["Ask the printer about the boxes", "Send the last page", "Send the paper samples"], "only what the person has to do, and each once");
+    let samples = all.iter().find(|one| one.words.ends_with("samples")).unwrap().clone();
+    assert_eq!((samples.place, samples.told(), samples.due, samples.is_dated, samples.at), (Place::Call(id), "To Laura and Tomas on a call".into(), when::midnight(id, -1), true, Some(61.0)));
+
+    // A mail that only says it again stands for the same promise, and gives it its day.
+    write(1, 49, "", "Our call", "<p>Thank you for the call. I'll send you the last page of the catalog by the end of the day.</p><p>Here is what we said.</p>");
+    let all = open();
+    assert_eq!(words(&all), ["Ask the printer about the boxes", "Send the last page", "Send the paper samples"], "the mail repeats one, and keeps none");
+    let page = all.iter().find(|one| one.words.ends_with("page")).unwrap();
+    assert_eq!((page.place, page.due, page.is_dated), (Place::Call(id), when::midnight(now - 49 * 3_600, 0), true));
+
+    // One that has it keeps it, also in another conversation. A file about something else does not.
+    write(2, 40, "logo.pdf", "Logo", "<p>The logo as a file.</p>");
+    assert_eq!(open().len(), 3);
+    write(3, 30, "last-page.pdf", "Winter catalog", "<p>There it is.</p>");
+    assert_eq!(words(&open()), ["Ask the printer about the boxes", "Send the paper samples"]);
+
+    // The person ticks one off, takes that back, and puts it off. All of it stands in the summary of the call.
+    let done = promises::done(&dir, &samples, now).unwrap();
+    assert_eq!((words(&open()), promised_kept(&dir, now)), (vec!["Ask the printer about the boxes".to_string()], vec!["Send the paper samples".to_string()]));
+    assert!(calls::of(&dir, id).unwrap().summary.tasks[0].is_done);
+    promises::restore(&dir, &done).unwrap();
+    assert_eq!((open().len(), promised_kept(&dir, now).len()), (2, 0));
+    let moved = promises::put_off(&dir, &samples, when::midnight(now, -3)).unwrap();
+    assert_eq!(open().iter().find(|one| one.n == 0).unwrap().due, when::midnight(now, -3));
+    promises::restore(&dir, &moved).unwrap();
+    assert_eq!(open().iter().find(|one| one.n == 0).unwrap().due, samples.due);
+    // The summary was written anew, without it.
+    calls::change(&dir, id, |call| call.summary.tasks.clear()).unwrap();
+    assert!(promises::done(&dir, &samples, now).is_err());
+}
+
+fn promised_kept(dir: &std::path::Path, since: u32) -> Vec<String> {
+    Promises::default().kept(dir, since).into_iter().map(|one| one.1).collect()
 }
 
 #[test]
@@ -724,7 +794,10 @@ fn writes_the_mail_after_a_call_and_leaves_it_to_the_person() {
     assert!(!mail(900, "Hi Laura,") && !mail(700, " \n") && mail(700, "Hi Laura,\n\nThanks for today.") && recap(700).text == "Hi Laura,\n\nThanks for today.");
     let drafts = trial.with(DRAFT, 0).len();
     // Another summary takes the mail of the old one away, until there is a new one.
-    assert!(say("save_call_summary", json!({ "call": 700, "short": "They take 200." })).is_some() && recap(700).text.is_empty() && mail(700, "Hi Laura, 200."));
+    calls::change(&trial.app.dir, 700, |call| call.summary.tasks = vec![Task { words: "send Laura the last page".into(), is_mine: true, is_done: true, kept: 800, ..Task::default() }]).unwrap();
+    assert!(say("save_call_summary", json!({ "call": 700, "short": "They take 200.", "tasks": [{ "who": "You", "words": "send the last page" }] })).is_some() && recap(700).text.is_empty() && mail(700, "Hi Laura, 200."));
+    let tasks = calls::of(&trial.app.dir, 700).unwrap().summary.tasks;
+    assert!(tasks.len() == 1 && tasks[0].is_done && tasks[0].kept == 800, "what the person has ticked off stays so");
     // Once the person has opened it, it is theirs.
     calls::change(&trial.app.dir, 700, |call| call.recap.marker = "a@x".into()).unwrap();
     assert!(!mail(700, "Something else.") && say("save_call_summary", json!({ "call": 700, "short": "They take 300." })).is_some() && recap(700).text == "Hi Laura, 200.");

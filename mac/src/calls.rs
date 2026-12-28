@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use agent::brief as notes;
-use agent::calls::{self, Call, Point, Share, Voice};
+use agent::calls::{self, Call, Point, Share, Task, Voice};
 use dispatch2::DispatchQueue;
 use engine::firms::{self, Firm};
 use engine::people::Person;
@@ -47,6 +47,8 @@ enum Tab {
 #[derive(Default)]
 struct State {
     all: Vec<Arc<Call>>,
+    /// What stands in the summaries that somebody is to do, by the call.
+    tasks: Vec<(u32, Vec<Task>)>,
     known: bool,
     /// They are being read right now, and there was something new since that began.
     loads: bool,
@@ -64,6 +66,9 @@ struct State {
     sound: Option<(u32, Retained<NSSound>)>,
     /// The mails to the others that were opened just now, by their markers, and which call each is about.
     mails: HashMap<String, u32>,
+    /// The second of this call that the person was brought to. What was said then has a ground of its own, and once it was laid out the page goes there.
+    moment: Option<(u32, f32)>,
+    is_there: bool,
     /// The words behind this line of the summary are open.
     open: Option<usize>,
     /// The person types the name of this voice, because it is nobody who was invited.
@@ -135,6 +140,12 @@ fn loaded(all: Vec<Call>) {
         crate::relist();
     }
     crate::anything::stocked();
+    let tasks: Vec<(u32, Vec<Task>)> = shown().iter().filter(|call| !call.summary.tasks.is_empty()).map(|call| (call.id, call.summary.tasks.clone())).collect();
+    if STATE.with_borrow_mut(|state| { let is_new = state.tasks != tasks; state.tasks = tasks; is_new }) {
+        // What was promised in a call stands there too.
+        crate::brief::renew();
+        crate::claude::news();
+    }
     reader::all().iter().for_each(|reader| reader.paper.called());
     with_window(|w| {
         w.places.setNeedsDisplay(true);
@@ -254,6 +265,17 @@ pub fn open_at(id: u32, said: Option<String>) {
     });
 }
 
+/// Goes to what was said in a call at this second. The next press on the button plays it from there. Where nobody knows when it was, only the call opens.
+pub fn open_moment(id: u32, at: Option<f32>) {
+    let from = at.and_then(|at| Some(one_of(id).map_or_else(|| calls::of(&dir(), id), |call| Some((*call).clone()))?.around(at).first()?.from));
+    open_at(id, None);
+    let Some(from) = from else { return };
+    STATE.with_borrow_mut(|state| (state.tab, state.moment, state.is_there) = (Tab::Said, Some((id, from)), false));
+    if !is_playing(id) {
+        cue(id, from);
+    }
+}
+
 /// Opens a call, or shows only the list where the page would lie over it.
 fn pick(id: Option<u32>) {
     let is_new = STATE.with_borrow(|state| state.chosen) != id;
@@ -281,7 +303,7 @@ fn choose(id: Option<u32>) {
     keep_notes();
     let old = STATE.with_borrow_mut(|state| {
         if state.chosen != id {
-            (state.renames, state.open, state.asks, state.links) = (false, None, None, false);
+            (state.renames, state.open, state.asks, state.links, state.moment) = (false, None, None, false, None);
         }
         state.chosen = id;
         if state.sound.as_ref().map(|sound| sound.0) != id { state.sound.take() } else { None }
@@ -680,7 +702,7 @@ fn heads(words: &str) -> Vec<(NSRange, f64)> {
 
 /// Trial only: three calls that nobody had, one of them with everything on it.
 pub fn pretend() {
-    use agent::calls::{Line, Summary, Task, Topic, recap::Recap};
+    use agent::calls::{Line, Summary, Topic, recap::Recap};
     let (now, dir) = (when::now(), dir());
     let guests = |all: &[(&str, &str)]| all.iter().map(|(name, address)| (name.to_string(), address.to_string())).collect::<Vec<_>>();
     let line = |from: f32, till: f32, voice: Voice, words: &str| Line { from, till, voice, words: words.into(), times: vec![] };
@@ -689,7 +711,7 @@ pub fn pretend() {
     with_mails(|mails| if let Some(last) = mails.latest(&crate::tour::mails(), 200).into_iter().find(|one| mails.sender(one.mail).is_some_and(|who| who.1.ends_with(place))) { mail = Some((last.mail, last.date)) });
     let people = guests(&[("Laura Chen", "laura@chenandmoss.example"), ("Owen Moss", "owen@chenandmoss.example")]);
     let point = |words: &str, note: &str, at: f32| Point { words: words.into(), note: note.into(), at: Some(at) };
-    let task = |who: &str, words: &str, by: &str, at: f32, is_mine: bool| Task { who: who.into(), words: words.into(), by: by.into(), at: Some(at), is_mine, is_done: false };
+    let task = |who: &str, words: &str, by: &str, at: f32, is_mine: bool| Task { who: who.into(), words: words.into(), by: by.into(), at: Some(at), is_mine, ..Task::default() };
     let first = Call {
         id: now - 5_400, end: now - 3_500, title: "The winter panels".into(), guests: people.clone(), client: place.into(), mail, long: 1_884.0, names: HashMap::from([(1, "Laura Chen".to_string())]).into_iter().collect(),
         lines: vec![

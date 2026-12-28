@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: 428b505953a7f494
+Reviewed: df95fbf09003cb66
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output
@@ -42,4 +42,4 @@ The [assistant](../objects/assistant.md) proposes. The [window](../objects/windo
 
 ## Verification
 
-Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L956), [explicit save](../../../agenda/tests/whole.rs#L296) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L388-L391). Inspect cancellation in the editor separately.
+Run `cargo test --locked -p agent -p agenda`. Compare the [unsent proposal](../../../agent/tests/whole.rs#L1029), [explicit save](../../../agenda/tests/whole.rs#L296) and [quiet mail acknowledgement](../../../agenda/tests/whole.rs#L388-L391). Inspect cancellation in the editor separately.

@@ -17,7 +17,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSPoint, NSRange, NSRectEdge, NSSize, NSString};
 
-use super::{STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, save_pdf, save_text, turn, typed, watch};
+use super::{ABOVE, STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, open_moment, part_of, pick, play, played, save_pdf, save_text, turn, typed, watch};
 use crate::brief::{dir, own_name};
 use crate::button::Pick;
 use crate::client::{self, face, named, text};
@@ -439,7 +439,7 @@ fn writing(form: &Form, call: &Call, whole: f64) -> f64 {
 /// Shows another side of the call.
 fn to(tab: Tab) {
     keep_notes();
-    STATE.with_borrow_mut(|state| (state.tab, state.asks) = (tab, None));
+    STATE.with_borrow_mut(|state| (state.tab, state.asks, state.moment) = (tab, None, None));
     stead::glide();
 }
 
@@ -775,10 +775,19 @@ fn said(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     let has_sound = calls::sound(&dir(), id).is_some();
     let (spoken, mut strangers) = (call.spoken(), if doing.is_none() { call.strangers() } else { vec![] });
     let (left, wide) = (x + 42.0, room - 42.0);
+    let moment = STATE.with_borrow(|state| state.moment.filter(|moment| moment.0 == id));
     for (n, one) in spoken.iter().enumerate() {
         // Hours of words are thousands of parts, and none of them ever moves alone.
         page.part("words");
         let (name, at) = (call.by(one.voice), one.from);
+        if moment.is_some_and(|moment| moment.1 == at) {
+            let high = 21.0 + height(&[(|l| &l.said, Ink::Dark, one.words.clone())], 21.0, wide);
+            form.paint(rect(x - 10.0, y - 8.0, room + 20.0, high + 16.0), |pen, t, area| pen.round(area, 12.0, &rgba(t.accent_hex, if t.dark { 0.16 } else { 0.06 })));
+            if !STATE.with_borrow_mut(|state| std::mem::replace(&mut state.is_there, true)) {
+                // The page has its new height only when all of it is laid out.
+                later(move || stead::scroll((y - ABOVE).max(0.0)));
+            }
+        }
         speaker(form, call, one.voice, rect(x, y, 30.0, 30.0));
         let used = line(form, |l| &l.bold, Ink::Dark, &name, rect(left, y, wide - 70.0, 21.0));
         let clock = calls::clock(at);
@@ -931,7 +940,11 @@ fn promises(form: &Form, call: &Call, all: &[Task], x: f64, y: f64, room: f64) -
         let done = task.is_done;
         let tick = rect(x + 16.0, at + 9.0, 20.0, 20.0);
         form.known(if done { "Done" } else { "Not done yet" }, tick);
-        form.press(rect(x + 8.0, at + 2.0, 36.0, 34.0), 12.0, move || later(move || change(id, |call| if let Some(task) = call.summary.tasks.get_mut(n) { task.is_done = !done })));
+        form.press(rect(x + 8.0, at + 2.0, 36.0, 34.0), 12.0, move || later(move || change(id, |call| if let Some(task) = call.summary.tasks.get_mut(n) { task.tick(!done, when::now()) })));
+        if let Some(second) = task.at.filter(|_| !call.lines.is_empty()) {
+            // To the words behind it, as from the brief.
+            form.press(rect(left - 4.0, at + 2.0, wide + 12.0, high - 4.0), 10.0, move || later(move || open_moment(id, Some(second))));
+        }
         form.paint(tick, move |pen, t, area| if done {
             pen.disc(area, &t.accent);
             pen.icon(&t.icons.check, area.origin.x + 4.0, area.origin.y + 4.0, 12.0, &t.on_accent);

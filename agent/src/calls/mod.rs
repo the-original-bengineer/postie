@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use agenda::day;
+use agenda::{clock as time, day};
+use engine::when;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ use crate::brief::tidy;
 
 pub mod hear;
 pub mod names;
+pub mod promised;
 pub mod recap;
 pub mod watch;
 
@@ -86,6 +88,12 @@ pub struct Task {
     pub is_mine: bool,
     /// The person has ticked it off.
     pub is_done: bool,
+    /// When they did that, or 0.
+    pub kept: u32,
+    /// The midnight of the day until which it was to be done, where whoever wrote the summary knows it.
+    pub due: Option<u32>,
+    /// The person has put it off until this day, or 0.
+    pub waits: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -366,7 +374,7 @@ pub fn question() -> &'static str {
      \"topics\" has what is worth knowing later: what was settled, figures, dates, wishes, worries and open questions. Put it under two to five short headings that fit this call, such as Price, Delivery or Next, in the order in which it came up. \
      \"notes\" has what the person wrote down while they spoke. Start from those lines: each becomes a point, with the line as \"note\", exactly as they wrote it, and with \"words\" that say in one or two sentences what was said about it. \
      The words have to make sense without the note, because whoever gets the call from the person does not see it. What they did not note is a point without \"note\". \
-     \"tasks\" has who does what now, with \"by\" only when a time was named. Give for each the seconds in brackets where it was said. Names and figures stand in the words as they were heard, and may be misheard: \
+     \"tasks\" has who does what now, with \"by\" and \"due\" only when a time was named: \"by\" as it was said, and \"due\" as the date of that day, counted from the day in \"began\". Give for each the seconds in brackets where it was said. Names and figures stand in the words as they were heard, and may be misheard: \
      prefer the spelling of the guests and of the title. Leave out greetings and small talk, make nothing up, and leave a part empty when there is nothing for it. If read_call gives \"missing\", keep to what that says before all of this. \
      If read_call gave \"wants_mail\": true, write the mail to the others as well. Call writing_style without samples, and then save_call_recap once. Nothing is sent: the person reads it, changes it and sends it. \
      Greet the guests by their first names, or all of them together when there are more than four. Write as the person, in the way they write and in the language of the call: a short thanks, what was decided, \
@@ -385,6 +393,7 @@ pub fn given(call: &Call, from: usize) -> Value {
     let (words, next) = call.page(from);
     let mut answer = json!({ "call": call.id, "title": call.title, "said": words });
     if from == 0 {
+        answer["began"] = time::written(call.id).into();
         answer["guests"] = call.guests.iter().map(called).collect();
         answer["notes"] = tidy_long(&call.notes, 10_000).into();
         answer["minutes"] = ((call.long / 60.0).ceil() as u32).into();
@@ -422,9 +431,11 @@ pub fn read_summary(given: &Value, call: &Call, now: u32) -> Result<Summary, Str
         let points = points.iter().take(POINTS).map(|point| Point { words: words(point, "words"), note: note(point), at: at(point) }).filter(|point| !point.words.is_empty()).collect();
         Ok(Topic { name: Some(words(one, "name")).filter(|name| !name.is_empty()).unwrap_or("What was said".into()), points })
     }).collect::<Result<Vec<Topic>, String>>()?;
+    // So does a day before the call.
+    let due = |one: &Value| one["due"].as_str().and_then(time::read).map(|day| when::midnight(day, 0)).filter(|day| *day >= when::midnight(call.id, 0));
     let tasks = list("tasks")?.into_iter().map(|one| {
         let who = words(one, "who");
-        Task { is_mine: ["you", "me", "the person"].contains(&who.to_lowercase().as_str()), who, words: words(one, "words"), by: words(one, "by"), at: at(one), is_done: false }
+        Task { is_mine: ["you", "me", "the person"].contains(&who.to_lowercase().as_str()), who, words: words(one, "words"), by: words(one, "by"), at: at(one), due: due(one), ..Task::default() }
     });
     let summary = Summary { short: given["short"].as_str().map(|text| long(text, 1_200)).unwrap_or_default(), topics: topics.into_iter().filter(|one| !one.points.is_empty()).collect(), tasks: tasks.filter(|one| !one.words.is_empty()).collect(), made: now, ..Summary::default() };
     if summary.is_empty() { Err("There is nothing in it. Give at least \"short\".".into()) } else { Ok(summary) }
@@ -769,19 +780,21 @@ mod tests {
 
     #[test]
     fn reads_a_summary_and_shares_it() {
-        let mut call = call();
+        let mut call = Call { id: time::read("2027-01-11T10:00").unwrap(), ..call() };
         let handed = json!({
             "short": "They chose  the paper\nand the date.", "topics": [
                 { "name": "Paper", "points": [{ "words": "They take 150 copies on uncoated paper", "note": "uncoated!", "at": 8 }, { "words": " " }] }, { "name": "Nothing", "points": [] },
                 { "name": "Date", "points": [{ "words": "The ninth suits everybody", "note": "they love it", "at": 99_999 }] },
             ],
-            "tasks": [{ "who": "You", "words": "send the last page", "by": "Friday", "at": 36 }, { "who": "Laura Chen", "words": "tells the printer" }],
+            "tasks": [{ "who": "You", "words": "send the last page", "by": "Friday", "due": "2027-01-15", "at": 36 }, { "who": "Laura Chen", "words": "tells the printer", "due": "2027-01-10" }],
         });
         call.summary = read_summary(&handed, &call, 3_000).unwrap();
         let [paper, date] = &*call.summary.topics else { panic!("{:?}", call.summary.topics) };
         assert_eq!((call.summary.short.as_str(), paper.name.as_str(), paper.points.len(), paper.points[0].at, date.points[0].at), ("They chose the paper and the date.", "Paper", 1, Some(8.0), None));
         assert_eq!((paper.points[0].note.as_str(), date.points[0].note.as_str()), ("uncoated!", ""), "a note that they did not write is none of theirs");
         assert!(call.summary.tasks[0].is_mine && !call.summary.tasks[1].is_mine);
+        assert_eq!((call.summary.tasks[0].due, call.summary.tasks[1].due), (time::read("2027-01-15").map(|day| when::midnight(day, 0)), None), "a day before the call is none");
+        assert_eq!(given(&call, 0)["began"], time::written(call.id));
         assert!(read_summary(&json!({ "topics": [] }), &call, 1).is_err() && read_summary(&json!({ "short": "x", "tasks": "none" }), &call, 1).is_err() && read_summary(&json!({ "short": "x", "topics": [{ "name": "Paper" }] }), &call, 1).is_err());
         let both = text(&call, Share::Both, "9 January 2027", "Ana Reyes");
         assert!(["With Laura Chen, tomas@chenandmoss.example", "30 minutes", "\nPaper\n- They take 150 copies", "- Ana Reyes: send the last page (Friday)", "- Laura Chen: tells the printer\n", "Ana Reyes  00:00\nMorning both."].iter().all(|part| both.contains(part)), "{both}");
