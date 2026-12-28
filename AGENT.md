@@ -49,13 +49,27 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 
 When Claude has sorted it, each conversation says what it needs and why, such as *Reply: asks which of two dates suits you*. What needs a reply comes first, then what needs a decision, then what has not been looked at. A new mail in a conversation makes it new to the list again. Nothing is moved: all of it stays in your Inbox too. What Claude says counts more than the rule above, in both directions.
 
+The page has the room of the list and the mail, and you answer right on it. Press a line to unfold the mail and your answer to it. Choose how you see it at the top right:
+
+- **By time** lays the answers between your meetings of today, the most urgent first, by how long each one takes. What has no place today stands under *Another day*. Until Claude has sorted, days and minutes are a guess.
+- **Side by side** has everybody at the left under *Today*, *This week* and *Can wait*, and the open answer beside them.
+
+An answer starts from the draft that is there already, from one of the ways to answer that Claude suggests, from times when you are free where somebody asks for one, or from your own words. **Have Claude write it** asks for one draft, and that conversation goes to Anthropic for it. What you begin stays on your Mac until you send it. There are three things to do with each:
+
+- **Send** checks the answer like the window for writing does, and stops at a gap that is left in it. The next one opens by itself, and you can take it back as always.
+- **Later** takes it off the page until the time that you choose.
+- **Nothing to do** says that nobody is owed an answer. The conversation stays in your Inbox, among those that can leave it.
+
+**Open in a window** is for more people, for files, and for a time to send it at.
+
 ### Clear it out
 
-While no mail is open, the page beside the list says how many conversations wait for you, and what else of the last 30 days can leave your Inbox. **Go > Clear Out Needs You** (`G` then `O`) opens it as well.
+The line at the foot says how many others of the last 30 days can leave your Inbox. **Look through them** shows them, and so does **Go > Clear Out Needs You** (`G` then `O`).
 
-- **Sort with Claude** has Claude read everything that nobody has looked at, 60 at a time, until all of it is done. You can go on working, and **Stop** ends it. Claude also looks over what the rule has put aside and brings back what needs you after all. It can sort and has no other tool.
-- Below stand the others in batches, such as *Invitations that are over* or *Thanks and short answers*. Press a batch to see what is in it. The ring in front of a conversation keeps it in your Inbox.
-- **Archive** takes one batch out of your Inbox. Nothing leaves before you press it, it stays in your mail, and **Undo** brings the whole batch back.
+- They stand in batches, such as *Invitations that are over* or *Thanks and short answers*. Press a batch to see what is in it. A tick says what goes: take it off a batch or off one conversation, and that stays in your Inbox.
+- **Archive** takes out everything that is ticked. Nothing leaves before you press it, it stays in your mail, and **Undo** brings all of it back.
+
+**Sort with Claude** stands on the page while there is mail in it that nobody has looked at. Claude reads that, 60 at a time, until all of it is done. You can go on working, and **Stop** ends it. Claude also looks over what the rule has put aside and brings back what needs you after all. It can sort and has no other tool.
 
 ## Unread
 
@@ -245,7 +259,7 @@ Turn on **Claude sorts Needs You every morning** in the settings. It is off at f
 
 It also reads the mail that you sent in the last 7 days, once each, and notes what you promised in it. So your own words go to Anthropic then as well.
 
-**Answers that wait for you.** With **It also drafts answers to the easy ones** Claude writes up to 8 answers a day in your voice, to people in Needs You where it is clear what to say. The brief says how many there are, and **Read answer** unfolds one, so you read, fix and send. In the list they say *Answer Ready*. Claude does not decide anything for you: it does not agree, refuse or promise, and where only you know a time, a price or a fact it leaves a gap in square brackets. It leaves alone what waits for a decision, anything about money, contracts, law, health, staff or a complaint, and conversations that have a draft. The app itself refuses an answer to a machine, to a newsletter and to a sender who could not be confirmed.
+**Answers that wait for you.** With **It also drafts answers to the easy ones** Claude writes up to 8 answers a day in your voice, to people in Needs You where it is clear what to say. The brief says how many there are, and **Read answer** unfolds one, so you read, fix and send. On the page of Needs You they say *Review and send*. Claude does not decide anything for you: it does not agree, refuse or promise, and where only you know a time, a price or a fact it leaves a gap in square brackets. It leaves alone what waits for a decision, anything about money, contracts, law, health, staff or a complaint, and conversations that have a draft. The app itself refuses an answer to a machine, to a newsletter and to a sender who could not be confirmed.
 
 Nobody watches then, so Claude gets less: it can look, sort and note promises, and nothing else. With the other two switches it can also write those answers, and up to 5 nudges a day, as drafts. They go only to whom the conversation was with, and nothing leaves before you press Send.
 
@@ -334,7 +348,7 @@ A picture that stands in the text of a mail is no attachment, whatever its sende
 
 ## How it works
 
-`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `rest.rs` says why a conversation needs nothing, `promises.rs` finds what you said you would do, with `calls/promised.rs` for what you said on calls, `holds.rs` remembers which times you offered, `chase.rs` follows the mails for which you want a nudge, `agreed.rs` keeps what you settled with a client, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `brief.rs` keeps what Claude found out about a meeting. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
+`agent/` has all of it but the last step: `tools.rs` is what an agent is told, `talk.rs` speaks MCP with it, `door.rs` is the socket into the app, `desk.rs` does the work, `needs.rs` works out Needs You and Follow Up, `slots.rs` lays your answers between your meetings, `begun.rs` keeps what you have begun to write there, `rest.rs` says why a conversation needs nothing, `promises.rs` finds what you said you would do, with `calls/promised.rs` for what you said on calls, `holds.rs` remembers which times you offered, `chase.rs` follows the mails for which you want a nudge, `agreed.rs` keeps what you settled with a client, `style.rs` keeps the notes about how you write, `free.rs` finds the gaps in a calendar, `morning.rs` says when the morning sort is due, `claude.rs` runs Claude Code, `codex.rs` runs Codex, and `answer.rs` reads what they write. `brief.rs` keeps what Claude found out about a meeting. `mac/src/agents.rs` carries out changes the way a click does, `mac/src/claude.rs` is the panel with `answer.rs` and `start.rs` for what stands in it, and `mac/src/diary.rs` reads the calendars of macOS. The code keeps the name of the original, and `tools/mac/named.sh` puts the one in `mac/NAME` in its place when the app is built, so newer versions of the original still fit. The trait `App` in `agent/src/lib.rs` is the whole list of what is possible.
 
 `agenda/` is the calendar without its looks: `line.rs` speaks with Google, `book.rs` keeps what it said, `work.rs` does both on a thread of its own, `grid.rs` says where each event stands, and `said.rs` reads the line of a new one. In `mac/src`, `planner.rs` joins it to the window, `week.rs` draws the week, `today.rs` is My Day and `side.rs` its place beside the mail, `switch.rs` is the slider, `shelf.rs` and `month.rs` stand under it, `card.rs` is the card of one event, and `plan.rs` the one that makes and invites.
 

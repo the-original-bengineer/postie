@@ -272,7 +272,7 @@ pub fn end() {
     with_panel(|panel| if let Some(stop) = panel.ivars().stop.take() {
         stop.now();
     });
-    for stop in [MORNING.take(), PREPARING.take(), CLEARING.take()].into_iter().flatten() {
+    for stop in [MORNING.take(), PREPARING.take(), CLEARING.take(), ANSWERING.take().map(|one| one.1)].into_iter().flatten() {
         stop.now();
     }
 }
@@ -418,6 +418,7 @@ const ROUNDS: usize = 20;
 thread_local! {
     static AGREEING: RefCell<Option<(String, Instant, Stop)>> = const { RefCell::new(None) };
     static CLEARING: RefCell<Option<Stop>> = const { RefCell::new(None) };
+    static ANSWERING: RefCell<Option<(u32, Stop)>> = const { RefCell::new(None) };
 }
 
 /// Claude is going through Needs You because the person has asked for it.
@@ -432,7 +433,7 @@ pub fn stop_clearing() {
 }
 
 /// Has Claude read everything in Needs You that nobody has looked at, and note what is still live. It can sort and do nothing else, and what leaves the Inbox is up
-/// to the person (`clear`). `then` hears how it went: whether all of it is done, or why not.
+/// to the person (`needs`). `then` hears how it went: whether all of it is done, or why not.
 pub fn clear_out(then: fn(Result<bool, String>)) {
     if is_clearing() || !crate::has_accounts() {
         return;
@@ -532,6 +533,48 @@ pub fn prepare(one: agent::brief::Meeting) {
     if begun.is_err() {
         PREPARING.set(None);
         agents::prepares(None);
+    }
+}
+
+/// The mail to which Claude writes an answer right now.
+pub fn answering() -> Option<u32> {
+    ANSWERING.with_borrow(|now| now.as_ref().map(|now| now.0))
+}
+
+/// Has Claude write the draft of an answer to this one mail, because the person has asked for it. It reads that conversation and how the person writes, and it can write this one draft. It sends nothing. `then` hears
+/// how it went.
+pub fn answer(mail: u32, then: fn(Result<(), String>)) {
+    if answering().is_some() || !crate::has_accounts() {
+        return;
+    }
+    let (dir, stop, app, taste) = (crate::brief::dir(), Stop::default(), agents::way(), taste(Helper::Claude));
+    ANSWERING.set(Some((mail, stop.clone())));
+    let late = stop.clone();
+    crate::later(PATIENCE, move || _ = std::thread::spawn(move || late.now()));
+    let begun = std::thread::Builder::new().name("answer".into()).spawn(move || {
+        let run = || -> Result<(), String> {
+            let program = claude::find().ok_or("Claude Code is not on this Mac.")?;
+            let (mut wrong, mut over) = (None, false);
+            let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Answer(mail), taste, text: morning::answer(mail) };
+            claude::ask(&question, &stop, |said| match said {
+                Said::Wrong(why) => wrong = Some(why),
+                Said::Done => over = true,
+                _ => {}
+            });
+            match wrong {
+                Some(why) => Err(why),
+                None if over => Ok(()),
+                None => Err("It took too long.".into()),
+            }
+        };
+        let how = run();
+        DispatchQueue::main().exec_async(move || {
+            ANSWERING.set(None);
+            then(how);
+        });
+    });
+    if begun.is_err() {
+        ANSWERING.set(None);
     }
 }
 

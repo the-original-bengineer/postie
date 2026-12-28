@@ -589,7 +589,7 @@ impl Places {
         crate::with_window(|w| {
             if !again || crate::brief::is_shown() || !w.header.typed().is_empty() {
                 w.go(place);
-            } else if matches!(place.folder, Folder::Clients | Folder::Files) && w.reader.opened().is_some() {
+            } else if matches!(place.folder, Folder::Clients | Folder::Files | Folder::Needs) && w.reader.opened().is_some() {
                 // The page comes back that the mail was opened from.
                 w.reader.close(None);
                 crate::stead::renew();

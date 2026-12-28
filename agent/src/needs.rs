@@ -31,8 +31,16 @@ const KEPT: usize = 2_000;
 const LONG: usize = 160;
 const OUT: u16 = GONE | TRASH | SPAM;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// The name on a button for one way to answer, and the answer behind it. So many of them at most.
+const NAME: usize = 24;
+const TEXT: usize = 900;
+pub const WAYS: usize = 3;
+/// Nothing that takes longer than this is an answer.
+const MINUTES: u32 = 240;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
+    #[default]
     Reply,
     Decide,
     /// Somebody else has to do something first, so it is in the other list.
@@ -59,12 +67,42 @@ impl Group {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// What the person needs before they can answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Wants {
+    #[default]
+    Words,
+    /// Somebody asks when they are free.
+    Time,
+    /// A file that came with the mail has to be read first.
+    File,
+}
+
+impl Wants {
+    pub const ALL: [(Self, &str); 3] = [(Self::Words, "words"), (Self::Time, "time"), (Self::File, "file")];
+
+    pub fn read(name: &str) -> Option<Self> {
+        Self::ALL.iter().find(|one| one.1 == name).map(|one| one.0)
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::ALL.iter().find(|one| one.0 == self).map_or("", |one| one.1)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Note {
     pub group: Group,
     pub why: String,
+    /// Until when an answer is wanted, or 0 where nobody has said so.
+    pub by: u32,
+    /// So long the answer takes, with what has to be read for it, or 0 where nobody has said so.
+    pub minutes: u32,
+    pub wants: Wants,
+    /// Ways to answer that the person can choose from, each with its name and its text. A press puts the text where they write, and sends nothing.
+    pub ways: Vec<(String, String)>,
     /// When the mail is from. A store that was built anew gives the same number to another mail.
-    date: u32,
+    pub date: u32,
 }
 
 /// What agents said, by the newest mail that they had read.
@@ -96,14 +134,23 @@ pub fn notes(dir: &Path) -> Arc<Notes> {
 }
 
 /// Adds what an agent has said about these mails, each the newest of its conversation.
-pub fn sort(dir: &Path, all: Vec<(Mail, Group, String)>) -> std::io::Result<()> {
+pub fn sort(dir: &Path, all: Vec<(Mail, Note)>) -> std::io::Result<()> {
     let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut notes = (*notes(dir)).clone();
-    for (mail, group, why) in all {
-        let why = why.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONG).collect();
-        notes.0.insert(mail.id, Note { group, why, date: mail.date });
+    for (mail, note) in all {
+        notes.0.insert(mail.id, Note { why: short(&note.why, LONG), minutes: note.minutes.min(MINUTES), ways: tidy(&note.ways), date: mail.date, ..note });
     }
     keep(dir, notes)
+}
+
+/// In one line, and no longer than this.
+fn short(text: &str, most: usize) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(most).collect()
+}
+
+/// Without those that say nothing. One that is cut off in the middle would be sent like that, so one that is too long goes.
+fn tidy(ways: &[(String, String)]) -> Vec<(String, String)> {
+    ways.iter().map(|(name, text)| (short(name, NAME), text.trim().to_string())).filter(|(name, text)| !name.is_empty() && !text.is_empty() && text.chars().count() <= TEXT).take(WAYS).collect()
 }
 
 /// Puts everything back as it was.
@@ -152,13 +199,21 @@ impl Notes {
     fn read(all: &Value) -> Option<Self> {
         let note = |one: &Value| {
             let number = |name: &str| one[name].as_u64().and_then(|n| u32::try_from(n).ok());
-            Some((number("mail")?, Note { group: Group::read(one["group"].as_str()?)?, why: one["why"].as_str()?.into(), date: number("date")? }))
+            // Notes from before there was more to say have only the first three.
+            let ways = one["ways"].as_array().into_iter().flatten().filter_map(|way| Some((way["name"].as_str()?.to_string(), way["text"].as_str()?.to_string()))).collect::<Vec<_>>();
+            Some((number("mail")?, Note {
+                group: Group::read(one["group"].as_str()?)?, why: one["why"].as_str()?.into(), date: number("date")?, by: number("by").unwrap_or(0), minutes: number("minutes").unwrap_or(0),
+                wants: one["wants"].as_str().and_then(Wants::read).unwrap_or_default(), ways: tidy(&ways),
+            }))
         };
         Some(Self(all.as_array()?.iter().filter_map(note).collect()))
     }
 
     fn written(&self) -> Value {
-        self.0.iter().map(|(mail, note)| json!({ "mail": mail, "group": note.group.name(), "why": note.why, "date": note.date })).collect()
+        self.0.iter().map(|(mail, note)| {
+            let ways: Vec<Value> = note.ways.iter().map(|(name, text)| json!({ "name": name, "text": text })).collect();
+            json!({ "mail": mail, "group": note.group.name(), "why": note.why, "date": note.date, "by": note.by, "minutes": note.minutes, "wants": note.wants.name(), "ways": ways })
+        }).collect()
     }
 
     /// What was said about this mail.
@@ -354,11 +409,20 @@ mod tests {
     }
 
     #[test]
+    fn a_way_to_answer_is_whole_or_not_there() {
+        let way = |name: &str, text: &str| (name.to_string(), text.to_string());
+        let all = tidy(&[way(" Yes \n please", " Hi,\n\nyes. "), way("", "x"), way("No", " "), way("Long", &"a".repeat(TEXT + 1)), way("A", "a"), way("B", "b"), way("C", "c")]);
+        assert_eq!(all, [way("Yes please", "Hi,\n\nyes."), way("A", "a"), way("B", "b")]);
+    }
+
+    #[test]
     fn notes_come_back_from_their_text() {
-        let note = Note { group: Group::Decide, why: "Two dates \"to\" choose from".into(), date: 7 };
+        let note = Note { group: Group::Decide, why: "Two dates \"to\" choose from".into(), date: 7, by: 9, minutes: 3, wants: Wants::Time, ways: vec![("Yes".into(), "Hi Ana,\n\nyes.".into())] };
         let notes = Notes([(3, note.clone())].into());
         assert_eq!(Notes::read(&serde_json::from_str(&notes.written().to_string()).unwrap()), Some(notes.clone()));
         assert_eq!((notes.of(3, 7), notes.of(3, 8), notes.of(4, 7)), (Some(&note), None, None));
+        // From before there was more to say.
+        assert_eq!(Notes::read(&json!([{ "mail": 3, "group": "reply", "why": "", "date": 7 }])).unwrap().of(3, 7), Some(&Note { date: 7, ..Note::default() }));
         assert_eq!(Notes::read(&json!([{ "mail": 1, "group": "other", "why": "", "date": 1 }])), Some(Notes::default()));
     }
 }

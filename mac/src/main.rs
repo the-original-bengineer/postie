@@ -13,7 +13,6 @@ mod calls;
 mod card;
 mod chase;
 mod claude;
-mod clear;
 mod client;
 mod composer;
 mod crowd;
@@ -56,6 +55,7 @@ mod net;
 mod notes;
 mod moving;
 mod names;
+mod needs;
 mod notify;
 mod gallery;
 mod letters;
@@ -1245,6 +1245,7 @@ define_class!(
             // SAFETY: the delegate watches from its first moment on.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(self) };
             recorder::leave();
+            needs::keep();
             claude::end();
             planner::end();
             drafts::leave();

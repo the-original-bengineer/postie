@@ -85,7 +85,7 @@ impl Line {
         if !self.reach.has(tool) {
             return Err(format!("There is no tool called {tool} here."));
         }
-        if let Reach::Chase(mail) = self.reach
+        if let Reach::Chase(mail) | Reach::Answer(mail) = self.reach
             && let Some(name) = match tool { "read_conversation" => Some("mail"), "write_draft" => Some("reply_to"), _ => None }
             && given[name].as_u64() != Some(u64::from(mail))
         {

@@ -35,6 +35,25 @@ fn all() -> Value {
         "type": "object", "required": ["words"], "additionalProperties": false, "description": what,
         "properties": { "words": { "type": "string", "maxLength": 180 }, "mail": { "type": "integer", "minimum": 0, "description": "The number of the mail that says so" } },
     });
+    let ways = json!({ "type": "array", "maxItems": 3, "description": "Only where the answer is a choice, such as yes or no: each way to answer, for the person to choose from. Nothing is sent and none is chosen for them.", "items": {
+        "type": "object", "required": ["name", "text"], "additionalProperties": false,
+        "properties": {
+            "name": { "type": "string", "maxLength": 24, "description": "What stands on the button, in one to three words. Such as: Yes" },
+            "text": { "type": "string", "maxLength": 900, "description": "The whole short answer, in the language of the mail and without a signature. Where it needs a fact, a price or a time that the person has not given, leave a gap in square brackets." },
+        },
+    } });
+    let needs = json!({
+        "type": "object", "required": ["mail", "group", "why"], "additionalProperties": false,
+        "properties": {
+            "mail": mail,
+            "group": { "type": "string", "enum": ["reply", "decide", "waiting", "nothing"], "description": "reply: an answer is wanted. decide: the person has to choose or approve something. waiting: somebody else has to act first, so it goes to Follow Up. nothing: leaves both lists, and stays where it is." },
+            "why": { "type": "string", "maxLength": 160, "description": "What is wanted, by whom and until when, in one short line. Such as: Laura needs the final size by Thursday" },
+            "by": { "type": "string", "description": "Only for reply and decide, and only where the conversation names it: until when the answer is wanted, by the clock of the person, such as 2026-12-30 or 2026-12-30T17:00." },
+            "minutes": { "type": "integer", "minimum": 1, "maximum": 240, "description": "Only for reply and decide: how many minutes the person needs for the answer, with what they have to read for it. A yes or no takes 1, a few sentences 2 to 5, a contract 15 or more." },
+            "wants": { "type": "string", "enum": ["words", "time", "file"], "description": "time: they ask when the person is free. file: a file of this mail has to be read before the answer. words: everything else." },
+            "ways": ways,
+        },
+    });
     let second = json!({ "type": "integer", "minimum": 0, "description": "The second in brackets where it was said" });
     let said = json!({ "type": "object", "required": ["words"], "additionalProperties": false, "properties": {
         "words": { "type": "string", "maxLength": 400, "description": "One thing in one or two plain sentences. Such as: They take 150 copies on uncoated paper" },
@@ -169,14 +188,7 @@ fn all() -> Value {
             "sort_needs", "Sort what needs the person",
             "Notes down what conversations need from the person, for the lists Needs You and Follow Up in the app. They show each with your reason. Nothing happens to the mail. What you say holds until the next mail of the conversation. Read a conversation before you sort it.",
             json!({
-                "conversations": { "type": "array", "minItems": 1, "maxItems": 100, "items": {
-                    "type": "object", "required": ["mail", "group", "why"], "additionalProperties": false,
-                    "properties": {
-                        "mail": mail,
-                        "group": { "type": "string", "enum": ["reply", "decide", "waiting", "nothing"], "description": "reply: an answer is wanted. decide: the person has to choose or approve something. waiting: somebody else has to act first, so it goes to Follow Up. nothing: leaves both lists, and stays where it is." },
-                        "why": { "type": "string", "maxLength": 160, "description": "What is wanted, by whom and until when, in one short line. Such as: Laura needs the final size by Thursday" },
-                    },
-                } },
+                "conversations": { "type": "array", "minItems": 1, "maxItems": 100, "items": needs },
             }),
             &["conversations"], false,
         ),

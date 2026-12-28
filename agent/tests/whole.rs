@@ -447,6 +447,18 @@ fn sorts_what_needs_the_person() {
     let kept: Value = serde_json::from_slice(&std::fs::read(trial.app.dir.join("needs.json")).unwrap()).unwrap();
     assert_eq!(kept.as_array().unwrap().len(), 5);
     assert_eq!(Group::ALL.len(), 4);
+    // What the page of Needs You shows beside the reason.
+    trial.call("sort_needs", json!({ "conversations": [{ "mail": mail(3), "group": "decide", "why": "Two offers", "by": "2026-12-30", "minutes": 4, "wants": "file", "ways": [{ "name": "The first", "text": "Hi,\n\nthe first one." }, { "name": "The second", "text": "Hi,\n\nthe second one." }] }] })).unwrap();
+    let (notes, id) = (needs::notes(&trial.app.dir), u32::try_from(mail(3).as_u64().unwrap()).unwrap());
+    let date = trial.app.store.lock().unwrap().mail(id).unwrap().date;
+    let note = notes.of(id, date).unwrap();
+    assert_eq!((note.by, note.minutes, note.wants, note.ways.len()), (agenda::clock::read("2026-12-30T18:00").unwrap(), 4, needs::Wants::File, 2));
+    for more in [json!({ "by": "soon" }), json!({ "wants": "money" }), json!({ "ways": ["Yes"] }), json!({ "minutes": "five" })] {
+        let mut one = json!({ "mail": mail(3), "group": "decide", "why": "Two offers" });
+        one.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert!(trial.call("sort_needs", json!({ "conversations": [one] })).is_err(), "{more}");
+    }
+    assert_eq!(needs::notes(&trial.app.dir).of(id, date), Some(note), "what is refused changes nothing");
     for wrong in [json!([]), json!([{ "mail": mail(0) }]), json!([{ "mail": mail(0), "group": "later", "why": "" }]), json!([{ "mail": 999_999, "group": "reply", "why": "" }]), json!([{ "mail": mail(0), "group": "reply", "why": "a" }, 7])] {
         assert!(trial.call("sort_needs", json!({ "conversations": wrong })).is_err());
     }
@@ -984,6 +996,16 @@ fn gets_less_when_nobody_watches() {
     assert_eq!(say(Reach::Write, &[("write_draft", json!({ "reply_to": robot, "body": body }))]).1, [false]);
     // The person who watches can still ask for all of it.
     assert_eq!(say(Reach::All, &[("write_draft", json!({ "reply_to": mail, "body": body }))]).1, [true]);
+    // For the page of Needs You: one conversation, one answer, and nobody else.
+    let (one, other) = (open[12].clone(), open[13].clone());
+    let (tools, done) = say(Reach::Answer(u32::try_from(one.as_u64().unwrap()).unwrap()), &[
+        ("list_conversations", json!({})), ("sort_needs", json!({ "conversations": [{ "mail": one, "group": "nothing", "why": "" }] })), ("read_conversation", json!({ "mail": other })), ("write_draft", json!({ "reply_to": other, "body": body })),
+        ("write_draft", json!({ "reply_to": one, "body": body, "cc": ["evil@post.example"] })), ("read_conversation", json!({ "mail": one })), ("write_draft", json!({ "reply_to": one, "body": body })), ("write_draft", json!({ "reply_to": one, "body": body })),
+    ]);
+    assert_eq!(tools, ["read_conversation", "writing_style", "write_draft"]);
+    assert_eq!(done, [false, false, false, false, false, true, true, false]);
+    assert!(Reach::read("answer-7") == Some(Reach::Answer(7)) && Reach::Answer(7).name().as_deref() == Some("answer-7") && Reach::read("answer-x").is_none());
+    assert!(agent::morning::answer(7).contains("reply_to 7") && agent::morning::answer(7).contains("do not agree to something"));
     assert_eq!([(false, false), (true, false), (false, true), (true, true)].map(|(nudges, replies)| Reach::morning(nudges, replies).drafts()), [0, 5, 8, 13]);
     let asks = agent::morning::question(false, true);
     assert!(asks.contains("do not agree to something") && !asks.contains("follow_up") && !agent::morning::question(true, false).contains("square brackets"));

@@ -112,8 +112,9 @@ pub struct Settings {
     /// Clients that stand before the others, and companies that are none, by their place.
     pub clients_first: Vec<String>,
     pub no_clients: Vec<String>,
-    /// In which of their ways the person saw all clients and all files last.
+    /// In which of their ways the person saw all clients, Needs You and all files last.
     pub clients_view: usize,
+    pub needs_view: usize,
     pub files_view: usize,
     /// What the person calls a client, by its place.
     pub client_names: BTreeMap<String, String>,
@@ -288,6 +289,7 @@ impl Default for Settings {
             clients_first: vec![],
             no_clients: vec![],
             clients_view: 0,
+            needs_view: 0,
             files_view: 0,
             client_names: BTreeMap::new(),
             not_missed: BTreeMap::new(),

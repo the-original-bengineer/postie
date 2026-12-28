@@ -530,6 +530,7 @@ fn tick() {
         }
     }
     crate::week::tick();
+    crate::needs::tick();
     crate::brief::tick();
     crate::meeting::tick();
     crate::holds::look();
