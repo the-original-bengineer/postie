@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use agent::Helper;
 use agent::calls::{self, Call, Line, Point, SOUND_KEPT, Share, Task, Voice};
 use agenda::day;
-use engine::firms::Firm;
+use engine::firms::{self, Firm};
 use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
@@ -680,22 +680,13 @@ fn behind(form: &Form, call: &Arc<Call>, all: &[Line], x: f64, y: f64, room: f64
     y + high
 }
 
-/// Who a voice can be: the guests, and those that Meet has seen. Whoever has a voice already comes last, because one person can be heard as two.
-fn free(call: &Call) -> Vec<String> {
-    let mut all: Vec<String> = call.guests.iter().map(called).collect();
-    let came: Vec<String> = call.people.iter().filter(|name| !all.iter().any(|guest| guest.to_lowercase().contains(&name.to_lowercase()))).cloned().collect();
-    all.extend(came);
-    all.sort_by_key(|name| call.names.values().any(|one| one == name));
-    all
-}
-
 const ASKED: &str = "Who said this?";
 const ELSE: &str = "Someone else";
 
 /// Each name to choose, short and whole, and where it stands, counted from the left upper corner. With how high they are together.
 fn chips(call: &Call, room: f64) -> (Vec<(String, String, CGRect)>, f64) {
     let (mut x, mut y) = (width(|l| &l.tag, ASKED) + 6.0, 0.0);
-    let all = free(call).into_iter().map(|name| (call.short(&name), name)).chain([(ELSE.into(), String::new())]).map(|(short, name)| {
+    let all = call.voices().into_iter().map(|name| (call.short(&name), name)).chain([(ELSE.into(), String::new())]).map(|(short, name)| {
         let wide = chip_wide(&short).min(room);
         if x > 0.0 && x + wide > room {
             (x, y) = (0.0, y + CHIP + 6.0);
@@ -1039,8 +1030,9 @@ fn clients(id: u32, at: NSPoint) {
     let (Some(mtm), Some(call)) = (MainThreadMarker::new(), super::one_of(id)) else { return };
     let mut firms: Vec<Firm> = STATE.with_borrow(|state| state.firms.iter().map(named).collect());
     if let Some(own) = firm_of(&call.client).filter(|own| !firms.iter().any(|firm| firm.place == own.place)) {
-        firms.insert(0, own);
+        firms.push(own);
     }
+    firms::by_name(&mut firms);
     let menu = Menu::new(mtm);
     let choose = move |place: String| {
         change(id, |call| call.client = place);

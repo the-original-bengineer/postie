@@ -57,6 +57,11 @@ pub fn name(place: &str) -> String {
     }).collect::<Vec<_>>().join(" ")
 }
 
+/// By the alphabet, for whoever looks for one of them in a list. Two that are called the same stay in their order.
+pub fn by_name(all: &mut [Firm]) {
+    all.sort_by_cached_key(|firm| firm.name.trim().to_lowercase());
+}
+
 /// The search that finds everything with them.
 pub fn search(place: &str) -> String {
     format!("with:{place}")
@@ -181,6 +186,13 @@ mod tests {
         let all = firms(&people, &["ana@studionorte.example".into(), "ana@gmail.com".into()], &["hidden.example".into()], 1_000 * DAY);
         assert_eq!(all.iter().map(|firm| &*firm.place).collect::<Vec<_>>(), ["casaoliva.example", "chenandmoss.example"]);
         assert_eq!((all[1].sent, all[1].received, all[1].last, all[1].people.len(), &*all[1].people[0].address), (10, 16, 999 * DAY, 2, "laura@chenandmoss.example"));
+    }
+
+    #[test]
+    fn puts_them_in_the_order_of_the_alphabet() {
+        let mut all = ["weber", "ABC", "Casa Oliva", " brio", "4 Seasons", "Weber"].map(|name| Firm { name: name.into(), ..Firm::default() });
+        by_name(&mut all);
+        assert_eq!(all.each_ref().map(|firm| &*firm.name), ["4 Seasons", "ABC", " brio", "Casa Oliva", "weber", "Weber"]);
     }
 
     #[test]

@@ -198,6 +198,15 @@ impl Call {
         all.into_iter().map(|one| one.0).collect()
     }
 
+    /// Who a voice can be, by the alphabet: the guests, and those that Meet has seen. Whoever has a voice already comes last, because one person can be heard as two.
+    pub fn voices(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.guests.iter().map(called).collect();
+        let came: Vec<String> = self.people.iter().filter(|name| !all.iter().any(|guest| guest.to_lowercase().contains(&name.to_lowercase()))).cloned().collect();
+        all.extend(came);
+        all.sort_by_cached_key(|name| (self.names.values().any(|one| one == name), name.to_lowercase()));
+        all
+    }
+
     /// Only the person was heard, for more than a moment. Then macOS kept the sound of the others back, and what they said is not known.
     pub fn is_one_sided(&self) -> bool {
         self.long > 60.0 && !self.lines.is_empty() && self.lines.iter().all(|line| line.voice == Voice::Me)
@@ -717,6 +726,15 @@ mod tests {
         call.names.insert(3, "Laura Moss".into());
         call.lines.push(Line { voice: Voice::Other(4), ..call.lines[0].clone() });
         assert_eq!((call.by(Voice::Other(1)), call.by(Voice::Other(3)), call.by(Voice::Other(4))), ("Laura Chen".into(), "Laura Moss".into(), "Speaker 4".into()), "two of them have the same first name, and two voices have none");
+    }
+
+    #[test]
+    fn offers_the_names_for_a_voice_by_the_alphabet() {
+        let guest = |name: &str, address: &str| (name.to_string(), address.to_string());
+        let mut call = Call { guests: vec![guest("Tomas Lind", "tomas@x.example"), guest("", "bo@x.example"), guest("anna Weber", "anna@x.example")], people: vec!["Tomas".into(), "Mei Tan".into()], ..Call::default() };
+        assert_eq!(call.voices(), ["anna Weber", "bo@x.example", "Mei Tan", "Tomas Lind"]);
+        call.names.insert(1, "anna Weber".into());
+        assert_eq!(call.voices(), ["bo@x.example", "Mei Tan", "Tomas Lind", "anna Weber"], "whoever has a voice comes last");
     }
 
     #[test]
