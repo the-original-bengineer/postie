@@ -585,7 +585,8 @@ impl Mails {
 
     /// The person waits for nobody in these conversations any more. That holds until the next mail in each.
     pub fn settled(&self, mails: &[u32]) {
-        let all = mails.iter().filter_map(|mail| Some((needs::last(&self.store.conversation(*mail).ok()?)?.0.clone(), needs::Group::Nothing, String::new()))).collect();
+        let done = || needs::Note { group: needs::Group::Nothing, ..needs::Note::default() };
+        let all = mails.iter().filter_map(|mail| Some((needs::last(&self.store.conversation(*mail).ok()?)?.0.clone(), done()))).collect();
         _ = needs::sort(&self.dir, all);
     }
 
@@ -885,6 +886,14 @@ impl Mails {
             words: note.map(|note| note.why).filter(|why| !why.is_empty()).unwrap_or(line.subject),
             draft: mails.iter().rev().find(|(mail, _)| mail.flags & (DRAFT | TRASH | SPAM | GONE) == DRAFT).map(|(mail, _)| mail.id),
         })
+    }
+
+    /// What was said about this mail, its subject, and the contracts, bills and other documents that came with it: which of its files each one is, its kind and its name.
+    pub fn owes(&self, mail: u32) -> Option<(needs::Note, bool, String, Vec<(usize, engine::papers::Kind, String)>)> {
+        let (about, head) = (self.store.mail(mail).ok()?, self.store.head(mail).ok()?);
+        let note = needs::notes(&self.dir).of(about.id, about.date).cloned();
+        let files = head.files.lines().enumerate().filter_map(|(n, name)| Some((n, engine::papers::kind(name)?, name.to_string()))).collect();
+        Some((note.clone().unwrap_or_default(), note.is_some(), head.subject, files))
     }
 
     /// The newest conversations among these mails, each with its newest mail.

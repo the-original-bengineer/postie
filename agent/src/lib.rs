@@ -13,6 +13,7 @@ use engine::compose::Origin;
 use engine::worker::Paper;
 
 pub mod agreed;
+pub mod begun;
 pub mod answer;
 pub mod anything;
 pub mod brief;
@@ -28,6 +29,7 @@ pub mod morning;
 pub mod needs;
 pub mod promises;
 pub mod rest;
+pub mod slots;
 pub mod style;
 pub mod talk;
 pub mod tools;
@@ -53,6 +55,8 @@ pub enum Reach {
     Write,
     /// Reads this one conversation, by one of its mails, and writes one nudge for it.
     Chase(u32),
+    /// Reads this one conversation, and writes one answer for it, because the person has asked for that.
+    Answer(u32),
     /// Looks at one meeting and at mail, and notes what it found out about that meeting. The names in it are for nobody else here.
     Brief,
     /// Looks at mail, and notes what the person and one client have agreed.
@@ -61,8 +65,9 @@ pub enum Reach {
     Call,
 }
 
-/// Before the number of the mail, as `Reach::Chase` is called.
+/// Before the number of the mail, as `Reach::Chase` and `Reach::Answer` are called.
 const CHASE: &str = "chase-";
+const ANSWER: &str = "answer-";
 
 impl Reach {
     pub const NAMED: [(Self, &str); 7] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call")];
@@ -71,12 +76,17 @@ impl Reach {
         if let Some(mail) = name.strip_prefix(CHASE) {
             return mail.parse().ok().map(Self::Chase);
         }
+        if let Some(mail) = name.strip_prefix(ANSWER) {
+            return mail.parse().ok().map(Self::Answer);
+        }
         Self::NAMED.iter().find(|one| one.1 == name).map(|one| one.0)
     }
 
     pub fn name(self) -> Option<String> {
-        if let Self::Chase(mail) = self {
-            return Some(format!("{CHASE}{mail}"));
+        match self {
+            Self::Chase(mail) => return Some(format!("{CHASE}{mail}")),
+            Self::Answer(mail) => return Some(format!("{ANSWER}{mail}")),
+            _ => {}
         }
         Self::NAMED.iter().find(|one| one.0 == self).map(|one| one.1.into())
     }
@@ -96,7 +106,7 @@ impl Reach {
         match self {
             Self::All => u32::MAX,
             Self::Sort | Self::Brief | Self::Agreed | Self::Call => 0,
-            Self::Chase(_) => 1,
+            Self::Chase(_) | Self::Answer(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
             Self::Write => morning::NUDGES + morning::REPLIES,
@@ -113,7 +123,7 @@ impl Reach {
         if self == Self::Call {
             return matches!(tool, "read_call" | "save_call_summary" | "writing_style" | "save_call_recap");
         }
-        if matches!(self, Self::Chase(_)) {
+        if matches!(self, Self::Chase(_) | Self::Answer(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {

@@ -132,6 +132,8 @@ pub struct Sheet {
     away: Cell<bool>,
     /// The signature under the text, as HTML with its frame.
     signed: RefCell<String>,
+    /// What the person has made of a draft on a page of the app, until the draft is here.
+    instead: RefCell<Option<String>>,
     /// The text of a draft until its pictures are here.
     typed: RefCell<Option<String>>,
     heads: [Retained<Head>; HEADS.len()],
@@ -239,6 +241,7 @@ pub fn sent(marker: &str) {
 /// It has not. The window comes back with everything in it. Says whether there was one.
 pub fn unsent(marker: &str, why: &str) -> bool {
     crate::calls::leaves(marker, 0);
+    crate::needs::came_back(marker);
     let Some(sheet) = find(marker) else { return false };
     sheet.appear();
     let (title, why) = reason(false, why);
@@ -252,6 +255,7 @@ pub fn take_back(marker: &str) {
         let (account, marker) = (sheet.account().0, sheet.marker.borrow().clone());
         chase::leaves(&marker, 0, "", None, "");
         crate::calls::leaves(&marker, 0);
+        crate::needs::came_back(&marker);
         with_mails(|mails| mails.tell(Event::Hold(account, marker)));
         sheet.come_back();
     }
@@ -651,6 +655,26 @@ pub fn answer_for(mail: u32, to: &str, text: &str) -> Option<String> {
     opened(Start::Answer(mail, false)).map(|sheet| sheet.has_come(to, text))
 }
 
+/// The same for the page of Needs You, where the person has written this answer or read it: a new one to `mail`, or the `draft` that is there already with these words in it. It stays out of sight unless
+/// it is to be `seen`, and comes into sight by itself when there is something to ask. Nothing leaves before `send_now`.
+pub fn from_page(mail: u32, draft: Option<u32>, text: Option<&str>, seen: bool) -> Option<String> {
+    let sheet = opened_as(draft.map_or(Start::Answer(mail, false), Start::Draft), seen)?;
+    if draft.is_some() {
+        // Its own words come in a moment, and these take their place.
+        *sheet.instead.borrow_mut() = text.map(Into::into);
+        let mut marker = String::new();
+        with_mails(|mails| marker = draft.map(|draft| mails.marker_of(draft)).unwrap_or_default());
+        if !marker.is_empty() {
+            *sheet.marker.borrow_mut() = marker;
+        }
+    } else if let Some(text) = text {
+        sheet.text.insert(&rich::from_html(&engine::message::to_html(text)), &sheet.source());
+        sheet.place();
+        sheet.touched();
+    }
+    Some(sheet.marker.borrow().clone())
+}
+
 /// Brings the window with this mail to the front, or opens its draft. Says whether there is one of them. The outbox forgets the marker of a draft after a day.
 pub fn go_on(marker: &str) -> bool {
     if let Some(sheet) = find(marker).filter(|sheet| !sheet.away.get()) {
@@ -748,6 +772,10 @@ pub fn open(start: Start) {
 
 /// The same, and gives the window where it is a new one.
 fn opened(start: Start) -> Option<Rc<Sheet>> {
+    opened_as(start, true)
+}
+
+fn opened_as(start: Start, seen: bool) -> Option<Rc<Sheet>> {
     let mtm = MainThreadMarker::new()?;
     if let Start::Draft(mail) = start {
         // A draft that is open already comes to the front instead of opening twice.
@@ -774,7 +802,9 @@ fn opened(start: Start) -> Option<Rc<Sheet>> {
     let sheet = Sheet::new(mtm, own);
     OPEN.with_borrow_mut(|all| all.push(sheet.clone()));
     sheet.begin(start);
-    sheet.window.makeKeyAndOrderFront(None);
+    if seen {
+        sheet.window.makeKeyAndOrderFront(None);
+    }
     crate::measure::log("composer open");
     Some(sheet)
 }
@@ -851,7 +881,7 @@ impl Sheet {
             mtm, window, fields, subject, scroll, desk, text, buttons: OnceCell::new(), bar: OnceCell::new(), shown: Cell::new([true, true, false]), accounts, account: Cell::new(0),
             marker: RefCell::default(), thread: Cell::new(None), origin: RefCell::default(), old: Cell::new(false), files: RefCell::default(), quote: RefCell::default(),
             folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
-            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), drafting: RefCell::default(), first: RefCell::default(), refused: RefCell::default(),
+            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), drafting: RefCell::default(), first: RefCell::default(), refused: RefCell::default(),
         });
         *ground.ivars().borrow_mut() = Rc::downgrade(&this);
         *this.desk.ivars().borrow_mut() = Rc::downgrade(&this);
@@ -1120,7 +1150,11 @@ impl Sheet {
                 self.subject.setStringValue(&NSString::from_str(&letter.subject));
                 self.text.write(&rich::from_html(typed), &|_| None);
                 self.text.setEditable(false);
-                *self.typed.borrow_mut() = Some(typed.into());
+                let instead = self.instead.take().map(|text| engine::message::to_html(&text));
+                if instead.is_some() {
+                    self.version.set(self.version.get() + 1);
+                }
+                *self.typed.borrow_mut() = Some(instead.unwrap_or_else(|| typed.into()));
                 if !marker.is_empty() {
                     *self.marker.borrow_mut() = marker;
                 }
@@ -1736,6 +1770,7 @@ impl Sheet {
         if crate::measure::on() {
             return eprintln!("{title}: {text}");
         }
+        self.come_out();
         let alert = NSAlert::new(self.mtm);
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(text));
@@ -1753,11 +1788,20 @@ impl Sheet {
         alert.beginSheetModalForWindow_completionHandler(&self.window, Some(&chosen));
     }
 
+    /// A question needs a window to stand on, also where the mail was sent from a page and nobody has seen its window.
+    fn come_out(&self) {
+        if !self.window.isVisible() {
+            self.window.makeKeyAndOrderFront(None);
+            crate::needs::taken(&self.marker.borrow());
+        }
+    }
+
     /// Asks over this window which of two things is to happen. The first one is what Return does.
     fn which(&self, title: &str, text: &str, names: [&str; 2], act: impl Fn(&Self, bool) + 'static) {
         if crate::measure::on() {
             return eprintln!("{title}: {text}");
         }
+        self.come_out();
         let alert = NSAlert::new(self.mtm);
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(text));
@@ -1848,6 +1892,7 @@ impl Sheet {
         let (to, at) = (addresses(&line(&self.fields[TO])).into_iter().next(), u32::try_from(self.leaves.get() / 1000).unwrap_or(u32::MAX));
         chase::leaves(&self.marker.borrow(), at, &self.account().2, to, &self.subject.stringValue().to_string());
         crate::calls::leaves(&self.marker.borrow(), at);
+        crate::needs::left(&self.marker.borrow());
         self.away.set(true);
         self.window.orderOut(None);
         // By then it has left, or the person has to see that it has not.

@@ -1,6 +1,6 @@
-//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), what can leave Needs You (`clear`) the page of a client (`client`), all files (`papers`) or the calls (`calls`). The last
+//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), who waits for an answer (`needs`), the page of a client (`client`), all files (`papers`) or the calls (`calls`). The last
 //! four are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width. A page can have more parts: a list of its own, which lies over the list of
-//! mail, what stays at the foot, and what stands at the right. All clients and all files take the room of the list as well, and give it back when a mail is opened.
+//! mail, what stays at the foot, and what stands at the right. Needs You, all clients and all files take the room of the list as well, and give it back when a mail is opened.
 use std::cell::{Cell, OnceCell, RefCell};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -13,11 +13,11 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use crate::draw::{Pen, rect, themed};
 use crate::forms::Page;
 use crate::keys;
-use crate::{Root, Window, brief, calls, clear, client, panes, papers, reader, subs, week, with_window};
+use crate::{Root, Window, brief, calls, client, needs, panes, papers, reader, subs, week, with_window};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
-    Clear,
+    Needs,
     Client,
     Files,
     Calls,
@@ -27,6 +27,8 @@ type Scroll = (Retained<NSScrollView>, Retained<Page>);
 
 /// Where there is less room than this, what stands at the right takes all of it.
 const BOTH: f64 = 640.0;
+/// Needs You has its list and the open answer beside each other from here on.
+const PARTS: f64 = 780.0;
 /// So far one press of an arrow moves the page.
 const STEP: f64 = 60.0;
 
@@ -34,7 +36,8 @@ const STEP: f64 = 60.0;
 pub struct State {
     scroll: OnceCell<Scroll>,
     wide: Cell<f64>,
-    /// What stays under the page while it scrolls.
+    /// What stays over the page while it scrolls, and what stays under it.
+    top: OnceCell<Scroll>,
     foot: OnceCell<Scroll>,
     /// What stands at the right of the page, and scrolls by itself.
     right: OnceCell<Scroll>,
@@ -50,8 +53,6 @@ thread_local! {
     static WIDE: Cell<bool> = const { Cell::new(false) };
     /// The pane for that.
     static GROUND: OnceCell<(Retained<NSViewController>, Retained<Root>)> = const { OnceCell::new() };
-    /// The person has asked for the page of Needs You. Where a page would lie over the list, it comes only then.
-    static ASKED: Cell<bool> = const { Cell::new(false) };
     /// Which client was on the page when it was laid out.
     static OF: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -75,7 +76,7 @@ define_class!(
                 themed(|t| {
                     pen.fill(dirty, if self.ivars().lists.get() { &t.canvas } else { &t.white });
                     if let Some((right, _)) = self.ivars().right.get().filter(|(right, _)| !right.isHidden()) {
-                        pen.fill(rect(right.frame().origin.x - 1.0, 0.0, 1.0, self.bounds().size.height), &t.line);
+                        pen.fill(rect(right.frame().origin.x - 1.0, right.frame().origin.y, 1.0, right.frame().size.height), &t.line);
                     }
                 });
             }
@@ -137,7 +138,26 @@ impl Stead {
 
     /// Everything on it that scrolls, or could.
     fn scrolls(&self) -> impl Iterator<Item = &Scroll> {
-        self.ivars().scroll.get().into_iter().chain(self.ivars().foot.get()).chain(self.ivars().right.get())
+        self.ivars().scroll.get().into_iter().chain(self.ivars().top.get()).chain(self.ivars().foot.get()).chain(self.ivars().right.get())
+    }
+
+    /// Gives what stays at the top so much room, or none. The parts under it take the rest when they are laid out next.
+    fn crown(&self, high: f64) {
+        let (size, state) = (self.bounds().size, self.ivars());
+        let area = rect(0.0, 0.0, size.width, high * panes::zoom());
+        if high > 0.0 && state.top.get().is_none() {
+            state.top.set(self.scroll(area, Fit::ViewWidthSizable | Fit::ViewMaxYMargin)).ok();
+        }
+        state.top.get().inspect(|(top, _)| {
+            top.setHidden(high == 0.0);
+            top.setFrame(area);
+        });
+    }
+
+    /// How much of it is taken at the top and at the foot.
+    fn taken(&self) -> (f64, f64) {
+        let high = |one: &OnceCell<Scroll>| one.get().filter(|(scroll, _)| !scroll.isHidden()).map_or(0.0, |(scroll, _)| scroll.frame().size.height);
+        (high(&self.ivars().top), high(&self.ivars().foot))
     }
 
     /// Gives what stays at the foot so much room, or none, and the page the rest.
@@ -152,7 +172,7 @@ impl Stead {
             foot.setHidden(high == 0.0);
             foot.setFrame(area);
         });
-        state.scroll.get().inspect(|(scroll, _)| scroll.setFrame(rect(0.0, 0.0, size.width, size.height - high)));
+        state.scroll.get().inspect(|(scroll, _)| scroll.setFrame(rect(0.0, self.taken().0, size.width, size.height - high - self.taken().0)));
     }
 
     /// Gives what stands at the right so much room, or none, and the page the rest. In a narrow pane it takes all of it.
@@ -160,7 +180,10 @@ impl Stead {
         let (size, state) = (self.bounds().size, self.ivars());
         let fills = wide > 0.0 && size.width < BOTH * panes::zoom();
         let wide = if fills { size.width } else { (wide * panes::zoom()).round() };
-        let area = rect(size.width - wide, 0.0, wide, size.height);
+        // What stands at the top and at the foot lies over and under both.
+        let (top, foot) = self.taken();
+        let high = size.height - top - foot;
+        let area = rect(size.width - wide, top, wide, high);
         if wide > 0.0 && state.right.get().is_none() {
             let scroll = self.scroll(area, Fit::ViewMinXMargin | Fit::ViewHeightSizable);
             scroll.0.setHasVerticalScroller(true);
@@ -174,7 +197,7 @@ impl Stead {
         if let Some((scroll, _)) = state.scroll.get() {
             scroll.setHidden(fills);
             // A line lies between the two.
-            scroll.setFrame(rect(0.0, 0.0, if fills || wide == 0.0 { size.width } else { size.width - wide - 1.0 }, size.height));
+            scroll.setFrame(rect(0.0, top, if fills || wide == 0.0 { size.width } else { size.width - wide - 1.0 }, high));
         }
         self.setNeedsDisplay(true);
     }
@@ -191,10 +214,9 @@ impl Stead {
 
 /// What belongs in the place of the mail now.
 fn wanted(w: &Window) -> Option<What> {
-    let over = panes::kind() == panes::Kind::Off;
     match w.place().folder {
         _ if !w.reader.is_free() => None,
-        Folder::Needs => (w.header.typed().trim().is_empty() && (!over || ASKED.get()) && clear::has_words()).then_some(What::Clear),
+        Folder::Needs => (w.header.typed().trim().is_empty() && needs::has_words()).then_some(What::Needs),
         Folder::Clients => client::is_wanted().then_some(What::Client),
         Folder::Files => papers::is_wanted().then_some(What::Files),
         Folder::Calls => calls::is_wanted().then_some(What::Calls),
@@ -202,9 +224,9 @@ fn wanted(w: &Window) -> Option<What> {
     }
 }
 
-/// All clients and all files have the room of the list as well. Under the calendar and the brief there is none for them.
+/// Needs You, all clients and all files have the room of the list as well. Under the calendar and the brief there is none for them.
 fn is_large(what: What) -> bool {
-    what == What::Files || what == What::Client && client::chosen().is_none()
+    matches!(what, What::Needs | What::Files) || what == What::Client && client::chosen().is_none()
 }
 
 /// The page has the room of the list and of the mail now.
@@ -258,7 +280,7 @@ pub fn takes(what: keys::What) -> bool {
     if reader::front().is_some() {
         let mut goes_back = false;
         // The way back from a mail leads to the page that it was opened from.
-        with_window(|w| if what == Key::Back && matches!(w.place().folder, Folder::Clients | Folder::Files) && w.window.isKeyWindow() && w.reader.opened().is_some() {
+        with_window(|w| if what == Key::Back && matches!(w.place().folder, Folder::Clients | Folder::Files | Folder::Needs) && w.window.isKeyWindow() && w.reader.opened().is_some() {
             w.reader.close(None);
             goes_back = true;
         });
@@ -274,6 +296,15 @@ pub fn takes(what: keys::What) -> bool {
     if !WIDE.get() {
         return false;
     }
+    if is(What::Needs) {
+        if what == Key::Back && needs::is_looking() {
+            needs::look_through(false);
+            return true;
+        }
+        if let Key::Step(by) = what && needs::step(by) {
+            return true;
+        }
+    }
     if let (Some(page), Key::Step(by) | Key::Leaf(by) | Key::Page(by)) = (page(), what) {
         if matches!(what, Key::Step(_)) {
             let y = page.visibleRect().origin.y + by as f64 * STEP;
@@ -285,16 +316,16 @@ pub fn takes(what: keys::What) -> bool {
     matches!(what, Key::Deed(_) | Key::Important(_) | Key::Open | Key::Back | Key::Step(_) | Key::Leaf(_) | Key::Page(_) | Key::Hit(_) | Key::Toggle | Key::Select(_) | Key::None)
 }
 
-/// Opens Needs You with its page.
+/// Opens what can leave the Inbox, on the page of Needs You.
 pub fn clear_out() {
-    ASKED.set(true);
-    clear::renew();
+    needs::want();
     with_window(|w| {
         if w.place().folder != Folder::Needs || !w.header.typed().trim().is_empty() {
             w.places.choose(crate::mails::Place { account: None, folder: Folder::Needs });
         }
         w.reader.close(None);
     });
+    needs::look_through(true);
     settle();
 }
 
@@ -306,9 +337,11 @@ pub fn settle() {
     let mut now = None;
     with_window(|w| {
         let folder = w.place().folder;
-        ASKED.set(ASKED.get() && folder == Folder::Needs);
+        if folder != Folder::Needs {
+            needs::leave();
+        }
         match folder {
-            Folder::Needs => clear::want(),
+            Folder::Needs => needs::want(),
             Folder::Clients => client::want(),
             Folder::Files => papers::want(),
             Folder::Calls => calls::want(),
@@ -360,7 +393,7 @@ pub fn settle() {
         }
         if let Some(stead) = stead {
             NOW.set(Some((what, stead)));
-            if is_other { page().inspect(|page| page.arrive(lay)); } else { lay() }
+            if is_other || what == What::Needs { page().inspect(|page| page.arrive(lay)); } else { lay() }
         }
     }
     with_window(|w| {
@@ -424,9 +457,17 @@ fn lay() {
     if what == What::Calls {
         stead.stand(if calls::has_player() { calls::FOOT } else { 0.0 });
     }
+    // In a narrow window the answer unfolds under its line.
+    let room = stead.bounds().size.width / panes::zoom();
+    let beside = what == What::Needs && room >= PARTS && needs::is_beside();
+    if what == What::Needs {
+        stead.crown(if beside { needs::HEAD } else { 0.0 });
+        stead.stand(if needs::has_foot() { needs::FOOT } else { 0.0 });
+        needs::before(beside);
+    }
     let looks = matches!(what, What::Client | What::Files) && papers::has_look();
-    if looks || stead.ivars().right.get().is_some() {
-        stead.part(if looks { papers::page::LOOK } else { 0.0 });
+    if looks || beside || stead.ivars().right.get().is_some() {
+        stead.part(if looks { papers::page::LOOK } else if beside { room - needs::LIST } else { 0.0 });
     }
     let (wide, at) = (panes::seen(scroll).width, page.visibleRect().origin.y);
     stead.ivars().wide.set(stead.bounds().size.width);
@@ -436,7 +477,21 @@ fn lay() {
     page.clear();
     page.setFrameSize(NSSize::new(wide, 10.0));
     match what {
-        What::Clear => clear::fill(page),
+        What::Needs => {
+            needs::fill(page);
+            if let Some((scroll, page)) = stead.ivars().top.get().filter(|_| beside) {
+                page.clear();
+                page.setFrameSize(NSSize::new(panes::seen(scroll).width, needs::HEAD));
+                needs::fill_top(page);
+                page.setNeedsDisplay(true);
+            }
+            if let Some((scroll, page)) = stead.ivars().foot.get().filter(|(scroll, _)| !scroll.isHidden()) {
+                page.clear();
+                page.setFrameSize(NSSize::new(panes::seen(scroll).width, needs::FOOT));
+                needs::fill_foot(page);
+                page.setNeedsDisplay(true);
+            }
+        }
         What::Client => {
             OF.set(client::chosen());
             client::fill(page);
@@ -455,13 +510,16 @@ fn lay() {
             }
         }
     }
-    if let Some((scroll, page)) = stead.ivars().right.get().filter(|_| looks) {
+    if let Some((scroll, page)) = stead.ivars().right.get().filter(|_| looks || beside) {
         page.clear();
         page.setFrameSize(NSSize::new(panes::seen(scroll).width, 10.0));
-        papers::fill_look(page);
+        if beside { needs::fill_right(page) } else { papers::fill_look(page) }
         page.setNeedsDisplay(true);
     }
     page.scrollPoint(NSPoint::new(0.0, at));
+    if what == What::Needs {
+        needs::after(page);
+    }
     page.setNeedsDisplay(true);
 }
 
@@ -496,6 +554,14 @@ fn page() -> Option<Retained<Page>> {
 /// Gives the page here to `act`, for what opens from something on it.
 pub fn with_page(act: impl FnOnce(Retained<Page>)) {
     if let Some(page) = page() {
+        act(page);
+    }
+}
+
+/// The same with what stands at its right.
+pub fn with_right(act: impl FnOnce(Retained<Page>)) {
+    let right = NOW.with_borrow(|now| now.as_ref().and_then(|(_, stead)| stead.ivars().right.get().map(|(_, page)| page.clone())));
+    if let Some(page) = right {
         act(page);
     }
 }

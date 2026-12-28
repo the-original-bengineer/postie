@@ -52,6 +52,8 @@ const CARD: f64 = 316.0;
 /// The letters of a call, on its page and on what floats over it.
 pub struct Looks {
     pub head: Font,
+    /// What somebody wants, over their mail.
+    pub big: Font,
     large: Font,
     pub title: Font,
     pub write: Font,
@@ -75,7 +77,7 @@ pub fn looks<R>(f: impl FnOnce(&Looks) -> R) -> R {
     let (plain, half, bold) = (0.0, 0.3, 0.4);
     let font = Font::system;
     LOOKS.with(|looks| f(looks.get_or_init(|| Looks {
-        head: font(26.0, bold, -0.65), large: font(19.0, half, -0.19), title: font(18.0, bold, -0.36), write: font(16.0, plain, 0.0), write_bold: font(16.0, half, -0.24), name: font(14.0, half, 0.0), strong: font(15.0, half, -0.1), body: font(15.0, plain, 0.0), said: font(14.0, plain, 0.0), bold: font(13.0, half, 0.0), half: font(13.0, 0.23, 0.0), plain: font(13.0, plain, 0.0),
+        head: font(26.0, bold, -0.65), big: font(22.0, bold, -0.4), large: font(19.0, half, -0.19), title: font(18.0, bold, -0.36), write: font(16.0, plain, 0.0), write_bold: font(16.0, half, -0.24), name: font(14.0, half, 0.0), strong: font(15.0, half, -0.1), body: font(15.0, plain, 0.0), said: font(14.0, plain, 0.0), bold: font(13.0, half, 0.0), half: font(13.0, 0.23, 0.0), plain: font(13.0, plain, 0.0),
         chip: font(12.5, half, 0.0), tag: font(12.0, half, 0.0), small: font(12.0, plain, 0.0), clock: Font::digits(12.0, plain), time: Font::digits(13.0, plain),
     })))
 }

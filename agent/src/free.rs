@@ -41,7 +41,7 @@ fn on_the_clock(minutes: u16) -> String {
 }
 
 /// The gaps between `from` and `till` that are at least so long. They begin at a quarter of an hour.
-fn gaps(busy: &[(u32, u32)], from: u32, till: u32, long: u32) -> Vec<(u32, u32)> {
+pub(crate) fn gaps(busy: &[(u32, u32)], from: u32, till: u32, long: u32) -> Vec<(u32, u32)> {
     let mut all: Vec<(u32, u32)> = busy.iter().copied().filter(|(start, end)| start < end && *end > from && *start < till).collect();
     all.sort_unstable();
     let (mut free, mut at) = (vec![], from);

@@ -8,7 +8,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{calls, card, claude, clear, client, hover, mates, missed, papers, plan, planner, quick, recorder, start, stead, week};
+use crate::{calls, card, claude, client, hover, mates, missed, needs, papers, plan, planner, quick, recorder, start, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -167,10 +167,14 @@ pub fn steps() -> Vec<Step> {
         ("the panel without a mail", || { start::close(); theme("light"); with_window(|w| w.reader.close(None)); claude::begin(); }, Late(|| claude::told().contains("ask about your mail") && claude::told().contains("what needs me today")), Main),
         ("the same panel in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("mail in the dark", || { prefs::choose(|settings| settings.agents = false); side::toggle(Side::Claude); first_of("winter menu"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
-        ("needs you and what can go", || { theme("light"); stead::clear_out(); }, Late(|| stead::is(stead::What::Clear) && clear::has_words() && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| clear::told().contains(words))), Main),
-        ("a batch that is open", || stead::choose("Invitations"), Here(|| stead::is(stead::What::Clear)), Main),
+        ("needs you by time", || { theme("light"); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Needs })); }, Late(|| stead::is(stead::What::Needs) && ["Thursday's call", "Messestand", "Forty more", "olive oil", "Dinner"].iter().all(|words| needs::told().contains(words))), Main),
+        ("an answer that is open", || needs::pretend("Forty more"), Here(|| stead::is(stead::What::Needs)), Main),
+        ("needs you side by side", || stead::choose("Side by side"), Here(|| stead::is(stead::What::Needs)), Main),
+        ("the same in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("what can leave the inbox", || { theme("light"); stead::choose("By time"); stead::clear_out(); }, Late(|| stead::is(stead::What::Needs) && needs::is_looking()), Main),
+        ("a batch that is open", || stead::choose("Invitations"), Here(needs::is_looking), Main),
         ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
-        ("all clients", || { theme("light"); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
+        ("all clients", || { theme("light"); needs::look_through(false); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
         ("all clients as cards", || client::show_as(1), Late(|| stead::is(stead::What::Client) && client::chosen().is_none()), Main),
         ("all clients in a list", || client::show_as(2), Late(|| stead::is(stead::What::Client) && client::chosen().is_none()), Main),
         ("the weeks with all clients", || client::show_as(3), Late(|| stead::is(stead::What::Client) && client::chosen().is_none()), Main),

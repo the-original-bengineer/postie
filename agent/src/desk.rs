@@ -24,7 +24,7 @@ use crate::calls::Call;
 use crate::calls::asked;
 use crate::calls::recap::{self, Recap};
 use crate::free::{self, Wish};
-use crate::needs::{self, Group, Needs};
+use crate::needs::{self, Group, Needs, Note, Wants};
 use crate::promises;
 use crate::rest::Rest;
 use crate::{App, agreed, calls, chase, clock, style};
@@ -75,6 +75,12 @@ fn text<'a>(all: &'a Map<String, Value>, name: &str) -> Done<&'a str> {
 
 fn number(value: &Value) -> Option<u32> {
     value.as_u64().and_then(|n| u32::try_from(n).ok())
+}
+
+/// Until when something is wanted. A day alone lasts until the evening.
+fn until(day: &str) -> Option<u32> {
+    let day = day.trim();
+    clock::read(&if day.contains(['T', ' ']) { day.to_string() } else { format!("{day}T18:00") })
 }
 
 /// Tells one text from another. Spaces and line ends do not count, because a mail service may set them anew.
@@ -432,7 +438,15 @@ impl Desk {
             let group = Group::read(group).ok_or_else(|| format!("There is no group \"{group}\". Nothing was sorted."))?;
             let mails = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was sorted."))?;
             let last = needs::last(&mails).ok_or_else(|| format!("{mail} is only a draft. Nothing was sorted."))?;
-            sorted.push((last.0.clone(), group, text(one, "why")?.to_string()));
+            let by = given(one, "by", Value::as_str)?.map(|day| until(day).ok_or_else(|| format!("\"{day}\" is no day for \"by\". Give it as 2026-12-30 or 2026-12-30T17:00. Nothing was sorted."))).transpose()?.unwrap_or(0);
+            let wants = given(one, "wants", Value::as_str)?.map(|name| Wants::read(name).ok_or_else(|| format!("\"wants\" is words, time or file, and not \"{name}\". Nothing was sorted."))).transpose()?.unwrap_or_default();
+            let mut ways = vec![];
+            for way in given(one, "ways", Value::as_array)?.into_iter().flatten() {
+                let way = way.as_object().ok_or("Each of the \"ways\" has a \"name\" and a \"text\". Nothing was sorted.")?;
+                ways.push((text(way, "name")?.to_string(), text(way, "text")?.to_string()));
+            }
+            let minutes = given(one, "minutes", number)?.unwrap_or(0);
+            sorted.push((last.0.clone(), Note { group, why: text(one, "why")?.to_string(), by, minutes, wants, ways, ..Note::default() }));
         }
         let count = sorted.len();
         needs::sort(&self.dir, sorted).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
