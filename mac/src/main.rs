@@ -101,6 +101,7 @@ mod tray;
 mod tour;
 mod update;
 mod visit;
+mod waits;
 mod weather;
 mod week;
 mod welcome;
@@ -1246,6 +1247,7 @@ define_class!(
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(self) };
             recorder::leave();
             needs::keep();
+            waits::keep();
             claude::end();
             planner::end();
             drafts::leave();

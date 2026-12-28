@@ -89,7 +89,6 @@ pub enum Press {
     /// To the sender alone, and to everybody.
     Reply(u32),
     ReplyAll(u32),
-    Forward(u32),
     Menu(u32),
     /// Goes on with a draft.
     Edit(u32),
@@ -134,6 +133,8 @@ pub enum Press {
 struct Part {
     letter: Letter,
     open: bool,
+    /// The newest one. The toolbar has everything that can be done with it, and a draft has its buttons under it.
+    newest: bool,
     /// Its place on the paper. Zero high means that it stands behind the number.
     top: f64,
     high: f64,
@@ -227,30 +228,28 @@ fn hint(press: Press) -> Option<String> {
 
 /// The right end of the head of an open mail.
 struct Corner {
-    more: CGRect,
+    more: Option<CGRect>,
     code: Option<CGRect>,
     waits: Option<CGRect>,
     images: Option<CGRect>,
     block: Option<CGRect>,
     leave: Option<CGRect>,
-    reply: CGRect,
+    reply: Option<CGRect>,
     /// Only where it would go to more people.
     reply_all: Option<CGRect>,
     /// Where a picture was left out that tells the sender when the mail is opened.
     eye: Option<CGRect>,
     /// Where the buttons with words begin when they stand in the line below, because the name needs the room beside it.
     low: Option<f64>,
+    /// Where the first of its buttons in the line of the name begins.
+    left: f64,
 }
 
 impl Corner {
-    /// Where the first of its buttons begins.
-    fn left(&self) -> f64 {
-        self.eye.unwrap_or(self.reply).origin.x
-    }
 
     /// The same for the line below.
     fn below(&self) -> f64 {
-        self.low.unwrap_or(f64::MAX).min(self.left())
+        self.low.unwrap_or(f64::MAX).min(self.left)
     }
 }
 
@@ -312,9 +311,9 @@ const RAISED: f64 = -3.0;
 fn corner(t: &Theme, part: &Part, wide: f64, y: f64) -> Corner {
     let y = y + RAISED;
     // The three dots do not fill their button. They end where the text of the mail ends, not the button.
-    let dots = wide - side(wide) - 23.0;
-    let more = rect(dots, y, 28.0, 28.0);
     let letter = &part.letter;
+    let dots = wide - side(wide) + if part.newest { 8.0 } else { -23.0 };
+    let more = (!part.newest).then(|| rect(dots, y, 28.0, 28.0));
     let code = letter.code.as_deref().map(copy);
     let waits = letter.waits.as_deref().map(reminder);
     let images = part.hides().then_some("Load Images");
@@ -325,9 +324,9 @@ fn corner(t: &Theme, part: &Part, wide: f64, y: f64) -> Corner {
     };
     let long = |words: &str| t.label.width(words) + 26.0;
     let pills: f64 = [code.as_deref(), waits.as_deref(), images, block, leave].into_iter().flatten().map(|words| long(words) + 8.0).sum();
-    let several = letter.several && !letter.draft;
+    let answers = if part.newest { 0 } else { 1 + usize::from(letter.several && !letter.draft) };
     let eye = part.page.as_ref().is_some_and(|page| !letter.draft && !page.scene.counted.is_empty());
-    let signs = APART * (1.0 + f64::from(several) + f64::from(eye));
+    let signs = APART * (answers as f64 + f64::from(eye));
     // The name, its address and the time come first. Where the buttons with words would take their room, they stand at the end of the line below.
     let clip = if letter.files.is_empty() { 0.0 } else { CLIP };
     let low = pills > 0.0 && dots - pills - signs - 28.0 - names(wide) - t.note.width(&letter.time) - clip < TIGHT;
@@ -342,10 +341,10 @@ fn corner(t: &Theme, part: &Part, wide: f64, y: f64) -> Corner {
         end -= APART;
         rect(end, y, 28.0, 28.0)
     };
-    let last = sign();
-    let (reply, reply_all) = if several { (sign(), Some(last)) } else { (last, None) };
-    let eye = eye.then(sign);
-    Corner { more, code, waits, images, block, leave, reply, reply_all, eye, low: low.then_some(x) }
+    let reply_all = (answers > 1).then(&mut sign);
+    let reply = (answers > 0).then(&mut sign);
+    let eye = eye.then(&mut sign);
+    Corner { more, code, waits, images, block, leave, reply, reply_all, eye, low: low.then_some(x), left: end }
 }
 
 /// The warning about a sender: its ground, its buttons, and the room for the text.
@@ -417,7 +416,7 @@ const TIGHT: f64 = 200.0;
 fn room_for_names(t: &Theme, part: &Part, wide: f64) -> (f64, f64, bool) {
     let clip = if part.letter.files.is_empty() { 0.0 } else { CLIP };
     let corner = corner(t, part, wide, 0.0);
-    let (whole, below) = (corner.left() - 12.0 - names(wide), corner.below() - 12.0 - names(wide));
+    let (whole, below) = (corner.left - 12.0 - names(wide), corner.below() - 12.0 - names(wide));
     let beside = whole - t.note.width(&part.letter.time) - 16.0;
     // With the buttons in the line below, the time stays in its place for longer.
     let least = if corner.low.is_some() { TIGHT / 2.0 } else { TIGHT };
@@ -549,14 +548,11 @@ const SAVE_ALL: &str = "Save All";
 const TRUST: &str = "Trust Sender";
 const BLOCK: &str = "Block";
 
-/// What a button under the last mail says.
+/// What a button under a draft says.
 fn under(press: &Press) -> &'static str {
     match press {
-        Press::Edit(_) => "Edit Draft",
         Press::Discard(_) => "Delete Draft",
-        Press::Reply(_) => "Reply",
-        Press::ReplyAll(_) => "Reply All",
-        _ => "Forward",
+        _ => "Edit Draft",
     }
 }
 
@@ -638,7 +634,7 @@ define_class!(
         fn first_mouse(&self, event: Option<&NSEvent>) -> bool {
             use Press::*;
             let press = event.and_then(|event| self.pressed(self.at(event)));
-            press.is_some_and(|press| matches!(self.ivars().press.borrow()[press].1, Toggle(_) | More | All | Reply(_) | ReplyAll(_) | Forward(_) | Menu(_) | Edit(_) | Again(_) | To(_) | Code(_) | File(..) | Files(_)))
+            press.is_some_and(|press| matches!(self.ivars().press.borrow()[press].1, Toggle(_) | More | All | Reply(_) | ReplyAll(_) | Menu(_) | Edit(_) | Again(_) | To(_) | Code(_) | File(..) | Files(_)))
         }
 
         #[unsafe(method(mouseDown:))]
@@ -1211,7 +1207,7 @@ impl Paper {
         let newest = if talk.down { 0 } else { last };
         state.chosen.set(None);
         let parts: Vec<_> = talk.mails.into_iter().enumerate()
-            .map(|(at, letter)| Part { open: at == newest || letter.unread, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) })
+            .map(|(at, letter)| Part { open: at == newest || letter.unread, newest: false, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) })
             .collect();
         state.calls.replace(calls::with(&parts.iter().map(|part| part.letter.id).collect::<Vec<_>>()));
         // Up to three closed ones stand under each other.
@@ -1266,7 +1262,7 @@ impl Paper {
                 files::renamed(letter.id, &letter.files);
                 Part { letter, ..old.swap_remove(n) }
             }
-            None => Part { open: true, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) },
+            None => Part { open: true, newest: false, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) },
         });
         let parts = parts.collect();
         state.parts.replace(parts);
@@ -1390,8 +1386,9 @@ impl Paper {
             }
             let closed = parts.iter().take_while(|part| !part.open).count();
             let count = parts.len();
+            let newest = if state.down.get() { 0 } else { count.saturating_sub(1) };
             for (at, part) in parts.iter_mut().enumerate() {
-                (part.top, part.high) = (y, 0.0);
+                (part.top, part.high, part.newest) = (y, 0.0, at == newest);
                 if state.folded.get() && at > 0 && at + 1 < closed {
                     if at == 1 {
                         press.push((rect(side(wide) - 8.0, y - 8.0, wide - 2.0 * side(wide) + 16.0, disc + 16.0), Press::More));
@@ -1412,11 +1409,11 @@ impl Paper {
                 let mut toggle = None;
                 themed(|t| {
                     let corner = corner(t, part, wide, y);
-                    press.push((corner.reply, if part.letter.draft { Press::Edit(id) } else { Press::Reply(id) }));
+                    press.extend(corner.reply.map(|area| (area, if part.letter.draft { Press::Edit(id) } else { Press::Reply(id) })));
                     press.extend(corner.reply_all.map(|area| (area, Press::ReplyAll(id))));
                     press.extend(corner.eye.map(|area| (area, Press::Counted(id))));
                     // Nobody answers a draft: it is written further or deleted, and all else is in the menu of its conversation.
-                    press.push((corner.more, if part.letter.draft { Press::Discard(id) } else { Press::Menu(id) }));
+                    press.extend(corner.more.map(|area| (area, if part.letter.draft { Press::Discard(id) } else { Press::Menu(id) })));
                     press.extend(corner.code.map(|area| (area, Press::Code(id))));
                     press.extend(corner.waits.map(|area| (area, Press::Unremind(id))));
                     press.extend(corner.images.map(|area| (area, Press::Images(id))));
@@ -1490,18 +1487,10 @@ impl Paper {
                 y += part.high + 30.0;
             }
             state.foot.set(press.len());
-            if let Some(last) = if state.down.get() { parts.first() } else { parts.last() } {
-                let id = last.letter.id;
-                let deeds = if last.letter.draft {
-                    vec![Press::Edit(id), Press::Discard(id)]
-                } else if last.letter.several {
-                    // With several people both answers have their own button, and what each does is plain.
-                    vec![Press::Reply(id), Press::ReplyAll(id), Press::Forward(id)]
-                } else {
-                    vec![Press::Reply(id), Press::Forward(id)]
-                };
+            // The toolbar answers a mail. Only a draft has buttons with words here, because nothing else says how to go on with it.
+            if let Some(draft) = parts.get(newest).map(|part| &part.letter).filter(|letter| letter.draft) {
                 let mut x = side(wide);
-                for deed in deeds {
+                for deed in [Press::Edit(draft.id), Press::Discard(draft.id)] {
                     // As wide as its words ask for, and the short ones are alike.
                     let room = themed(|t| t.answer.width(under(&deed))).ceil() + 26.0 + 2.0 * BUTTON_AIR;
                     let area = rect(x, y, room.max(BUTTON.0), BUTTON.1);
@@ -1768,7 +1757,6 @@ impl Paper {
             Press::All => "Show all messages of this conversation".into(),
             Press::Reply(mail) => of(mail).map_or("Reply".into(), |letter| format!("Reply to {}", letter.from)),
             Press::ReplyAll(_) => "Reply to everybody".into(),
-            Press::Forward(_) => "Forward".into(),
             Press::Menu(_) => "More actions".into(),
             Press::Edit(_) => "Edit draft".into(),
             Press::Discard(_) => "Delete draft".into(),
@@ -1819,7 +1807,6 @@ impl Paper {
             }
             Press::Reply(mail) => composer::open(Start::Answer(mail, false)),
             Press::ReplyAll(mail) => composer::open(Start::Answer(mail, true)),
-            Press::Forward(mail) => composer::open(Start::Forward(mail)),
             Press::Menu(mail) => NSMenu::popUpContextMenu_withEvent_forView(&deed::menu(self.mtm(), &[mail], true), event, self),
             Press::Edit(mail) => composer::open(Start::Draft(mail)),
             Press::Discard(mail) => deed::discard(mail),
@@ -2128,7 +2115,7 @@ impl Paper {
                     continue;
                 }
                 for (icon, wanted) in [(&t.icons.reply, Press::Reply(letter.id)), (&t.icons.reply_all, Press::ReplyAll(letter.id)), (&t.icons.pencil, Press::Edit(letter.id)), (&t.icons.trash, Press::Discard(letter.id)), (&t.icons.more, Press::Menu(letter.id)), (&t.icons.eye, Press::Counted(letter.id))] {
-                    // The first one with this meaning belongs to the head, the last mail has it again under its text.
+                    // A draft that is the newest has these under its text instead.
                     if let Some(n) = place(wanted).filter(|n| *n < state.foot.get()) {
                         let area = press[n].0;
                         state.touch.draw(pen, t, n, area, 8.0);
@@ -2198,13 +2185,13 @@ impl Paper {
                 }
                 let (room, people, beside) = room_for_names(t, part, wide);
                 let time = if beside {
-                    pen.text_right(&t.note, &t.grey, &letter.time, corner.left() - 12.0, y + 1.0, 20.0)
+                    pen.text_right(&t.note, &t.grey, &letter.time, corner.left - 12.0, y + 1.0, 20.0)
                 } else {
                     pen.text(&t.note, &t.grey, &letter.time, left, y + 40.0, 20.0, wide - side(wide) - left)
                 };
                 if !letter.files.is_empty() {
                     // It stays beside the time, wherever that is.
-                    let (x, y) = if beside { (corner.left() - 12.0 - time - CLIP, y + 3.0) } else { (left + time + 6.0, y + 42.0) };
+                    let (x, y) = if beside { (corner.left - 12.0 - time - CLIP, y + 3.0) } else { (left + time + 6.0, y + 42.0) };
                     pen.icon(&t.icons.clip, x, y, 16.0, &t.grey);
                 }
                 let (who, color) = signed(t, letter, &t.text);
@@ -2322,11 +2309,8 @@ impl Paper {
             for (n, (area, one)) in press.iter().enumerate().skip(state.foot.get()) {
                 let area = *area;
                 let (name, icon) = (under(one), match one {
-                    Press::Edit(_) => &t.icons.pencil,
                     Press::Discard(_) => &t.icons.trash,
-                    Press::Reply(_) => &t.icons.reply,
-                    Press::ReplyAll(_) => &t.icons.reply_all,
-                    _ => &t.icons.forward,
+                    _ => &t.icons.pencil,
                 });
                 state.touch.draw(pen, t, n, area, area.size.height / 2.0);
                 // On paper the first one is what most people want, and the others stand back.

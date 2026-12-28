@@ -1,6 +1,6 @@
-//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), who waits for an answer (`needs`), the page of a client (`client`), all files (`papers`) or the calls (`calls`). The last
-//! four are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width. A page can have more parts: a list of its own, which lies over the list of
-//! mail, what stays at the foot, and what stands at the right. Needs You, all clients and all files take the room of the list as well, and give it back when a mail is opened.
+//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), who waits for an answer (`needs`), who owes one (`waits`), the page of a client (`client`), all files (`papers`) or the calls (`calls`). The last
+//! five are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width. A page can have more parts: a list of its own, which lies over the list of
+//! mail, what stays at the foot, and what stands at the right. Needs You, Follow Up, all clients and all files take the room of the list as well, and give it back when a mail is opened.
 use std::cell::{Cell, OnceCell, RefCell};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -13,11 +13,12 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use crate::draw::{Pen, rect, themed};
 use crate::forms::Page;
 use crate::keys;
-use crate::{Root, Window, brief, calls, client, needs, panes, papers, reader, subs, week, with_window};
+use crate::{Root, Window, brief, calls, client, needs, panes, papers, reader, subs, waits, week, with_window};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Needs,
+    Waits,
     Client,
     Files,
     Calls,
@@ -217,6 +218,7 @@ fn wanted(w: &Window) -> Option<What> {
     match w.place().folder {
         _ if !w.reader.is_free() => None,
         Folder::Needs => (w.header.typed().trim().is_empty() && needs::has_words()).then_some(What::Needs),
+        Folder::Waits => (w.header.typed().trim().is_empty() && waits::has_words()).then_some(What::Waits),
         Folder::Clients => client::is_wanted().then_some(What::Client),
         Folder::Files => papers::is_wanted().then_some(What::Files),
         Folder::Calls => calls::is_wanted().then_some(What::Calls),
@@ -224,9 +226,9 @@ fn wanted(w: &Window) -> Option<What> {
     }
 }
 
-/// Needs You, all clients and all files have the room of the list as well. Under the calendar and the brief there is none for them.
+/// Needs You, Follow Up, all clients and all files have the room of the list as well. Under the calendar and the brief there is none for them.
 fn is_large(what: What) -> bool {
-    matches!(what, What::Needs | What::Files) || what == What::Client && client::chosen().is_none()
+    matches!(what, What::Needs | What::Waits | What::Files) || what == What::Client && client::chosen().is_none()
 }
 
 /// The page has the room of the list and of the mail now.
@@ -280,7 +282,7 @@ pub fn takes(what: keys::What) -> bool {
     if reader::front().is_some() {
         let mut goes_back = false;
         // The way back from a mail leads to the page that it was opened from.
-        with_window(|w| if what == Key::Back && matches!(w.place().folder, Folder::Clients | Folder::Files | Folder::Needs) && w.window.isKeyWindow() && w.reader.opened().is_some() {
+        with_window(|w| if what == Key::Back && matches!(w.place().folder, Folder::Clients | Folder::Files | Folder::Needs | Folder::Waits) && w.window.isKeyWindow() && w.reader.opened().is_some() {
             w.reader.close(None);
             goes_back = true;
         });
@@ -340,8 +342,12 @@ pub fn settle() {
         if folder != Folder::Needs {
             needs::leave();
         }
+        if folder != Folder::Waits {
+            waits::keep();
+        }
         match folder {
             Folder::Needs => needs::want(),
+            Folder::Waits => waits::want(),
             Folder::Clients => client::want(),
             Folder::Files => papers::want(),
             Folder::Calls => calls::want(),
@@ -393,7 +399,7 @@ pub fn settle() {
         }
         if let Some(stead) = stead {
             NOW.set(Some((what, stead)));
-            if is_other || what == What::Needs { page().inspect(|page| page.arrive(lay)); } else { lay() }
+            if is_other || matches!(what, What::Needs | What::Waits) { page().inspect(|page| page.arrive(lay)); } else { lay() }
         }
     }
     with_window(|w| {
@@ -471,8 +477,10 @@ fn lay() {
     }
     let (wide, at) = (panes::seen(scroll).width, page.visibleRect().origin.y);
     stead.ivars().wide.set(stead.bounds().size.width);
-    if what == What::Calls {
-        calls::before();
+    match what {
+        What::Calls => calls::before(),
+        What::Waits => waits::before(),
+        _ => {}
     }
     page.clear();
     page.setFrameSize(NSSize::new(wide, 10.0));
@@ -492,6 +500,7 @@ fn lay() {
                 page.setNeedsDisplay(true);
             }
         }
+        What::Waits => waits::fill(page),
         What::Client => {
             OF.set(client::chosen());
             client::fill(page);
@@ -517,8 +526,10 @@ fn lay() {
         page.setNeedsDisplay(true);
     }
     page.scrollPoint(NSPoint::new(0.0, at));
-    if what == What::Needs {
-        needs::after(page);
+    match what {
+        What::Needs => needs::after(page),
+        What::Waits => waits::after(page),
+        _ => {}
     }
     page.setNeedsDisplay(true);
 }

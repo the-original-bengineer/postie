@@ -489,7 +489,7 @@ const STEPS: [Step; 201] = [
     ("taken back", || _ = unsafe { app().sendAction_to_from(sel!(undo:), None, None) }, Gmail(|before, now| have(now, "TRASH") < have(before, "TRASH")), Nothing),
     // Opening a mail marks it as read a moment later, so the button waits for that.
     ("a read mail is open", || click(0, Held::empty()), Here(|| unread() == Some(false)), Nothing),
-    ("unread in the toolbar", || press("Mark as Read or Unread"), Gmail(|before, now| have(now, "UNREAD") > have(before, "UNREAD") && there(unread) == Some(true)), Main),
+    ("unread with its key", || keys::run(What::Deed(Deed::Read)), Gmail(|before, now| have(now, "UNREAD") > have(before, "UNREAD") && there(unread) == Some(true)), Main),
     ("reply in the toolbar", || { click(4, Held::empty()); press("Reply"); }, Here(other), Nothing),
     ("words in the reply", || typed("Thank you, this is the tour."), Here(other), Front),
     ("send and think again", || press("Send"), Here(|| !other() && undo().is_some()), Main),

@@ -8,7 +8,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{calls, card, claude, client, hover, mates, missed, needs, papers, plan, planner, quick, recorder, start, stead, week};
+use crate::{calls, card, claude, client, hover, mates, missed, needs, papers, plan, planner, quick, recorder, start, stead, waits, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -174,6 +174,9 @@ pub fn steps() -> Vec<Step> {
         ("what can leave the inbox", || { theme("light"); stead::choose("By time"); stead::clear_out(); }, Late(|| stead::is(stead::What::Needs) && needs::is_looking()), Main),
         ("a batch that is open", || stead::choose("Invitations"), Here(needs::is_looking), Main),
         ("the same page in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("follow up", || { theme("light"); needs::look_through(false); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Waits })); }, Late(|| stead::is(stead::What::Waits)), Main),
+        ("a nudge that is open", || waits::pretend(""), Here(|| stead::is(stead::What::Waits)), Main),
+        ("the same nudge in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("all clients", || { theme("light"); needs::look_through(false); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Clients })); }, Late(|| stead::is(stead::What::Client) && client::told() > 2), Main),
         ("all clients as cards", || client::show_as(1), Late(|| stead::is(stead::What::Client) && client::chosen().is_none()), Main),
         ("all clients in a list", || client::show_as(2), Late(|| stead::is(stead::What::Client) && client::chosen().is_none()), Main),

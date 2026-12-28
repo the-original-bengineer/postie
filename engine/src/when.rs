@@ -61,6 +61,18 @@ pub fn in_list(time: u32, now: u32) -> String {
     }
 }
 
+/// The same under a heading that says "Today" or "Yesterday": "11:58" on both, "Monday" in the last days, and the date before.
+pub fn under_day(time: u32, now: u32) -> String {
+    let t = local(time);
+    if time >= midnight(now, 1) {
+        clock(t.tm_hour, t.tm_min, HOW.load(Relaxed))
+    } else if time >= midnight(now, 6) {
+        DAYS[t.tm_wday as usize].into()
+    } else {
+        in_list(time, now)
+    }
+}
+
 /// "3 Mar", or "Mar 3" for whoever writes dates like that.
 pub fn short(time: u32) -> String {
     let t = local(time);
@@ -228,6 +240,14 @@ mod tests {
             assert!(all[2].2 > midnight(now, -2) && all[2].2 < midnight(now, -9), "day {day}");
             assert_eq!(choices(midnight(now, 0) + 19 * 3600, [1080, 540, 545], 1).len(), 2);
         }
+    }
+
+    #[test]
+    fn says_less_under_a_day() {
+        let now = midnight(1_797_897_600, 0) + 12 * 3600;
+        let at = |ago| under_day(midnight(now, ago) + 9 * 3600, now);
+        assert_eq!([at(0), at(1), at(2), at(6)], ["09:00", "09:00", "Sunday", "Wednesday"]);
+        assert_eq!(at(7), in_list(midnight(now, 7) + 9 * 3600, now));
     }
 
     #[test]

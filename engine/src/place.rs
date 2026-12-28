@@ -68,7 +68,10 @@ impl Folder {
     }
 
     /// The ones that gather the mail of all accounts, under "All Inboxes". Edison has them under the last account. Unread is no line of its own (28 December 2026): a key and the menu lead there.
-    pub const GATHERED: [Self; 10] = [Self::Needs, Self::Waits, Self::Clients, Self::Calls, Self::Files, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
+    pub const GATHERED: [Self; 10] = [Self::Needs, Self::Waits, Self::Calls, Self::Clients, Self::Files, Self::Drafts, Self::Sent, Self::Subscriptions, Self::Spam, Self::Trash];
+
+    /// The headings over those, each with the first one under it and the first one after that. The ones before stand right under "All Inboxes".
+    pub const GROUPS: [(&str, usize, usize); 2] = [("Work", 2, 5), ("Mailboxes", 5, Self::GATHERED.len())];
 
     /// What a person may write after `in:`.
     pub fn named(name: &str) -> Option<Self> {
@@ -111,6 +114,37 @@ pub fn first(rows: &mut [Row], risen: impl Fn(u32) -> bool) {
     }
 }
 
+/// The day that a row of the list came, over the first row of each. Under a day of its own the clock says more than the date does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Day {
+    Pinned,
+    Today,
+    Yesterday,
+    Earlier,
+}
+
+impl Day {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pinned => "Pinned",
+            Self::Today => "Today",
+            Self::Yesterday => "Yesterday",
+            Self::Earlier => "Earlier",
+        }
+    }
+}
+
+/// Where each day begins in a list that `first` has put in order. What is back after it was put off belongs to today, however old it is.
+/// `midnights` are the beginnings of today and of yesterday. A list of one day needs no heading.
+pub fn days(rows: &[Row], date: impl Fn(u32) -> u32, risen: impl Fn(u32) -> bool, midnights: [u32; 2]) -> Vec<(usize, Day)> {
+    let pinned = rows.iter().take_while(|row| row.flags & PINNED != 0).count();
+    let back = pinned + rows[pinned..].iter().take_while(|row| row.flags & BACK != 0 || risen(row.thread)).count();
+    let [today, yesterday] = midnights.map(|since| back + rows[back..].partition_point(|row| date(row.mail) >= since));
+    let all = [(0, pinned, Day::Pinned), (pinned, today, Day::Today), (today, yesterday, Day::Yesterday), (yesterday, rows.len(), Day::Earlier)];
+    let days: Vec<_> = all.into_iter().filter(|(from, till, _)| from < till).map(|(from, _, day)| (from, day)).collect();
+    if days.len() > 1 { days } else { vec![] }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +155,16 @@ mod tests {
         let mut rows = vec![row(1, 0), row(2, BACK), row(3, 0), row(4, PINNED), row(5, 0)];
         first(&mut rows, |thread| thread == 5);
         assert_eq!(rows.iter().map(|row| row.mail).collect::<Vec<_>>(), [4, 2, 5, 1, 3]);
+    }
+
+    #[test]
+    fn parts_a_list_by_day() {
+        let row = |mail, flags| Row { mail, count: 1, flags, thread: mail };
+        // The number of a mail is when it came. Today began at 100, and yesterday at 50.
+        let days = |rows: &[Row]| days(rows, |mail| mail, |thread| thread == 7, [100, 50]);
+        assert_eq!(days(&[row(3, PINNED), row(20, BACK), row(7, 0), row(120, 0), row(100, 0), row(99, 0), row(49, 0), row(2, 0)]), [(0, Day::Pinned), (1, Day::Today), (5, Day::Yesterday), (6, Day::Earlier)]);
+        assert_eq!(days(&[row(130, 0), row(40, 0)]), [(0, Day::Today), (1, Day::Earlier)]);
+        assert_eq!((days(&[row(130, 0), row(120, 0)]), days(&[])), (vec![], vec![]));
     }
 
     #[test]

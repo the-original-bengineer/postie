@@ -32,7 +32,7 @@ use engine::rhythm::Silence;
 use engine::invite::{self, Guest, Invite, Said, Wants};
 use engine::pace::{self, Pace};
 use engine::people::{People, addresses, groups};
-use engine::place::{Folder, first as put_first};
+use engine::place::{Day, Folder, days, first as put_first};
 use engine::query::{self, Context, Hits, Sure, search};
 use engine::firms::{self, Clients, Firm, Talks};
 use engine::store::{Account, Head, PATIENCE, Store};
@@ -131,6 +131,8 @@ pub struct Found {
     pub marks: Vec<String>,
     /// From this row on the mails do not have the words that were typed, but what they mean, and this is how they were understood.
     pub alike: Option<(usize, String)>,
+    /// The first row of each day. Empty where the list is no list of days, as in a search.
+    pub days: Vec<(usize, Day)>,
     /// How long the engine took, in milliseconds.
     pub took: f64,
 }
@@ -428,7 +430,10 @@ impl Mails {
         std::fs::create_dir_all(&dir)?;
         let store = Store::open(&dir.join("mail.db"))?;
         let accounts = store.accounts()?;
-        let kept = first::read(&dir.join(FIRST)).map(|(rows, unread)| (Found { heights: heights(&rows), rows: rows.into(), ..Found::default() }, unread));
+        let kept = first::read(&dir.join(FIRST)).map(|(rows, unread)| {
+            let days = days(&rows, |mail| store.mail(mail).map_or(0, |mail| mail.date), |_| false, midnights());
+            (Found { heights: heights(&rows).parted(days.iter().map(|day| day.0)), rows: rows.into(), days, ..Found::default() }, unread)
+        });
         let (ask, asked) = channel();
         let (answer, answers) = channel();
         ask.send(Ask::List { number: 0, place: first, text: String::new() })?;
@@ -1371,6 +1376,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
     let (mut shown, mut counted) = (Arc::<Vec<Row>>::default(), Unread::default());
     let mut top = vec![];
     let mut watched = None;
+    // The day that the list was made on.
+    let mut made = 0;
     let mut needed = Needs::default();
     let mut clients = Clients::default();
     let mut promised = Promises::default();
@@ -1582,7 +1589,9 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
         }
         let refresh = stale && refreshed.elapsed() >= PAUSE;
         let today = when::midnight(when::now(), 0);
+        list |= made != today;
         if list || refresh || is_left {
+            made = today;
             let since = Instant::now();
             // What is here with its text is judged here. Of the others the service knows more.
             let mut trouble = None;
@@ -1626,6 +1635,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
             if text.is_empty() && !matches!(place.folder, Folder::Trash | Folder::Spam | Folder::Drafts | Folder::Needs | Folder::Waits) {
                 put_first(&mut rows, |thread| risen.contains(&thread));
             }
+            let by_day = text.is_empty() && !matches!(place.folder, Folder::Needs | Folder::Waits | Folder::Clients | Folder::Calls | Folder::Files);
+            let days = if by_day { days(&rows, |mail| index.date(mail), |thread| risen.contains(&thread), midnights()) } else { vec![] };
             let rows = Arc::new(rows);
             if place == START && text.is_empty() {
                 top = rows[..rows.len().min(100)].to_vec();
@@ -1639,8 +1650,8 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
             if !is_early && (owed || rows != shown) {
                 (owed, grown) = (false, Instant::now());
                 shown = rows.clone();
-                let heights = heights(&rows).parted(alike.as_ref().map(|(from, _)| *from));
-                answer.send(Answer::List(Found { number, place, rows, heights, marks, alike, took: since.elapsed().as_secs_f64() * 1000.0 }))?;
+                let heights = heights(&rows).parted(alike.iter().map(|(from, _)| *from).chain(days.iter().map(|day| day.0)));
+                answer.send(Answer::List(Found { number, place, rows, heights, marks, alike, days, took: since.elapsed().as_secs_f64() * 1000.0 }))?;
             }
         }
         // The list is in the window while the numbers are worked out.
@@ -1745,6 +1756,12 @@ fn count_senders(dir: &Path, left: Vec<(String, u16, u32)>, trusted: Vec<String>
 /// How high the rows of the look of now are.
 pub fn sizes() -> &'static Sizes {
     if settings::is_paper() { &PLAIN } else { &LINED }
+}
+
+/// When today and yesterday began.
+fn midnights() -> [u32; 2] {
+    let now = when::now();
+    [when::midnight(now, 0), when::midnight(now, 1)]
 }
 
 fn heights(rows: &[Row]) -> Heights {

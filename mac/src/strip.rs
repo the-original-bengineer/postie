@@ -359,22 +359,26 @@ pub struct StripState {
     words: Retained<Words>,
     /// Holds all of this. Glass that lies side by side is painted in one go and looks the same.
     ground: Retained<Ground>,
-    /// The one for the sidebar, those of the list, and those of the mail.
+    /// The one for the sidebar.
     side: Cup,
     pill: Retained<Pill>,
-    /// The way to the brief, before the search field, and the weather while the brief is there.
-    brief: Cup,
+    /// A new mail and the way to the brief, before the search field, and the weather while the brief is there.
+    write: Cup,
     weather: Cup,
     /// There is a word about the weather.
     has_weather: Cell<bool>,
     /// Leads from a mail that lies over the list to the list.
     back: Cup,
-    list: Cup,
-    mail: Vec<Cup>,
+    /// The two panels, at the edge where they open.
+    beside: Cup,
+    /// All that can be done with a mail, while there is one.
+    mail: Cup,
+    has_mail: Cell<bool>,
+    /// In a narrow window only what is needed most of all stands there. The menu has the rest.
+    few: Cell<bool>,
     search: Retained<Search>,
     field: Cup,
-    /// Each with whether it needs an open mail.
-    buttons: Vec<(bool, Retained<Button>)>,
+    buttons: Vec<Retained<Button>>,
     /// Goes on with the line between the list and the mail.
     line: Retained<CALayer>,
     /// Holds the glass, where there is any, and what of it moves right now.
@@ -434,7 +438,7 @@ define_class!(
             let main = *note.name() == *unsafe { NSWindowDidBecomeMainNotification };
             // Glass that is let through itself is no glass any more, so only what lies on it gets fainter.
             let (state, much) = (self.ivars(), if main { 1.0 } else { 0.5 });
-            state.buttons.iter().map(|(_, button)| &***button as &NSView).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setAlphaValue(much));
+            state.buttons.iter().map(|button| &***button as &NSView).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setAlphaValue(much));
             // By now macOS has made everything that belongs to its title bar.
             self.place();
         }
@@ -454,7 +458,7 @@ fn is_ours(view: &NSView) -> bool {
     false
 }
 
-fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick)], all: &mut Vec<(bool, Retained<Button>)>) -> Retained<Pill> {
+fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick)], all: &mut Vec<Retained<Button>>) -> Retained<Pill> {
     // A capsule with one button is round.
     let each = if buttons.len() == 1 { HIGH } else { EACH };
     // SAFETY: the usual way to make a view.
@@ -468,10 +472,8 @@ fn pill(mtm: MainThreadMarker, header: &Weak<Header>, buttons: &[(&str, Do, Pick
                 header.run(does);
             }
         });
-        let needs = !matches!(does, Do::Sidebar | Do::Compose | Do::Refresh | Do::Back | Do::Claude | Do::Day | Do::Brief | Do::Weather);
-        button.is_off(needs);
         pill.addSubview(&button);
-        all.push((needs, button));
+        all.push(button);
     }
     pill
 }
@@ -487,15 +489,19 @@ impl Strip {
         let mut buttons = vec![];
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let own = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
-        let brief = pill(&[(BRIEF, Do::Brief, |i| &i.sun)]);
+        let write = pill(&[("New Message", Do::Compose, |i| &i.compose), (BRIEF, Do::Brief, |i| &i.sun)]);
         let weather = pill(&[(WEATHER, Do::Weather, |i| &i.sun)]);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
-        let list = pill(&[("Refresh", Do::Refresh, |i| &i.refresh), ("Compose", Do::Compose, |i| &i.compose), (DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
-        let mail = vec![
-            pill(&[("Archive", Do::Deed(Deed::Archive), |i| &i.archive), ("Mark as Read or Unread", Do::Deed(Deed::Read), |i| &i.unread), ("Trash", Do::Deed(Deed::Trash), |i| &i.trash)]),
-            pill(&[("Reply", Do::Deed(Deed::Reply), |i| &i.reply), ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all), ("Forward", Do::Deed(Deed::Forward), |i| &i.forward)]),
-            pill(&[("More", Do::More, |i| &i.more), ("Open in New Window", Do::Deed(Deed::Popout), |i| &i.popout)]),
-        ];
+        let beside = pill(&[(DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
+        // What is done less often is in the menu, so that everything here can be told apart at a glance.
+        let mail = pill(&[
+            ("Reply", Do::Deed(Deed::Reply), |i| &i.reply),
+            ("Reply All", Do::Deed(Deed::ReplyAll), |i| &i.reply_all),
+            ("Forward", Do::Deed(Deed::Forward), |i| &i.forward),
+            ("Archive", Do::Deed(Deed::Archive), |i| &i.archive),
+            ("Trash", Do::Deed(Deed::Trash), |i| &i.trash),
+            ("More", Do::More, |i| &i.more),
+        ]);
         // SAFETY: the usual way to make a view, three times.
         let (words, search): (Retained<Words>, Retained<Search>) = unsafe {
             (
@@ -510,7 +516,7 @@ impl Strip {
         ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
         let cup = |view: &Pill| Cup::new(view);
         let state = StripState {
-            split: split.clone(), words, ground, side: cup(&own), brief: cup(&brief), weather: cup(&weather), has_weather: Cell::new(false), back: cup(&back), list: cup(&list), mail: mail.iter().map(|pill| cup(pill)).collect(),
+            split: split.clone(), words, ground, side: cup(&own), write: cup(&write), weather: cup(&weather), has_weather: Cell::new(false), back: cup(&back), beside: cup(&beside), mail: cup(&mail), has_mail: Cell::new(false), few: Cell::new(false),
             field: Cup::new(&search), search, pill: own, buttons, line, whole: OnceCell::new(), flow: RefCell::default(), link: RefCell::default(), night: Cell::new(None), away: RefCell::default(),
         };
         // SAFETY: as above.
@@ -522,7 +528,7 @@ impl Strip {
         state.words.setWantsLayer(true);
         state.search.setWantsLayer(true);
         state.ground.addSubview(&state.words);
-        [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).chain([&state.field]).for_each(|cup| state.ground.addSubview(cup.outer()));
+        [&state.side, &state.write, &state.weather, &state.back, &state.beside, &state.mail, &state.field].into_iter().for_each(|cup| state.ground.addSubview(cup.outer()));
         if glass::is_there() {
             let whole = NSGlassEffectContainerView::initWithFrame(NSGlassEffectContainerView::alloc(mtm), this.bounds());
             whole.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
@@ -562,9 +568,9 @@ impl Strip {
     }
 
     /// All that can move aside when the search field grows.
-    fn cups(&self) -> Vec<&Cup> {
+    fn cups(&self) -> [&Cup; 5] {
         let state = self.ivars();
-        [&state.field, &state.brief, &state.list, &state.weather].into_iter().chain(&state.mail).collect()
+        [&state.field, &state.write, &state.beside, &state.weather, &state.mail]
     }
 
     /// Lets everything flow to where `change` puts it, from where it is now.
@@ -660,14 +666,13 @@ impl Strip {
         let Some(mut list) = there.get(1).map(|list| list.frame().origin.x) else { return };
         // The button for the sidebar stays there, also when that is gone.
         let begins = FIRST + HIGH;
-        let (mut over, wide_list) = (false, state.list.wide());
+        let mut over = false;
         // Since macOS 26 the sidebar floats over what stands beside it, so where that begins says nothing about whether the sidebar is there.
         let mut side = 0.0;
         crate::with_window(|w| side = w.panes.side_edge());
         self.bare(list.max(side) > begins);
         self.tone();
         crate::with_window(|w| over = panes::kind() == panes::Kind::Off && w.reader.opened().is_some() && !crate::week::is_shown());
-        // Where the mail stands under the list or over it, its buttons follow those of the list.
         let calendar = crate::week::is_shown();
         self.button(DAY).inspect(|button| {
             button.is_off(calendar);
@@ -681,7 +686,7 @@ impl Strip {
         }
         self.button(BRIEF).inspect(|button| button.is_on(brief));
         let beside = panes::kind() == panes::Kind::Right && !calendar && !brief && !crate::stead::is_wide();
-        let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
+        let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
         let put = |cup: &Cup, x: f64| cup.outer().setFrameOrigin(NSPoint::new((x - edge()).round(), (y - edge()).round()));
@@ -691,44 +696,38 @@ impl Strip {
         }
         state.words.setHidden(brief);
         state.weather.hide(!brief || !state.has_weather.get());
-        // It goes over all panes, also over the one at the right edge, which begins under it like the others.
-        let right = size.width - 8.0;
+        // They go over all panes, also over the one at the right edge, which begins under them like the others.
+        let of_beside = size.width - 8.0 - state.beside.wide();
+        put(&state.beside, of_beside);
+        let right = of_beside - 8.0;
+        // A new mail and the way to the brief stand before the search field, wherever that is.
+        let before = state.write.wide() + 8.0;
+        let active = state.search.ivars().active.get();
         if brief {
             // The sky has the whole page, so everything moves to the right and lets it be seen.
-            let field = if state.search.ivars().active.get() { WIDE.min(right - list.max(begins) - state.list.wide() - HIGH - 32.0).max(FIELD * 0.8) } else { HIGH };
+            let field = if active { WIDE.min(right - list.max(begins) - before - 24.0).max(FIELD * 0.8) } else { HIGH };
             self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
-            let of_brief = right - field - 8.0 - HIGH;
-            put(&state.brief, of_brief);
-            let of_list = of_brief - 8.0 - state.list.wide();
-            put(&state.list, of_list);
-            let of_weather = of_list - 8.0 - state.weather.wide();
+            put(&state.write, right - field - before);
+            let of_weather = right - field - before - 8.0 - state.weather.wide();
             put(&state.weather, of_weather);
             if of_weather < list.max(begins) + 8.0 {
                 state.weather.hide(true);
             }
             state.back.hide(true);
-            state.mail.iter().for_each(|cup| cup.hide(true));
+            state.mail.hide(true);
             state.line.setHidden(true);
             return;
         }
-        let of_list = mail - 9.0 - state.list.wide();
-        put(&state.list, of_list);
         let first = list.max(begins) + 12.0;
         state.back.hide(!over);
         put(&state.back, first);
-        let words = if over { first + HIGH + 12.0 } else { first };
-        state.words.setFrame(rect(words, y, (of_list - 8.0 - words).max(0.0), HIGH));
-        let mut x = mail + 8.0;
-        let mut ends = vec![];
-        for cup in &state.mail {
-            put(cup, x);
-            x += cup.wide() + 7.0;
-            ends.push(x);
-        }
-        // The way to the brief stands before the search field, wherever that is.
-        let before = HIGH + 8.0;
-        let room = right - x - before;
-        let field = if state.search.ivars().active.get() {
+        // The search field gives way first, and then some of the buttons.
+        self.few(right - before - HIGH < mail + 16.0 + EACH * 6.0);
+        put(&state.mail, mail + 8.0);
+        let shows = state.has_mail.get() && !calendar && !crate::stead::is_wide();
+        let end = if shows { mail + 8.0 + state.mail.wide() + 8.0 } else { mail + 8.0 };
+        let room = right - end - before;
+        let field = if active {
             WIDE.min(right - mail - 8.0 - before)
         } else if room >= LEAST {
             room.min(FIELD)
@@ -736,9 +735,14 @@ impl Strip {
             HIGH
         };
         self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
-        put(&state.brief, right - field - before);
+        let of_write = right - field - before;
+        put(&state.write, of_write);
         // Whoever types in a narrow window sees the words, not the buttons.
-        state.mail.iter().zip(ends).for_each(|(cup, end)| cup.hide(calendar || crate::stead::is_wide() || end > right - field - before + 1.0));
+        state.mail.hide(!shows || end > of_write + 1.0);
+        // Without the buttons of a mail the name may go on up to the next ones.
+        let words = if over { first + HIGH + 12.0 } else { first };
+        let ends = if beside || !state.mail.outer().isHidden() { mail - 8.0 } else { of_write - 12.0 };
+        state.words.setFrame(rect(words, y, (ends - words).max(0.0), HIGH));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));
@@ -773,6 +777,24 @@ impl Strip {
             view.setHidden(true);
             away.borrow_mut().push(view);
         }
+    }
+
+    /// Shows all that can be done with a mail, or the first of each kind and the menu.
+    fn few(&self, few: bool) {
+        let state = self.ivars();
+        if state.few.replace(few) == few {
+            return;
+        }
+        let mut x = edge();
+        for (n, button) in state.mail.view.subviews().to_vec().iter().enumerate() {
+            let stays = !few || [0, 3, 5].contains(&n);
+            button.setHidden(!stays);
+            button.setFrameOrigin(NSPoint::new(x, edge()));
+            x += if stays { EACH } else { 0.0 };
+        }
+        let at = state.mail.outer().frame().origin;
+        state.mail.set(rect(at.x, at.y, x + edge(), HIGH + 2.0 * edge()));
+        state.mail.view.setNeedsDisplay(true);
     }
 
     fn search(&self, area: NSRect) {
@@ -831,7 +853,7 @@ impl Strip {
             return;
         }
         own(&state.side, night && !bare);
-        [&state.brief, &state.weather, &state.back, &state.list, &state.field].into_iter().chain(&state.mail).for_each(|cup| own(cup, night));
+        [&state.write, &state.weather, &state.back, &state.beside, &state.mail, &state.field].into_iter().for_each(|cup| own(cup, night));
         state.pill.setAppearance(look(night && !bare).as_deref());
         state.search.ivars().night.set(night);
         state.search.setNeedsDisplay(true);
@@ -865,13 +887,15 @@ impl Strip {
         self.setAppearance(NSAppearance::appearanceNamed(unsafe { if is_dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
         state.night.set(None);
         self.tone();
-        let pills = [&state.side, &state.brief, &state.weather, &state.back, &state.list].into_iter().chain(&state.mail).map(|cup| &*cup.view);
-        let buttons = state.buttons.iter().map(|(_, button)| &***button as &NSView);
+        let pills = [&state.side, &state.write, &state.weather, &state.back, &state.beside, &state.mail].into_iter().map(|cup| &*cup.view);
+        let buttons = state.buttons.iter().map(|button| &***button as &NSView);
         pills.chain(buttons).chain([&*state.words as &NSView, &state.search]).for_each(|view| view.setNeedsDisplay(true));
     }
 
+    /// What works on a mail is only there while one is open.
     pub fn opened(&self, open: bool) {
-        self.ivars().buttons.iter().filter(|(needs, _)| *needs).for_each(|(_, button)| button.is_off(!open));
+        self.ivars().has_mail.set(open);
+        self.place();
     }
 
     pub fn name(&self, title: &str) {
@@ -957,6 +981,6 @@ impl Strip {
     }
 
     pub fn button(&self, name: &str) -> Option<Retained<Button>> {
-        self.ivars().buttons.iter().map(|(_, button)| button).find(|button| button.toolTip().is_some_and(|hint| hint.to_string() == name)).cloned()
+        self.ivars().buttons.iter().find(|button| button.toolTip().is_some_and(|hint| hint.to_string() == name)).cloned()
     }
 }

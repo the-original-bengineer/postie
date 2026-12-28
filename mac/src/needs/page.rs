@@ -225,17 +225,20 @@ pub fn fill(page: &Page, of: &Whole, is_beside: bool) {
     let room = (page.frame().size.width - 2.0 * SIDE).max(200.0);
     let y = head(&form, of, room);
     let y = unread(&form, of, SIDE, y, room);
-    let y = if of.items.is_empty() { clear(&form, y, room) } else if of.view == View::Time { by_time(&form, of, y, room) } else { by_pace(&form, of, y, room) };
+    let y = if of.items.is_empty() { clear(&form, y, room, CLEAR) } else if of.view == View::Time { by_time(&form, of, y, room) } else { by_pace(&form, of, y, room) };
     page.end(y + SIDE);
 }
 
-fn clear(form: &Form, y: f64, room: f64) -> f64 {
+const CLEAR: [&str; 2] = ["Today is clear", "Nobody waits for an answer from you."];
+
+/// Nothing is left on a page like this one.
+pub fn clear(form: &Form, y: f64, room: f64, says: [&str; 2]) -> f64 {
     form.page.part("clear");
     form.paint(rect(SIDE + room / 2.0 - 24.0, y + 60.0, 48.0, 48.0), |pen, t, area| {
         pen.disc(area, &Stand::Good.ground(t));
         pen.icon(&t.icons.check, area.origin.x + 13.0, area.origin.y + 13.0, 22.0, &Stand::Good.ink(t));
     });
-    for (words, top, high, is_head) in [("Today is clear", 122.0, 26.0, true), ("Nobody waits for an answer from you.", 150.0, 20.0, false)] {
+    for (words, top, high, is_head) in [(says[0], 122.0, 26.0, true), (says[1], 150.0, 20.0, false)] {
         let wide = width(if is_head { |l| &l.title } else { |l| &l.said }, words) + 2.0;
         line(form, if is_head { |l| &l.title } else { |l| &l.said }, if is_head { Ink::Dark } else { Ink::Grey }, words, rect(SIDE + (room - wide) / 2.0, y + top, wide, high));
     }
@@ -346,7 +349,7 @@ fn more(form: &Form, of: &Whole, x: f64, y: f64, room: f64) -> f64 {
     y + 32.0
 }
 
-fn section(form: &Form, title: &str, about: &str, x: f64, y: f64, room: f64) {
+pub fn section(form: &Form, title: &str, about: &str, x: f64, y: f64, room: f64) {
     let used = line(form, |l| &l.strong, Ink::Dark, title, rect(x, y, room, 24.0));
     line(form, |l| &l.plain, Ink::Grey, about, rect(x + used + 11.0, y + 0.5, room - used - 11.0, 24.0));
 }
@@ -539,7 +542,7 @@ fn letter(form: Option<&Form>, item: &Item, opened: &Opened, x: f64, y: f64, roo
 }
 
 /// So high is the sheet to write on, as long as what is written there.
-fn sheet(words: &str, room: f64) -> f64 {
+pub fn sheet_high(words: &str, room: f64) -> f64 {
     let lines: usize = looks(|l| words.split('\n').map(|part| Pen::lines(&l.body, part, room - 34.0).max(1)).sum());
     (lines as f64 * 23.0 + 46.0).clamp(150.0, 340.0)
 }
@@ -573,7 +576,7 @@ fn answer(form: Option<&Form>, item: &Item, opened: &Opened, x: f64, y: f64, roo
     let times: Vec<String> = opened.times.iter().map(|one| slot(one.0)).collect();
     let ways: Vec<String> = if item.told.draft.is_some() { vec![] } else { item.note.ways.iter().map(|way| way.0.clone()).collect() };
     let ((ways_at, ways_high), (times_at, times_high)) = (flow(&ways, inner), flow(&times, inner));
-    let high = sheet(&opened.text, inner);
+    let high = sheet_high(&opened.text, inner);
     let (sends, nothing, late) = (capsule_wide("Send", 22.0, Some(|i| &i.sent)), capsule_wide("Nothing to do", 14.0, None), capsule_wide("Later", 14.0, None));
     let elsewhere = "Open in a window";
     // Where the way out has no room among the buttons it stands under the sheet.
@@ -683,7 +686,7 @@ pub fn right(page: &Page, of: &Whole) {
     let room = (page.frame().size.width - 2.0 * SIDE).max(200.0);
     let y = unread(&form, of, SIDE, 22.0, room);
     let open = of.opened.as_ref().and_then(|opened| Some((opened, of.items.iter().find(|one| one.told.mail == opened.mail)?)));
-    let Some((opened, item)) = open else { return page.end(clear(&form, y, room)) };
+    let Some((opened, item)) = open else { return page.end(clear(&form, y, room, CLEAR)) };
     let (told, gap) = (&item.told, 34.0);
     let is_beside = room >= BESIDE;
     let wide = if is_beside { ((room - gap) * 0.49).round() } else { room };
