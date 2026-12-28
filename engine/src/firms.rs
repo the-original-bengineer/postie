@@ -5,7 +5,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::doubt::is_public;
 use crate::guard::owned;
-use crate::index::{INBOX, Index, Row};
+use crate::index::{DRAFT, GONE, INBOX, Index, LIST, Row, SPAM, TRASH};
 use crate::people::{Person, addresses, closeness, is_machine};
 use crate::place::Folder;
 use crate::rhythm::{self, Silence};
@@ -90,7 +90,15 @@ pub struct Clients {
     /// On which days somebody wrote from each place, and up to which mail that is known.
     days: HashMap<String, BTreeSet<u32>>,
     read: u32,
+    /// For which mails, clients and day the last weeks were counted, and how it went.
+    talked: Option<((usize, usize, u32), Arc<Talks>)>,
 }
+
+/// How many mails went either way with each place, in as many pieces of the last weeks, the oldest first.
+pub type Talks = HashMap<String, [u16; PIECES]>;
+pub const PIECES: usize = 36;
+/// So many days are in all of them.
+pub const TALKED: u32 = 84;
 
 /// So far back it matters on which days somebody wrote.
 const HEARD: u32 = 400 * 86_400;
@@ -100,7 +108,34 @@ fn day(time: u32) -> u32 {
     (i64::from(time) + i64::from(when::offset(time))).div_euclid(86_400) as u32
 }
 
+/// In which of the pieces this moment lies.
+pub fn piece(time: u32, now: u32) -> Option<usize> {
+    let ago = day(now).checked_sub(day(time)).filter(|ago| *ago < TALKED)?;
+    Some(((TALKED - 1 - ago) as usize * PIECES) / TALKED as usize)
+}
+
 impl Clients {
+    /// How much was written with each client in the last weeks, by both sides.
+    pub fn talks(&mut self, store: &Store, index: &Index, now: u32) -> Result<Arc<Talks>> {
+        let all = self.all(store, index, now)?;
+        let of = (index.len(), all.len(), day(now));
+        if let Some((_, talks)) = self.talked.as_ref().filter(|(then, _)| *then == of) {
+            return Ok(talks.clone());
+        }
+        let mut talks: Talks = all.iter().map(|firm| (firm.place.clone(), [0; PIECES])).collect();
+        for mail in (0..index.len() as u32).filter(|mail| index.flags(*mail) & (DRAFT | GONE | TRASH | SPAM | LIST) == 0) {
+            let Some(piece) = piece(index.date(mail), now) else { continue };
+            for place in self.with(store, mail)? {
+                if let Some(talks) = talks.get_mut(place) {
+                    talks[piece] = talks[piece].saturating_add(1);
+                }
+            }
+        }
+        let talks = Arc::new(talks);
+        self.talked = Some((of, talks.clone()));
+        Ok(talks)
+    }
+
     /// The clients who have not written for much longer than they usually do, the closest first.
     pub fn quiet(&mut self, store: &Store, index: &Index, now: u32) -> Result<Vec<(Firm, Silence)>> {
         let all = self.all(store, index, now)?;
@@ -181,6 +216,16 @@ mod tests {
         let all = firms(&people, &["ana@studionorte.example".into(), "ana@gmail.com".into()], &["hidden.example".into()], 1_000 * DAY);
         assert_eq!(all.iter().map(|firm| &*firm.place).collect::<Vec<_>>(), ["casaoliva.example", "chenandmoss.example"]);
         assert_eq!((all[1].sent, all[1].received, all[1].last, all[1].people.len(), &*all[1].people[0].address), (10, 16, 999 * DAY, 2, "laura@chenandmoss.example"));
+    }
+
+    #[test]
+    fn puts_a_day_in_its_piece() {
+        let now = 20_000 * DAY + DAY / 2;
+        let of = |ago: u32| piece(now - ago * DAY, now);
+        assert_eq!([of(0), of(1), of(82), of(83), of(84)], [Some(35), Some(35), Some(0), Some(0), None]);
+        assert!((0..83).all(|ago| of(ago) >= of(ago + 1)));
+        // The clock of the sender can be ahead of ours.
+        assert_eq!(piece(now + 3 * DAY, now), None);
     }
 
     #[test]

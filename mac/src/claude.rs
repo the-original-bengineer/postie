@@ -307,15 +307,6 @@ pub fn learn() {
     });
 }
 
-/// Opens the panel and asks this, because the person has pressed a button that says so. Where nobody is let at the mail yet, the panel says how that is done.
-pub fn ask_about(words: String) {
-    crate::bring();
-    if !is_open() {
-        toggle();
-    }
-    with_panel(|panel| if is_let_in(panel.ivars().helper.get()) && !panel.is_busy() { panel.ask(&words, &words) });
-}
-
 /// The person has pressed one of the usual questions.
 pub fn ask_usual(n: usize) {
     if USUAL[n].needs_open && agents::before().open.is_none() {
@@ -584,7 +575,8 @@ pub fn agree(client: agreed::Client) {
         if how == Ok(true) {
             _ = agreed::looked(&dir, &client.place, started);
         }
-        let new = agreed::of(&dir, &client.place).entries.len().saturating_sub(before.entries.len());
+        let after = agreed::of(&dir, &client.place);
+        let (new, says) = (after.entries.len().saturating_sub(before.entries.len()), after.stood > before.stood);
         DispatchQueue::main().exec_async(move || {
             AGREEING.set(None);
             agents::settles(None);
@@ -592,6 +584,7 @@ pub fn agree(client: agreed::Client) {
             let (name, place) = (client.name, client.place);
             match how {
                 Ok(_) if new > 0 => toast::show(&format!("{} agreed with {name}", if new == 1 { "1 thing".into() } else { format!("{new} things") }), Some(("Show", Box::new(move || crate::client::open(&place)))), 8.0),
+                Ok(true) if says => toast::show(&format!("Claude wrote where things stand with {name}"), Some(("Show", Box::new(move || crate::client::open(&place)))), 6.0),
                 Ok(true) => toast::show(&format!("Nothing new was agreed with {name}"), None, 6.0),
                 Ok(false) => {}
                 Err(why) => toast::warn(&format!("Claude could not look. {why}")),
@@ -613,10 +606,15 @@ pub fn go_to(mail: u32) {
         inbox = mails.is_in_inbox(mail);
     });
     let Some((_, all)) = there else { return toast::show("This conversation is not here any more", None, 5.0) };
-    with_window(|w| match w.list.find(&all).filter(|_| !crate::is_covered()) {
-        Some(n) => w.open(n),
-        None if inbox => w.come_up(Some(mail)),
-        None => DispatchQueue::main().exec_async(move || crate::reader::popout(mail)),
+    with_window(|w| {
+        // The page with all files or clients makes room, and comes back when the mail is closed.
+        crate::stead::narrow(w);
+        match w.list.find(&all).filter(|_| !crate::is_covered()) {
+            Some(n) => w.open(n),
+            None if inbox => w.come_up(Some(mail)),
+            None => DispatchQueue::main().exec_async(move || crate::reader::popout(mail)),
+        }
+        crate::stead::renew();
     });
 }
 

@@ -444,6 +444,7 @@ fn show(w: &Window) {
     // A mail that lies over the list would lie over this too.
     w.back_to_list();
     week::hide(w);
+    crate::stead::narrow(w);
     let keeper = BOARD.with(|board| {
         board.get_or_init(|| {
             let size = w.window.frame().size;
@@ -497,6 +498,8 @@ pub fn hide(w: &Window) {
     w.header.weather(None);
     w.header.place();
     w.window.makeFirstResponder(Some(&w.list));
+    // A page that takes the place of the list and the mail made room for this.
+    crate::stead::renew();
 }
 
 /// The sidebar stands somewhere else now, or it has come or gone.

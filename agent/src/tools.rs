@@ -135,6 +135,16 @@ fn all() -> Value {
             }),
             &["client", "entries"], false,
         ),
+        tool(
+            "note_stand", "Write where things stand",
+            "Writes at the top of the page of this client where things stand between the person and them, in the place of what was there before. With a figure that the conversations of these mails do not have, nothing is saved. Nothing happens to the mail or the calendar.",
+            json!({
+                "client": { "type": "string", "description": "The \"client\" that read_client gave" },
+                "words": { "type": "string", "maxLength": 500, "description": "Two or three short plain sentences to the person. Such as: Laura waits for the new price in writing. You send a proof on Wednesday, and the menu has to be ready by 29 January." },
+                "mails": { "type": "array", "minItems": 1, "maxItems": 12, "items": mail, "description": "The mails that say so" },
+            }),
+            &["client", "words", "mails"], false,
+        ),
         tool("what_is_open", "See what is open", "The conversation that the person has open in the app right now, with its text, and what is picked in the list. Start here when they say \"this\" or \"these\".", json!({}), &[], true),
         tool(
             "sort_needs", "Sort what needs the person",

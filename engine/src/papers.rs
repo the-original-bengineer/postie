@@ -1,5 +1,5 @@
-//! The documents that went back and forth: contracts, decks, PDFs and the like, by the company that they are with. Several versions of one document stand together, the newest on top. What counts as
-//! a version is told by the names, so nothing has to be opened or fetched for it.
+//! The documents that went back and forth: contracts, quotes, orders, decks and the like, by the company that they are with. Several versions of one document stand together, the newest on top, and
+//! so do many of a kind that come one after the other. All of this is told by the names, so nothing has to be opened or fetched for it.
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::firms::{Firm, is_decoration, place};
@@ -12,15 +12,18 @@ type Result<T> = rusqlite::Result<T>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Contract,
+    /// Quotes, invoices and receipts.
+    Bill,
+    Order,
     Deck,
-    Pdf,
-    Document,
     Table,
+    Document,
 }
 
 impl Kind {
     /// With what the person reads for all of them.
-    pub const ALL: [(Self, &str); 5] = [(Self::Contract, "Contracts"), (Self::Deck, "Decks"), (Self::Pdf, "PDFs"), (Self::Document, "Documents"), (Self::Table, "Sheets")];
+    pub const ALL: [(Self, &str); 6] =
+        [(Self::Contract, "Contracts"), (Self::Bill, "Quotes and invoices"), (Self::Order, "Orders"), (Self::Deck, "Decks"), (Self::Table, "Sheets"), (Self::Document, "Documents")];
 }
 
 /// One file of one mail.
@@ -56,16 +59,21 @@ pub struct Shelf {
 const CONTRACT: [&str; 22] = [
     "contract", "contracts", "agreement", "nda", "sow", "msa", "addendum", "amendment", "lease", "deed", "subcontract", "workorder", "engagement", "terms", "dpa", "vertrag", "contrat", "contrato", "contratto", "overeenkomst", "kontrak", "perjanjian",
 ];
+const BILL: [&str; 27] = [
+    "quote", "quotes", "quotation", "estimate", "invoice", "invoices", "inv", "bill", "receipt", "receipts", "remittance", "proforma", "rechnung", "angebot", "kostenvoranschlag", "gutschrift", "facture", "devis", "factura", "presupuesto", "cotizaci\u{f3}n", "cotizacion",
+    "fattura", "preventivo", "factuur", "offerte", "tagihan",
+];
+const ORDER: [&str; 11] = ["order", "orders", "po", "purchaseorder", "bestellung", "auftrag", "commande", "pedido", "ordine", "bestelling", "pesanan"];
 const DECK: [&str; 7] = ["deck", "pitch", "slides", "slide", "presentation", "keynote", "slidedeck"];
 /// What somebody adds to the name of a document that is there already.
 const VERSION: [&str; 34] = [
     "version", "ver", "rev", "revision", "revised", "final", "finale", "draft", "signed", "unsigned", "executed", "countersigned", "copy", "clean", "redline", "redlined", "marked", "markup", "tracked", "changes", "comments", "commented",
     "edited", "edits", "updated", "update", "latest", "new", "first", "second", "third", "fourth", "fifth", "compressed",
 ];
-/// Of these there is a new one each time, and none is a version of the one before.
-const EACH: [&str; 20] = [
-    "invoice", "receipt", "statement", "minutes", "notes", "report", "weekly", "monthly", "timesheet", "agenda", "payslip", "rechnung", "factura", "facture", "ticket", "booking", "order", "quote", "remittance", "newsletter",
-];
+/// Of these there is a new one each time, and none is a version of the one before. The same is true of every bill and every order.
+const EACH: [&str; 12] = ["statement", "minutes", "notes", "report", "weekly", "monthly", "timesheet", "agenda", "payslip", "ticket", "booking", "newsletter"];
+/// So many with the same name but for the number lie in one pile.
+const PILE: usize = 3;
 /// Names that say nothing.
 const NOTHING: [&str; 16] = ["scan", "scanned", "document", "doc", "file", "untitled", "attachment", "pdf", "image", "img", "page", "download", "letter", "form", "output", "print"];
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -85,25 +93,91 @@ pub fn kind(name: &str) -> Option<Kind> {
     let (words, end) = words(name);
     let has = |all: &[&str]| words.iter().any(|word| all.contains(&&**word));
     let is_contract = has(&CONTRACT) || words.windows(3).any(|three| three == ["statement", "of", "work"]);
+    let is_text = matches!(&*end, "pdf" | "doc" | "docx" | "pages" | "odt" | "rtf");
+    let is_table = matches!(&*end, "xls" | "xlsx" | "xlsm" | "csv" | "numbers" | "ods");
     match &*end {
+        _ if is_text && is_contract => Some(Kind::Contract),
+        // The number of an order is often written right behind its letters, as in "PO0024".
+        _ if (is_text || is_table) && (has(&ORDER) || words.iter().any(|word| is_numbered(word, "po"))) => Some(Kind::Order),
+        _ if (is_text || is_table) && has(&BILL) => Some(Kind::Bill),
         "ppt" | "pptx" | "key" | "odp" => Some(Kind::Deck),
-        "xls" | "xlsx" | "xlsm" | "csv" | "numbers" | "ods" => Some(Kind::Table),
-        "pdf" | "doc" | "docx" | "pages" | "odt" | "rtf" if is_contract => Some(Kind::Contract),
         "pdf" if has(&DECK) => Some(Kind::Deck),
-        "pdf" => Some(Kind::Pdf),
-        "doc" | "docx" | "pages" | "odt" | "rtf" | "txt" | "md" => Some(Kind::Document),
+        "txt" | "md" => Some(Kind::Document),
+        _ if is_table => Some(Kind::Table),
+        _ if is_text => Some(Kind::Document),
         _ => None,
     }
+}
+
+/// These letters with nothing but figures behind them.
+fn is_numbered(word: &str, begin: &str) -> bool {
+    word.strip_prefix(begin).is_some_and(|rest| rest.len() > 1 && rest.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn number(word: &str) -> Option<u32> {
     word.parse().ok()
 }
 
+/// "0231" and "PO0231", but no year, no day and no month.
+fn is_own_number(word: &str) -> bool {
+    let figures = word.trim_start_matches(char::is_alphabetic);
+    let is_date = matches!(figures.len(), 4 | 8) && number(&figures[..4]).is_some_and(|year| (1990..2100).contains(&year));
+    figures.len() > 2 && figures.chars().all(|c| c.is_ascii_digit()) && !is_date
+}
+
+/// What the names of many have in common that come one after the other: "po" for "PO-0024.pdf". `None` where each one is something else.
+fn series(name: &str) -> Option<String> {
+    let (all, _) = words(name);
+    if !matches!(kind(name), Some(Kind::Bill | Kind::Order)) && !all.iter().any(|word| EACH.contains(&&**word)) {
+        return None;
+    }
+    let is_month = |word: &str| MONTHS.iter().any(|month| word.starts_with(month) && word.len() < 10);
+    let kept: Vec<&str> = all.iter().map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit())).filter(|word| !word.is_empty() && !word.contains(|c: char| c.is_ascii_digit()) && !is_month(word) && !VERSION.contains(word)).collect();
+    (!kept.is_empty()).then(|| kept.join(" "))
+}
+
+/// One document, or many of a kind that came one after the other, the newest first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pile<'a> {
+    pub works: Vec<&'a Work>,
+    /// What there are many of: "orders".
+    pub of: &'static str,
+}
+
+/// Puts what comes again and again into one pile where the first of them stands, and leaves the others as they are.
+pub fn piles<'a>(works: &[&'a Work]) -> Vec<Pile<'a>> {
+    let key = |work: &Work| series(&work.papers[0].name).map(|series| (work.kind, series, work.papers[0].from.is_empty()));
+    let mut count: HashMap<_, usize> = HashMap::new();
+    works.iter().filter_map(|work| key(work)).for_each(|key| *count.entry(key).or_default() += 1);
+    let (mut all, mut places): (Vec<Pile>, HashMap<_, usize>) = (vec![], HashMap::new());
+    for work in works {
+        let key = key(work).filter(|key| count[key] >= PILE);
+        if let Some(n) = key.as_ref().and_then(|key| places.get(key)) {
+            all[*n].works.push(work);
+            continue;
+        }
+        let has = |begins: &[&str]| key.as_ref().is_some_and(|key| key.1.split(' ').any(|word| begins.iter().any(|begin| word.starts_with(begin))));
+        let of = match work.kind {
+            Kind::Order => "orders",
+            Kind::Bill if has(&["inv", "rechnung", "fact", "fatt"]) => "invoices",
+            Kind::Bill if has(&["receipt"]) => "receipts",
+            Kind::Bill if has(&["quot", "estimate", "angebot", "devis", "offerte"]) => "quotes",
+            _ => "files",
+        };
+        if let Some(key) = key {
+            places.insert(key, all.len());
+        }
+        all.push(Pile { works: vec![work], of });
+    }
+    all
+}
+
 /// What stays the same in the name when somebody sends the next version of it. `None` for a name that stands for itself.
 fn stem(name: &str) -> Option<String> {
     let (all, _) = words(name);
-    if all.iter().any(|word| EACH.contains(&&**word)) {
+    let is_one_of_many = all.iter().any(|word| EACH.contains(&&**word)) || matches!(kind(name), Some(Kind::Bill | Kind::Order));
+    // Only a number of its own says that two of them are the same one.
+    if is_one_of_many && !all.iter().any(|word| is_own_number(word)) {
         return None;
     }
     let is_month = |word: &str| MONTHS.iter().any(|month| word.starts_with(month) && word.len() < 10 && word.chars().all(char::is_alphabetic));
@@ -197,7 +271,7 @@ fn works(mut papers: Vec<(Paper, u64, Option<u32>)>) -> Vec<Work> {
     let mut works: Vec<Work> = all.into_values().map(|mut papers| {
         papers.reverse();
         // A signed PDF of a contract that was a text before is still a contract.
-        let kind = papers.iter().filter_map(|paper| kind(&paper.name)).min().filter(|kind| *kind <= Kind::Deck).or_else(|| kind(&papers[0].name)).unwrap_or(Kind::Pdf);
+        let kind = papers.iter().filter_map(|paper| kind(&paper.name)).min().filter(|kind| *kind <= Kind::Deck).or_else(|| kind(&papers[0].name)).unwrap_or(Kind::Document);
         Work { kind, papers }
     }).collect();
     works.sort_by_key(|work| (std::cmp::Reverse(work.papers[0].date), work.papers[0].mail, work.papers[0].n));
@@ -219,7 +293,11 @@ mod tests {
         let of = |name: &str| kind(name);
         assert_eq!([of("NDA Casa Oliva.pdf"), of("Statement of Work 3.docx"), of("Service agreement_signed.pdf")], [Some(Kind::Contract); 3]);
         assert_eq!([of("Pitch deck.pdf"), of("Q3.pptx"), of("Spring.key")], [Some(Kind::Deck); 3]);
-        assert_eq!([of("Menu.pdf"), of("Notes.docx"), of("Budget.xlsx"), of("Statement 12.pdf")], [Some(Kind::Pdf), Some(Kind::Document), Some(Kind::Table), Some(Kind::Pdf)]);
+        assert_eq!([of("Menu.pdf"), of("Notes.docx"), of("Budget.xlsx"), of("Statement 12.pdf")], [Some(Kind::Document), Some(Kind::Document), Some(Kind::Table), Some(Kind::Document)]);
+        assert_eq!([of("Quote 118 site signs.pdf"), of("Invoice 1042.xlsx"), of("Rechnung_77.pdf")], [Some(Kind::Bill); 3]);
+        assert_eq!([of("PO-0024.pdf"), of("PO0025.pdf"), of("Order 88 posters.docx")], [Some(Kind::Order); 3]);
+        // A word that only begins like one of these says nothing, and what two sides sign is a contract first.
+        assert_eq!([of("Portfolio.pdf"), of("Billboard sizes.pdf"), of("Work order agreement 12.pdf")], [Some(Kind::Document), Some(Kind::Document), Some(Kind::Contract)]);
         assert_eq!([of("photo.jpg"), of("all.zip"), of("invite.ics"), of("image001.png"), of("no end")], [None; 5]);
     }
 
@@ -230,9 +308,21 @@ mod tests {
         assert_ne!(stem("Phase 1 plan.pdf"), stem("Phase 2 plan.pdf"));
         assert_ne!(stem("Proposal Acme.pdf"), stem("Proposal Oliva.pdf"));
         // Each of these stands for itself.
-        assert!(["Invoice 0231.pdf", "Minutes 12 Dec.docx", "scan.pdf", "document (2).pdf", "Weekly report.pdf", "2026-12-27.pdf", "Final.pdf"].iter().all(|name| stem(name).is_none()));
+        assert!(["Invoice December.pdf", "Order 27 Dec 2026.pdf", "Minutes 12 Dec.docx", "scan.pdf", "document (2).pdf", "Weekly report.pdf", "2026-12-27.pdf", "Final.pdf"].iter().all(|name| stem(name).is_none()));
+        // With a number of its own it is that one, whoever writes it again.
+        assert_eq!(same(&["Quote 118.pdf", "Quote 118 draft.pdf", "quote_118_v2.pdf"]).len(), 1);
+        assert_ne!(stem("Invoice 0231.pdf"), stem("Invoice 0232.pdf"));
         // A month alone is a word, and may belongs to many names.
         assert_eq!(stem("May menu.pdf").as_deref(), Some("may menu"));
+    }
+
+    #[test]
+    fn puts_what_comes_again_and_again_in_one_pile() {
+        let work = |name: &str, from: &str| Work { kind: kind(name).unwrap(), papers: vec![Paper { mail: 1, n: 0, date: 1, name: name.into(), from: from.into() }] };
+        let all = [work("PO-0037.pdf", "Dev"), work("Site plan.pdf", "Dev"), work("PO0036.pdf", "Dev"), work("Invoice 12.pdf", ""), work("PO-0035.pdf", "Dev"), work("Invoice 11.pdf", ""), work("PO-0001.pdf", ""), work("Quote 118 site signs.pdf", "")];
+        let all = piles(&all.iter().collect::<Vec<_>>()).into_iter().map(|pile| (pile.works.iter().map(|work| work.papers[0].name.clone()).collect::<Vec<_>>().join(","), pile.of)).collect::<Vec<_>>();
+        let told = [("PO-0037.pdf,PO0036.pdf,PO-0035.pdf", "orders"), ("Site plan.pdf", "files"), ("Invoice 12.pdf", "files"), ("Invoice 11.pdf", "files"), ("PO-0001.pdf", "orders"), ("Quote 118 site signs.pdf", "files")];
+        assert_eq!(all, told.map(|(names, of)| (names.to_string(), of)));
     }
 
     fn sheet(mail: u32, thread: u64, from: &str, to: &str, files: &str, sizes: &[u32]) -> Sheet {
@@ -260,7 +350,7 @@ mod tests {
         let names = |work: &Work| work.papers.iter().map(|paper| (paper.name.clone(), paper.from.clone())).collect::<Vec<_>>();
         let own = |name: &str, from: &str| (name.to_string(), from.to_string());
         let chen = &all[1].works;
-        assert_eq!((chen.len(), chen[0].kind, chen[1].kind), (2, Kind::Contract, Kind::Pdf));
+        assert_eq!((chen.len(), chen[0].kind, chen[1].kind), (2, Kind::Contract, Kind::Document));
         assert_eq!(names(&chen[0]), [own("Contract signed.pdf", "Laura Chen"), own("Contract v2.docx", ""), own("Contract v1.docx", "Laura Chen")]);
         assert_eq!((names(&chen[1]).len(), chen[1].papers[0].mail, chen[1].papers[0].n), (1, 4, 1), "the same file again in the same conversation is not another version");
     }

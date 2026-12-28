@@ -17,7 +17,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSPoint, NSRange, NSRectEdge, NSSize, NSString};
 
-use super::{STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, save_pdf, save_text, shown, turn, typed, watch};
+use super::{STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, save_pdf, save_text, turn, typed, watch};
 use crate::brief::{dir, own_name};
 use crate::button::Pick;
 use crate::client::{self, face, named, text};
@@ -45,24 +45,27 @@ const CHIP: f64 = 30.0;
 /// So many calls are in the list. The search finds the rest. And so many are on the page of a client.
 const MOST: usize = 200;
 const FEW: usize = 5;
+const OF_CLIENT: f64 = 58.0;
 /// The card to share a call.
 const CARD: f64 = 316.0;
 
 /// The letters of a call, on its page and on what floats over it.
 pub struct Looks {
-    head: Font,
+    pub head: Font,
     large: Font,
     pub title: Font,
     pub write: Font,
-    strong: Font,
-    body: Font,
-    said: Font,
+    pub write_bold: Font,
+    pub name: Font,
+    pub strong: Font,
+    pub body: Font,
+    pub said: Font,
     pub bold: Font,
-    half: Font,
+    pub half: Font,
     pub plain: Font,
-    chip: Font,
+    pub chip: Font,
     pub tag: Font,
-    small: Font,
+    pub small: Font,
     clock: Font,
     pub time: Font,
 }
@@ -72,7 +75,7 @@ pub fn looks<R>(f: impl FnOnce(&Looks) -> R) -> R {
     let (plain, half, bold) = (0.0, 0.3, 0.4);
     let font = Font::system;
     LOOKS.with(|looks| f(looks.get_or_init(|| Looks {
-        head: font(26.0, bold, -0.65), large: font(19.0, half, -0.19), title: font(18.0, bold, -0.36), write: font(16.0, plain, 0.0), strong: font(15.0, half, -0.1), body: font(15.0, plain, 0.0), said: font(14.0, plain, 0.0), bold: font(13.0, half, 0.0), half: font(13.0, 0.23, 0.0), plain: font(13.0, plain, 0.0),
+        head: font(26.0, bold, -0.65), large: font(19.0, half, -0.19), title: font(18.0, bold, -0.36), write: font(16.0, plain, 0.0), write_bold: font(16.0, half, -0.24), name: font(14.0, half, 0.0), strong: font(15.0, half, -0.1), body: font(15.0, plain, 0.0), said: font(14.0, plain, 0.0), bold: font(13.0, half, 0.0), half: font(13.0, 0.23, 0.0), plain: font(13.0, plain, 0.0),
         chip: font(12.5, half, 0.0), tag: font(12.0, half, 0.0), small: font(12.0, plain, 0.0), clock: Font::digits(12.0, plain), time: Font::digits(13.0, plain),
     })))
 }
@@ -110,12 +113,12 @@ pub fn card(t: &Theme) -> Color {
 }
 
 /// The ground of a grey button.
-fn button(t: &Theme) -> Color {
+pub fn button(t: &Theme) -> Color {
     if t.dark { t.pill.clone() } else { rgb(0xebecef) }
 }
 
 /// White, or on a dark page a little lighter than what is under it.
-fn lit(t: &Theme) -> Color {
+pub fn lit(t: &Theme) -> Color {
     rgba(0xffffff, if t.dark { 0.2 } else { 1.0 })
 }
 
@@ -225,7 +228,7 @@ pub fn capsule(form: &Form, area: CGRect, icon: Option<Pick>, words: &str, is_ma
 }
 
 /// Names beside each other in one capsule, of which one is on.
-fn segments(form: &Form, x: f64, y: f64, high: f64, widths: &[f64], names: &[&str], now: usize, on_wash: bool, act: impl Fn(usize) + Clone + Send + 'static) {
+pub fn segments(form: &Form, x: f64, y: f64, high: f64, widths: &[f64], names: &[&str], now: usize, on_wash: bool, act: impl Fn(usize) + Clone + Send + 'static) {
     form.paint(rect(x, y, widths.iter().sum::<f64>() + 6.0, high + 6.0), move |pen, t, area| {
         let ground = if on_wash { rgba(0xffffff, if t.dark { 0.1 } else { 0.55 }) } else { button(t) };
         pen.round(area, area.size.height / 2.0, &ground);
@@ -263,7 +266,7 @@ pub fn chip(form: &Form, area: CGRect, round: f64, words: &str, act: impl Fn() +
 }
 
 /// Blue words that do something. Gives where they end.
-fn link(form: &Form, x: f64, y: f64, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
+pub fn link(form: &Form, x: f64, y: f64, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
     let area = rect(x, y, width(|l| &l.plain, words) + 16.0, 28.0);
     line(form, |l| &l.plain, Ink::Link, words, rect(x + 8.0, y, area.size.width - 14.0, 28.0));
     form.press(area, 8.0, move || later(act.clone()));
@@ -292,7 +295,7 @@ fn long(seconds: f32) -> String {
 }
 
 /// "Today", "Yesterday", "Friday" within a week, or "17 Dec".
-fn on_day(time: u32, now: u32) -> String {
+pub fn on_day(time: u32, now: u32) -> String {
     match when::midnight(now, 0) {
         today if time >= today => "Today".into(),
         _ if time >= when::midnight(now, 1) => "Yesterday".into(),
@@ -1217,24 +1220,36 @@ fn ways(page: &Page, id: u32) -> f64 {
 
 /// The part with the calls on the page of a client. Gives where the next part begins.
 pub fn of_client(form: &Form, place: &str, x: f64, y: f64, room: f64) -> f64 {
-    super::want();
-    let all: Vec<Arc<Call>> = shown().into_iter().filter(|call| call.client == place).collect();
+    let all = super::of(place);
     if all.is_empty() {
         return y;
     }
     let (now, count) = (when::now(), all.len());
-    let y = client::heading(form, x, y, room, &if count > FEW { format!("Calls, the newest {FEW} of {count}") } else { "Calls".into() });
-    let high = 12.0 + 44.0 * count.min(FEW) as f64;
-    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 14.0, &card(t)));
-    for (n, call) in all.iter().take(FEW).enumerate() {
-        let (id, top) = (call.id, y + 6.0 + 44.0 * n as f64);
-        form.press(rect(x + 8.0, top, room - 16.0, 44.0), 9.0, move || later(move || super::open(id)));
-        let end = recorder::doing(id).map_or_else(|| format!("{}, {}", on_day(id, now), long(call.long)), String::from);
-        let used = width(|l| &l.plain, &end);
-        line(form, |l| &l.plain, Ink::Grey, &end, rect(x + room - 18.0 - used, top, used + 2.0, 44.0));
-        line(form, |l| &l.bold, Ink::Dark, &call.title, rect(x + 18.0, top, room - used - 50.0, 44.0));
+    line(form, |l| &l.strong, Ink::Dark, &if count > FEW { format!("Calls, the newest {FEW} of {count}") } else { "Calls".into() }, rect(x, y, room, 20.0));
+    let (y, high) = (y + 30.0, 8.0 + OF_CLIENT * count.min(FEW) as f64);
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 16.0, &card(t)));
+    for (n, (id, title, about)) in all.iter().take(FEW).enumerate() {
+        let (id, top) = (*id, y + 4.0 + OF_CLIENT * n as f64);
+        form.press(rect(x + 6.0, top, room - 12.0, OF_CLIENT), 11.0, move || later(move || super::open(id)));
+        form.paint(rect(x + 14.0, top + 11.0, 36.0, 36.0), |pen, t, area| {
+            pen.disc(area, &lit(t));
+            pen.icon(&t.icons.calls, area.origin.x + 10.0, area.origin.y + 10.0, 16.0, &ink(t, Ink::Link));
+        });
+        let (words, inner) = ("Open notes", room - 62.0 - 16.0);
+        let used = width(|l| &l.half, words) + 28.0;
+        text(form, rect(x + room - 16.0 - used, top + 14.0, used, 30.0), words, |pen, t, area, words| {
+            pen.round(area, 15.0, &lit(t));
+            looks(|l| _ = pen.text(&l.half, &ink(t, Ink::Dark), words, area.origin.x + 14.0, area.origin.y, 30.0, area.size.width));
+        });
+        line(form, |l| &l.bold, Ink::Dark, title, rect(x + 62.0, top + 10.0, inner - used - 12.0, 20.0));
+        line(form, |l| &l.small, Ink::Grey, &format!("{}, {about}", on_day(id, now)), rect(x + 62.0, top + 30.0, inner - used - 12.0, 18.0));
     }
     y + high + 26.0
+}
+
+/// How long a call was, or what goes on with it now.
+pub fn how_long(call: &Call) -> String {
+    recorder::doing(call.id).map_or_else(|| long(call.long), String::from)
 }
 
 /// What the person can press on the card of a call.

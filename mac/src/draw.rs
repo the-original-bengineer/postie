@@ -563,6 +563,25 @@ impl Pen {
         CGContext::restore_g_state(Some(&self.0));
     }
 
+    /// Runs `draw`, and only what lies in this area with its round corners is seen.
+    pub fn inside(&self, area: CGRect, radius: f64, draw: impl FnOnce()) {
+        CGContext::save_g_state(Some(&self.0));
+        self.shape(area, radius);
+        CGContext::clip(Some(&self.0));
+        draw();
+        CGContext::restore_g_state(Some(&self.0));
+    }
+
+    /// Runs `draw` turned around this point, by so many degrees with the clock.
+    pub fn turned(&self, degrees: f64, (x, y): (f64, f64), draw: impl FnOnce()) {
+        CGContext::save_g_state(Some(&self.0));
+        CGContext::translate_ctm(Some(&self.0), x, y);
+        CGContext::rotate_ctm(Some(&self.0), degrees.to_radians());
+        CGContext::translate_ctm(Some(&self.0), -x, -y);
+        draw();
+        CGContext::restore_g_state(Some(&self.0));
+    }
+
     /// Runs `draw` with a soft shadow under everything it draws. Core Graphics counts the offset upwards, and both in points of light.
     pub fn shadowed(&self, down: f64, blur: f64, color: &CGColor, draw: impl FnOnce()) {
         CGContext::save_g_state(Some(&self.0));
