@@ -50,6 +50,11 @@ pub struct Desk {
     app: Arc<dyn App>,
 }
 
+/// Whether somebody of this company wrote in the conversation, or was written to.
+fn is_with(all: &[(engine::index::Mail, Head)], place: &str) -> bool {
+    all.iter().any(|(_, head)| addresses(&head.from).iter().chain(&addresses(&head.to)).any(|(_, address)| engine::firms::place(address).as_deref() == Some(place)))
+}
+
 fn broken(trouble: impl std::fmt::Display) -> String {
     format!("The mail cannot be read right now: {trouble}")
 }
@@ -144,6 +149,7 @@ impl Desk {
             "propose_invite" => self.propose(given),
             "read_client" => self.client(),
             "note_agreed" => self.agree(given),
+            "note_stand" => self.stand(given),
             "read_call" => self.call_said(given),
             "save_call_summary" => self.call_summary(given),
             "save_call_recap" => self.call_recap(given),
@@ -610,16 +616,10 @@ impl Desk {
             let kind = agreed::Kind::read(text(one, "kind")?).ok_or("\"kind\" is price, date or scope.")?;
             let mail = given(one, "mail", number)?.ok_or("Which mail settles it? Give its \"mail\".")?;
             let all = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was saved."))?;
-            let is_theirs = all.iter().any(|(_, head)| addresses(&head.from).iter().chain(&addresses(&head.to)).any(|(_, address)| engine::firms::place(address).as_deref() == Some(&client.place)));
-            let (found, _) = all.iter().find(|(one, _)| one.id == mail && one.flags & DRAFT == 0).filter(|_| is_theirs).ok_or_else(|| format!("{mail} is no mail with this client, and nothing was saved."))?;
+            let (found, _) = all.iter().find(|(one, _)| one.id == mail && one.flags & DRAFT == 0).filter(|_| is_with(&all, &client.place)).ok_or_else(|| format!("{mail} is no mail with this client, and nothing was saved."))?;
             let words = brief::tidy(text(one, "what")?);
             // A mail that says yes seldom repeats the price, so what came before it in the conversation counts as well, and what came later does not.
-            let mut texts = vec![];
-            for (one, head) in all.iter().filter(|(one, _)| one.date <= found.date && one.flags & DRAFT == 0) {
-                texts.push(head.subject.clone());
-                texts.push(self.store.body(one.id).map_err(broken)?.map_or_else(|| head.preview.clone(), |html| compose::plain(&html)));
-                texts.extend(self.store.words_of_files(one.id).map_err(broken)?.into_iter().map(|(_, inside)| inside));
-            }
+            let texts = self.texts(&all, found.date)?;
             if agreed::is_backed(&words, &texts) {
                 new.push(agreed::Entry { kind, words, mail, date: found.date, is_off: false });
             } else {
@@ -635,6 +635,48 @@ impl Desk {
             answer["why"] = "These have a figure that does not stand in the conversation up to that mail. Read it again, and note them only with the figures and the mail that it has.".into();
         }
         Ok(answer)
+    }
+
+    /// Everything that was written in a conversation until then.
+    fn texts(&self, all: &[(engine::index::Mail, Head)], until: u32) -> Done<Vec<String>> {
+        let mut texts = vec![];
+        for (one, head) in all.iter().filter(|(one, _)| one.date <= until && one.flags & DRAFT == 0) {
+            texts.push(head.subject.clone());
+            texts.push(self.store.body(one.id).map_err(broken)?.map_or_else(|| head.preview.clone(), |html| compose::plain(&html)));
+            texts.extend(self.store.words_of_files(one.id).map_err(broken)?.into_iter().map(|(_, inside)| inside));
+        }
+        Ok(texts)
+    }
+
+    /// Notes down where things stand with that client, and with no other. Every figure in it has to stand in the mails that it names.
+    fn stand(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let client = self.app.client().ok_or(SLOW)??;
+        if text(given_, "client")? != client.place {
+            return Err("That is not the client that read_client gives now. Call it again.".into());
+        }
+        let words = brief::tidy(text(given_, "words")?);
+        if words.is_empty() || words.chars().count() > agreed::STAND {
+            return Err(format!("\"words\" has two or three short sentences, with {} letters at most.", agreed::STAND));
+        }
+        let mut texts = vec![];
+        for mail in given(given_, "mails", Value::as_array)?.into_iter().flatten().take(agreed::MOST) {
+            let mail = mail.as_u64().and_then(|mail| u32::try_from(mail).ok()).ok_or("\"mails\" has the numbers of mails.")?;
+            let all = self.conversation(mail)?;
+            if !is_with(&all, &client.place) {
+                return Err(format!("{mail} is no mail with this client, and nothing was saved."));
+            }
+            texts.extend(self.texts(&all, u32::MAX)?);
+        }
+        if texts.is_empty() {
+            return Err("Which mails does it stand on? Give them in \"mails\".".into());
+        }
+        if !agreed::is_backed(&words, &texts) {
+            return Err("It has a figure that does not stand in the conversations of these mails, so nothing was saved. Write it again with the figures that they have, or give the mail that has it.".into());
+        }
+        agreed::stands(&self.dir, &client.place, &words, when::now()).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.note("note_stand");
+        self.app.agreed();
+        Ok(json!({ "done": "Saved. The person sees it at the top of the page of this client." }))
     }
 
     /// The notes about how the person writes, and what they have sent when an agent is to make some.

@@ -228,6 +228,10 @@ pub struct Panes {
     over: RefCell<Option<Retained<NSViewController>>>,
     /// That goes on under the toolbar and under the sidebar.
     spreads: Cell<bool>,
+    /// That is a page of the mail itself, so the other panes stay as wide as they are, and nobody keeps its widths.
+    plain: Cell<bool>,
+    /// How wide the sidebar and what stands at the right of everything were before the panes were hung up in another way.
+    was: Cell<(f64, f64)>,
     /// What stands at the right of everything, while it does.
     aside: RefCell<Option<Retained<NSViewController>>>,
     /// Counts how often that came and went, so that the end of an older way out takes nothing away.
@@ -282,7 +286,7 @@ impl Panes {
         let first = item(|view| NSSplitViewItem::sidebarWithViewController(view), side, grown(SIDE.0), Some(grown(SIDE.1)));
         first.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         outer.addSplitViewItem(&first);
-        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), spreads: Cell::new(false), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), lined: Cell::new(!settings::has_sheets()), trial };
+        let this = Self { outer, inner: OnceCell::new(), list, mail, over: RefCell::new(None), spreads: Cell::new(false), plain: Cell::new(false), was: Cell::new((0.0, 0.0)), aside: RefCell::new(None), turn: Cell::new(0), now: Cell::new(Kind::Right), lined: Cell::new(!settings::has_sheets()), trial };
         this.arrange(kind());
         this
     }
@@ -343,15 +347,22 @@ impl Panes {
 
     /// Puts something in the place of the list and the mail, or brings those back. They stay as they are meanwhile. Without it all is as if there had never been anything.
     pub fn cover(&self, view: Option<Retained<NSViewController>>, of_mail: &[&NSView]) {
-        self.cover_with(view, false, of_mail);
+        self.cover_with(view, false, false, of_mail);
+    }
+
+    /// The same with a page of the mail itself. Nothing beside it gets another width by that.
+    pub fn widen(&self, view: Retained<NSViewController>) {
+        self.cover_with(Some(view), false, true, &[]);
     }
 
     /// The same with something that fills the whole window, so that the toolbar and the sidebar float over it.
     pub fn fill(&self, view: Retained<NSViewController>) {
-        self.cover_with(Some(view), true, &[]);
+        self.cover_with(Some(view), true, false, &[]);
     }
 
-    fn cover_with(&self, view: Option<Retained<NSViewController>>, spreads: bool, of_mail: &[&NSView]) {
+    fn cover_with(&self, view: Option<Retained<NSViewController>>, spreads: bool, plain: bool, of_mail: &[&NSView]) {
+        self.note();
+        let keeps = self.plain.replace(plain) || plain;
         self.split().setAutosaveName(None);
         self.spreads.set(spreads);
         *self.over.borrow_mut() = view;
@@ -361,7 +372,26 @@ impl Panes {
             self.hang(of_mail);
         }
         self.measure();
+        if keeps {
+            self.keep_side();
+        }
         self.dress();
+    }
+
+    /// Notes how wide the panes at both sides are.
+    fn note(&self) {
+        let wide = |view: Option<Retained<NSView>>| view.map_or(0.0, |view| view.frame().size.width);
+        let there = self.split().arrangedSubviews();
+        self.was.set((wide(there.firstObject()), if self.aside.borrow().is_some() { wide(there.lastObject()) } else { 0.0 }));
+    }
+
+    /// Gives the sidebar the width that it had, if it is to be seen.
+    fn keep_side(&self) {
+        let (split, wide) = (self.split(), self.was.get().0);
+        let is_there = self.outer.splitViewItems().firstObject().is_some_and(|side| !side.isCollapsed());
+        if is_there && (grown(SIDE.0)..=grown(SIDE.1)).contains(&wide) && split.arrangedSubviews().firstObject().is_some_and(|side| (side.frame().size.width - wide).abs() > 0.5) {
+            split.setPosition_ofDividerAtIndex(wide, 0);
+        }
     }
 
     /// Where the sidebar ends in the window, as far as it is to be seen by now.
@@ -403,7 +433,7 @@ impl Panes {
 
     /// It stands there now, and from here on macOS keeps the widths that the person gives the panes. The ones from the last time would let them jump.
     fn remember(&self) {
-        if self.trial {
+        if self.trial || self.names()[0].is_empty() {
             return;
         }
         let name = format!("{} aside", self.names()[0]);
@@ -414,6 +444,7 @@ impl Panes {
     /// Under which names the widths of the panes are kept.
     fn names(&self) -> [&'static str; 2] {
         match self.now.get() {
+            _ if self.is_covered() && self.plain.get() => ["", ""],
             _ if self.is_covered() => [if self.spreads.get() { "brief" } else { "calendar" }, ""],
             Kind::Right => ["mail", ""],
             Kind::Bottom => ["mail wide", "mail under"],
@@ -424,6 +455,7 @@ impl Panes {
     /// The same at once.
     pub fn set_aside(&self, view: Option<Retained<NSViewController>>) {
         self.turn.set(self.turn.get() + 1);
+        self.note();
         self.split().setAutosaveName(None);
         if self.aside.take().is_some() && let Some(old) = self.outer.splitViewItems().lastObject() {
             self.outer.removeSplitViewItem(&old);
@@ -490,6 +522,17 @@ impl Panes {
         let wide = self.split().arrangedSubviews().firstObject().map_or(sidebar::WIDTH, |side| side.frame().size.width);
         let wide = if (grown(SIDE.0)..=grown(SIDE.1)).contains(&wide) { wide } else { sidebar::WIDTH };
         let names = self.names();
+        if names[0].is_empty() {
+            let split = self.split();
+            split.setAutosaveName(None);
+            split.window().inspect(|window| window.layoutIfNeeded());
+            self.keep_side();
+            if self.aside.borrow().is_some() {
+                let wide = Some(self.was.get().1).filter(|wide| *wide > 0.0).unwrap_or(ASIDE.0 + 50.0);
+                split.setPosition_ofDividerAtIndex(split.bounds().size.width - wide, split.arrangedSubviews().count() as isize - 2);
+            }
+            return;
+        }
         let inner = self.inner.get().filter(|_| self.now.get() == Kind::Bottom && !self.is_covered()).map(|inner| inner.splitView());
         // With one pane more the others have other widths, and those are kept by themselves.
         let aside = self.aside.borrow().is_some();

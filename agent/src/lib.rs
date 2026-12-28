@@ -107,7 +107,7 @@ impl Reach {
             return matches!(tool, "read_meeting" | "search_mail" | "read_conversation" | "save_meeting_brief");
         }
         if self == Self::Agreed {
-            return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed");
+            return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed" | "note_stand");
         }
         if self == Self::Call {
             return matches!(tool, "read_call" | "save_call_summary" | "writing_style" | "save_call_recap");
@@ -116,7 +116,7 @@ impl Reach {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
-            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "read_call" | "save_call_summary" | "save_call_recap" => false,
+            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "note_stand" | "read_call" | "save_call_summary" | "save_call_recap" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,

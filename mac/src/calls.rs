@@ -196,6 +196,12 @@ pub fn with(mails: &[u32]) -> Vec<Card> {
     is_of.iter().enumerate().map(|(n, call)| Card::new(call, n == 0)).collect()
 }
 
+/// All with this client, the newest first: which one, which is also when it was, its title and how long it took.
+pub fn of(place: &str) -> Vec<(u32, String, String)> {
+    want();
+    shown().into_iter().filter(|call| call.client == place).map(|call| (call.id, call.title.clone(), page::how_long(&call))).collect()
+}
+
 /// Does what the person has pressed on that card.
 pub fn act(id: u32, what: Do) {
     match what {
