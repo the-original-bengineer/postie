@@ -31,7 +31,6 @@ use objc2_foundation::{NSBundle, NSProcessInfo, NSString, NSURL, ns_string};
 
 use crate::{is_at_rest, net, option, quiet, settings, toast, with_mails, with_window};
 
-const ADDRESS: &str = "https://mailwoot.com/update.json";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Without a window, when everything that matters is done.
 const FIRST: Duration = Duration::from_secs(5);
@@ -118,6 +117,12 @@ pub fn own_version() -> &'static str {
 fn about(name: &str) -> Option<String> {
     let value = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(name))?;
     value.downcast::<NSString>().ok().map(|value| value.to_string())
+}
+
+/// Where an app that is handed out hears of its next version. tools/mac/staff.sh writes it into the app. The website of the original is no place for
+/// that: what stands there has another signature.
+fn address() -> Option<String> {
+    option("--updates").or_else(|| about("PostieUpdates"))
 }
 
 /// Where the code of a copy that was built from source came from, and which commit it is. tools/mac/local.sh writes both into the app.
@@ -220,6 +225,8 @@ pub fn obstacle() -> Option<&'static str> {
             }
         } else if !is_signed() {
             return Some("This copy was built from source, so it does not update itself.");
+        } else if address().is_none() {
+            return Some("This copy does not know where new versions are, so it does not update itself.");
         }
         if is_elsewhere(&app) {
             return Some("Move Mailwoot to the Applications folder. From there it can keep itself up to date.");
@@ -460,7 +467,7 @@ fn landed() {
         say_here(own_version());
     } else {
         TOLD.set(true);
-        toast::warn(if is_built_here() { "The update did not work, so this is still the version from before." } else { "The update did not work. The new version is at mailwoot.com." });
+        toast::warn("The update did not work, so this is still the version from before.");
     }
 }
 
@@ -474,8 +481,8 @@ pub fn get(url: &str) -> Result<Option<Vec<u8>>, &'static str> {
     match hear.recv() {
         Ok(Reply::Answer(200, body)) => Ok(Some(body)),
         Ok(Reply::Answer(404, _)) => Ok(None),
-        Ok(Reply::Answer(..)) => Err("mailwoot.com did not answer as expected. Mailwoot tries again later."),
-        _ => Err("mailwoot.com could not be reached. Mailwoot tries again later."),
+        Ok(Reply::Answer(..)) => Err("The place for new versions did not answer as expected. Mailwoot tries again later."),
+        _ => Err("New versions could not be looked up. Mailwoot tries again later."),
     }
 }
 
@@ -488,8 +495,8 @@ fn fetch(dir: &Path) -> Result<Option<String>, &'static str> {
     let _ = std::fs::remove_dir_all(dir);
     let system = NSProcessInfo::processInfo().operatingSystemVersion();
     let system = format!("{}.{}.{}", system.majorVersion, system.minorVersion, system.patchVersion);
-    let Some(answer) = get(&option("--updates").unwrap_or_else(|| ADDRESS.into()))? else { return Ok(None) };
-    let Some(offer) = offer(&answer, own_version(), &system).map_err(|_| "mailwoot.com did not answer as expected. Mailwoot tries again later.")? else { return Ok(None) };
+    let Some(answer) = get(&address().unwrap_or_default())? else { return Ok(None) };
+    let Some(offer) = offer(&answer, own_version(), &system).map_err(|_| "The place for new versions did not answer as expected. Mailwoot tries again later.")? else { return Ok(None) };
     let version = offer.version.clone();
     DispatchQueue::main().exec_async(move || {
         let left = OPENED.get().map_or(Duration::ZERO, |since| OPENING.saturating_sub(since.elapsed()));

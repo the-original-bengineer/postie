@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 1108f3fefee03bd3
+Reviewed: cee911df758d1a21
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,7 +21,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2262-L2271) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1791) builds the UI. [Mail requests](../../../mac/src/mails.rs#L750-L761) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1322) receives results.
+[Startup](../../../mac/src/main.rs#L2265-L2274) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1791) builds the UI. [Mail requests](../../../mac/src/mails.rs#L750-L761) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1322) receives results.
 
 ## Connected to
 
@@ -40,7 +40,7 @@ The right side of the window holds one thing at a time, the assistant panel or M
 
 An answer written on Needs You, or a nudge written on Follow Up, leaves through [its window](../../../mac/src/composer.rs), which stays out of sight unless it has something to ask, so every check before sending holds there too.
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2347-L2350). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2350-L2353). Workers return data to Mac controls.
 
 ## See
 
