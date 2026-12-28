@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use agenda::day;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -164,6 +165,23 @@ impl Call {
         }
     }
 
+    /// How a person of this call is named beside others: by the first name, or by all of it where somebody else in the call has the same one. A name that belongs to nobody here stays as it is.
+    pub fn short(&self, name: &str) -> String {
+        let (first, whole) = (day::first(name), name.to_lowercase());
+        let all: Vec<String> = self.guests.iter().map(called).chain(self.names.values().chain(&self.people).cloned()).map(|one| one.to_lowercase()).collect();
+        let is_other = |one: &String| !one.contains(&whole) && !whole.contains(&**one) && day::first(one) == first.to_lowercase();
+        if all.contains(&whole) && !all.iter().any(is_other) { first.into() } else { name.into() }
+    }
+
+    /// Who said it, as short as it is clear. Of a voice without a name it says so, with its number where there are more of them.
+    pub fn by(&self, voice: Voice) -> String {
+        match voice {
+            Voice::Other(n) if self.names.contains_key(&n) || n == 0 && self.guests.len() == 1 => self.short(&self.name(voice)),
+            Voice::Other(n) if n > 0 && self.strangers() == [n] => "Not sure".into(),
+            _ => self.name(voice),
+        }
+    }
+
     /// The voices of the others that nobody has named yet, the one who said most first.
     pub fn strangers(&self) -> Vec<u16> {
         let mut all: BTreeMap<u16, f32> = BTreeMap::new();
@@ -204,7 +222,7 @@ impl Call {
         all
     }
 
-    /// What was said around this second, for whoever wants to know where a point of the summary comes from: that paragraph, and the one before it if that is an answer to it.
+    /// What was said around this second, for whoever wants to know where a point of the summary comes from: that paragraph and what was said right after it.
     pub fn around(&self, at: f32) -> Vec<Line> {
         let mut all = self.spoken();
         let n = all.iter().rposition(|line| line.from <= at + 0.5).unwrap_or(0);
@@ -272,7 +290,7 @@ pub fn others(guests: Vec<(String, String)>, addresses: &[String], names: &[Stri
 pub fn clock(seconds: f32) -> String {
     let all = seconds.max(0.0) as u32;
     let (hours, minutes, seconds) = (all / 3600, all / 60 % 60, all % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes:02}:{seconds:02}") }
 }
 
 /// How long a call was, in words.
@@ -681,6 +699,18 @@ mod tests {
     }
 
     #[test]
+    fn names_people_as_short_as_it_is_clear() {
+        let mut call = Call { guests: vec![("Laura Chen".into(), "laura@chenandmoss.example".into()), (String::new(), "tomas@chenandmoss.example".into())], ..Call::default() };
+        call.names.insert(1, "Laura Chen".into());
+        call.lines = [1, 2].map(|voice| Line { from: 0.0, till: 1.0, voice: Voice::Other(voice), words: "Hi".into(), times: vec![] }).into();
+        assert_eq!((call.by(Voice::Me), call.by(Voice::Other(1)), call.by(Voice::Other(2))), ("You".into(), "Laura".into(), "Not sure".into()));
+        assert_eq!((call.short("The kitchen"), call.short("tomas@chenandmoss.example"), call.short("")), ("The kitchen".into(), "tomas@chenandmoss.example".into(), String::new()));
+        call.names.insert(3, "Laura Moss".into());
+        call.lines.push(Line { voice: Voice::Other(4), ..call.lines[0].clone() });
+        assert_eq!((call.by(Voice::Other(1)), call.by(Voice::Other(3)), call.by(Voice::Other(4))), ("Laura Chen".into(), "Laura Moss".into(), "Speaker 4".into()), "two of them have the same first name, and two voices have none");
+    }
+
+    #[test]
     fn says_when_the_others_were_not_heard() {
         let mut call = call();
         assert!(!call.is_one_sided() && given(&call, 0)["missing"].is_null());
@@ -727,13 +757,13 @@ mod tests {
         assert!(call.summary.tasks[0].is_mine && !call.summary.tasks[1].is_mine);
         assert!(read_summary(&json!({ "topics": [] }), &call, 1).is_err() && read_summary(&json!({ "short": "x", "tasks": "none" }), &call, 1).is_err() && read_summary(&json!({ "short": "x", "topics": [{ "name": "Paper" }] }), &call, 1).is_err());
         let both = text(&call, Share::Both, "9 January 2027", "Ana Reyes");
-        assert!(["With Laura Chen, tomas@chenandmoss.example", "30 minutes", "\nPaper\n- They take 150 copies", "- Ana Reyes: send the last page (Friday)", "- Laura Chen: tells the printer\n", "Ana Reyes  0:00\nMorning both."].iter().all(|part| both.contains(part)), "{both}");
+        assert!(["With Laura Chen, tomas@chenandmoss.example", "30 minutes", "\nPaper\n- They take 150 copies", "- Ana Reyes: send the last page (Friday)", "- Laura Chen: tells the printer\n", "Ana Reyes  00:00\nMorning both."].iter().all(|part| both.contains(part)), "{both}");
         assert!(!both.contains("You") && !both.contains("ask about date") && !both.contains("uncoated!"), "their own notes stay with them");
         let (notes, words) = (text(&call, Share::Summary, "", ""), text(&call, Share::Transcript, "", ""));
-        assert!(!notes.contains("Transcript") && notes.contains("- Me: send") && !words.contains("Paper\n") && words.contains("Speaker 2  0:30"));
+        assert!(!notes.contains("Transcript") && notes.contains("- Me: send") && !words.contains("Paper\n") && words.contains("Speaker 2  00:30"));
         assert_eq!(file_name(&call, Share::Transcript), "Winter menu the cover, transcript");
         assert_eq!(file_name(&Call { title: "../".into(), ..Call::default() }, Share::Both), "Call, notes and transcript");
         assert!(fits(&call, &["uncoated".into(), "chen".into()]) && !fits(&call, &["marble".into()]));
-        assert_eq!((clock(3_725.9), clock(65.0), length(20.0), length(3_600.0), length(4_500.0)), ("1:02:05".into(), "1:05".into(), "under a minute".into(), "1 h".into(), "1 h 15 min".into()));
+        assert_eq!((clock(3_725.9), clock(65.0), length(20.0), length(3_600.0), length(4_500.0)), ("1:02:05".into(), "01:05".into(), "under a minute".into(), "1 h".into(), "1 h 15 min".into()));
     }
 }

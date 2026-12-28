@@ -1282,14 +1282,6 @@ impl Mails {
     }
 }
 
-/// The conversations that a recorded call belongs to.
-fn with_calls(store: &Store, index: &mut engine::index::Index, account: Option<u16>) -> Vec<Row> {
-    let threads: HashSet<u32> = crate::calls::linked().iter().filter(|(mail, date)| index.flags(*mail) & GONE == 0 && store.mail(*mail).is_ok_and(|one| one.date == *date)).map(|(mail, _)| index.thread(*mail)).collect();
-    let mut rows = if threads.is_empty() { vec![] } else { index.place(&Folder::Calls.filter(account, 0)) };
-    rows.retain(|row| threads.contains(&row.thread));
-    rows
-}
-
 /// The file with the top of the first list.
 /// Whether this is what SQLite says about a file that can no longer be read.
 pub fn is_damaged(trouble: &str) -> bool {
@@ -1493,7 +1485,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                         Folder::Needs => needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
                         Folder::Waits => needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?,
                         Folder::Clients => clients.rows(&store, &mut index, place.account, when::now())?,
-                        Folder::Calls => with_calls(&store, &mut index, place.account),
+                        Folder::Calls => vec![],
                         folder => index.place(&folder.filter(place.account, when::midnight(when::now(), 0))),
                     };
                     let mut unread = vec![];
@@ -1546,13 +1538,13 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 now: when::now(), offset: &when::offset, account: place.account,
                 place: &|name| Folder::named(name).map(|folder| folder.filter(place.account, today)),
             };
-            let hits = if text.is_empty() { None } else { search(&text, &mut index, open_words(&mut words, dir)?, &context, &mut sure, &|mail, body| store.read(mail, body).unwrap_or_default(), if is_left { NEXT_LOOK } else { FIRST_LOOK }) };
+            // The calls lie over this list with a list of their own. A mail under it could be archived without being seen.
+            let hits = if place.folder == Folder::Calls { Some(Hits::default()) } else if text.is_empty() { None } else { search(&text, &mut index, open_words(&mut words, dir)?, &context, &mut sure, &|mail, body| store.read(mail, body).unwrap_or_default(), if is_left { NEXT_LOOK } else { FIRST_LOOK }) };
             let Hits { mut rows, mut alike, marks, is_left: left } = match hits {
                 Some(hits) => hits,
                 None if place.folder == Folder::Needs => Hits { rows: needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Waits => Hits { rows: needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Clients => Hits { rows: clients.rows(&store, &mut index, place.account, when::now())?, ..Hits::default() },
-                None if place.folder == Folder::Calls => Hits { rows: with_calls(&store, &mut index, place.account), ..Hits::default() },
                 None => Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() },
             };
             // As in Edison, a mail that was just read stays among the unread ones until the person leaves the list.

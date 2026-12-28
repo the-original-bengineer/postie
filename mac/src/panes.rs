@@ -481,6 +481,7 @@ impl Panes {
                 scroll.setFrame(NSRect::new(NSPoint::new(0.0, top), NSSize::new(area.size.width, area.size.height - top)));
             }
         }
+        crate::stead::follow();
     }
 
     /// Gives every pane its room: as the person left it, or as we think best. The window has its size by now.

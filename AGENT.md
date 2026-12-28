@@ -108,9 +108,11 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 **Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart. In a Google Meet call in Chrome or a browser like it, Postie sees whose tile is marked as speaking and names the voices by that. Where that gives no clear answer you choose once whose a voice is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
 
-**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). You can change the client and the mail on the page of the call.
+**On the page of a call** three tabs show what was written up, the transcript and your notes. In the summary your own words are dark and what was added is grey. Press a line for the words behind it, and the bar at the foot jumps there to play them. Beside that are the promises to tick off, what the call is linked to, and the recap mail. With both Claude and ChatGPT on, press the other name in the summary to have that one write it. **…** has the rest: rename, write it again, keep the sound, delete.
 
-**Share It** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
+**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**.
+
+**Share** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
 
 - The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
 - The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI. That helper sees this one call, and no mail and no calendar.

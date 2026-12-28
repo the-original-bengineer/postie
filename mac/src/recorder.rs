@@ -111,7 +111,7 @@ thread_local! {
     /// Which apps were at it when it was looked last.
     static USED: RefCell<Vec<Used>> = const { RefCell::new(vec![]) };
     /// The call that a helper writes up now, and those that wait for it.
-    static SUMS: RefCell<(Option<u32>, VecDeque<u32>)> = RefCell::default();
+    static SUMS: RefCell<(Option<(u32, Helper)>, VecDeque<(u32, Helper)>)> = RefCell::default();
     /// Calls whose words are read once more from their sound.
     static READS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
 }
@@ -170,7 +170,7 @@ pub fn doing(id: u32) -> Option<&'static str> {
     if READS.with_borrow(|all| all.contains(&id)) {
         return Some("Reading the transcript\u{2026}");
     }
-    SUMS.with_borrow(|(now, next)| (*now == Some(id) || next.contains(&id)).then_some("Writing your summary\u{2026}"))
+    sums(id).map(|_| "Writing your summary\u{2026}")
 }
 
 /// Begins to look for calls, once, and goes on with what was cut short when the app ended.
@@ -550,12 +550,24 @@ pub fn writer() -> Option<Helper> {
     settings::with(|settings| settings.agents.then(|| if settings.chatgpt && settings.shows_chatgpt { Helper::ChatGpt } else { Helper::Claude }))
 }
 
+/// Who writes the summary of this call right now, or will as soon as another one is done.
+pub fn sums(id: u32) -> Option<Helper> {
+    SUMS.with_borrow(|(now, next)| now.iter().chain(next).find(|one| one.0 == id).map(|one| one.1))
+}
+
 /// Has the helper write the summary of a call. Says whether it will.
 pub fn sum(id: u32) -> bool {
+    writer().is_some_and(|helper| sum_by(id, helper))
+}
+
+/// The same with the one that the person has picked for this call.
+pub fn sum_by(id: u32, helper: Helper) -> bool {
     if writer().is_none() || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty() && call.notes.trim().is_empty()) {
         return false;
     }
-    SUMS.with_borrow_mut(|(now, next)| if *now != Some(id) && !next.contains(&id) { next.push_back(id) });
+    if sums(id).is_none() {
+        SUMS.with_borrow_mut(|(_, next)| next.push_back((id, helper)));
+    }
     next();
     crate::calls::renew();
     true
@@ -563,8 +575,13 @@ pub fn sum(id: u32) -> bool {
 
 /// One after the other, because the tools give the one call that is written up now.
 fn next() {
-    let id = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
-    let Some((id, helper)) = id.zip(writer()) else { return };
+    let one = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
+    let Some((id, helper)) = one else { return };
+    // The person has shut the helpers out since.
+    if writer().is_none() {
+        SUMS.take();
+        return;
+    }
     let (dir, app, taste, stop) = (dir(), agents::way(), claude::taste(helper), Stop::default());
     agents::sums(Some(id));
     let late = stop.clone();

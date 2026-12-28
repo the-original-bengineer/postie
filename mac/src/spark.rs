@@ -154,6 +154,21 @@ pub fn wash(pen: &Pen, area: CGRect, round: f64, much: f64) {
     CGContext::restore_g_state(to);
 }
 
+/// The same colours as a soft light around the middle of an area, for a page on which nothing stands but the mark.
+pub fn glow(pen: &Pen, area: CGRect) {
+    let parts: Vec<f64> = [(0xb98cff_u32, 0.13), (0x5e9fff, 0.07), (0x5e9fff, 0.0)].iter().flat_map(|(color, much)| [16, 8, 0].map(|shift| f64::from(color >> shift & 255) / 255.0).into_iter().chain([*much])).collect();
+    let places = [0.0, 0.55, 1.0];
+    let Some(space) = CGColorSpace::new_device_rgb() else { return };
+    // SAFETY: three colours with four parts each, and a place for each of them.
+    let Some(gradient) = (unsafe { CGGradient::with_color_components(Some(&space), parts.as_ptr(), places.as_ptr(), places.len()) }) else { return };
+    let to = Some(&*pen.0);
+    CGContext::save_g_state(to);
+    CGContext::translate_ctm(to, area.origin.x + area.size.width / 2.0, area.origin.y + area.size.height * 0.45);
+    CGContext::scale_ctm(to, area.size.width * 0.6, area.size.height * 0.5);
+    CGContext::draw_radial_gradient(to, Some(&gradient), CGPoint::new(0.0, 0.0), 0.0, CGPoint::new(0.0, 0.0), 1.0, CGGradientDrawingOptions(0));
+    CGContext::restore_g_state(to);
+}
+
 /// So high is the mark beside words.
 const MARK: f64 = 20.0;
 /// A light goes over the words, so wide and in so many seconds, in steps of this width.

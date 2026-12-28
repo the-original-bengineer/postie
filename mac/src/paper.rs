@@ -500,8 +500,8 @@ fn filed(t: &Theme, part: &Part, wide: f64, y: f64) -> Filed {
 #[derive(Default)]
 pub struct State {
     subject: RefCell<String>,
-    /// The recorded calls that belong to it: number, title and what is said under that.
-    calls: RefCell<Vec<(u32, String, String)>>,
+    /// The recorded calls that belong to it.
+    calls: RefCell<Vec<crate::calls::Card>>,
     tags: RefCell<Tags>,
     /// Where the label pills stand.
     pills: RefCell<Vec<CGRect>>,
@@ -561,8 +561,6 @@ fn under(press: &Press) -> &'static str {
 
 /// So much of a window is kept ready above and below it.
 const AHEAD: f64 = 0.5;
-/// How high the card of a recorded call is.
-const CALL: f64 = 46.0;
 
 define_class!(
     // SAFETY: NSView may be subclassed, and only methods meant for it are overridden.
@@ -1792,7 +1790,7 @@ impl Paper {
             Press::Unlabel(n) => format!("Remove label {}", self.ivars().tags.borrow().labels.get(n).map_or(String::new(), |tag| tag.1.clone())),
             Press::AddLabel => "Add label".into(),
             Press::Important => "Important".into(),
-            Press::Call(id) => self.ivars().calls.borrow().iter().find(|one| one.0 == id).map_or(String::new(), |one| format!("Open the call {}, {}", one.1, one.2)),
+            Press::Call(id) => self.ivars().calls.borrow().iter().find(|one| one.id == id).map_or(String::new(), crate::calls::Card::told),
         }
     }
 
@@ -1925,10 +1923,11 @@ impl Paper {
             state.pills.replace(pills);
             y += 22.0;
             // The calls with these people stand under all of that, the newest first.
-            for (id, ..) in state.calls.borrow().iter() {
-                y += 10.0;
-                press.push((rect(side(wide), y, right - side(wide), CALL), Press::Call(*id)));
-                y += CALL;
+            for call in state.calls.borrow().iter() {
+                let (across, high) = (right - side(wide), call.high(right - side(wide)));
+                y += 12.0;
+                press.push((rect(side(wide), y, across, high), Press::Call(call.id)));
+                y += high;
             }
             y
         })
@@ -2050,13 +2049,9 @@ impl Paper {
                         }
                         Press::Call(id) => {
                             let calls = state.calls.borrow();
-                            let Some((_, title, about)) = calls.iter().find(|one| one.0 == *id) else { continue };
-                            pen.round(*area, 12.0, &t.field);
-                            state.touch.draw(pen, t, n, *area, 12.0);
-                            pen.icon(&t.icons.calls, x + 14.0, y + 14.0, 18.0, &t.accent);
-                            pen.text(&t.chosen, &t.text, title, x + 44.0, y + 5.0, 19.0, area.size.width - 80.0);
-                            pen.text(&t.note, &t.grey, about, x + 44.0, y + 23.0, 18.0, area.size.width - 80.0);
-                            pen.icon(&t.icons.next, x + area.size.width - 26.0, y + 16.0, 14.0, &t.grey);
+                            let Some(call) = calls.iter().find(|one| one.id == *id) else { continue };
+                            call.draw(pen, t, *area);
+                            state.touch.draw(pen, t, n, *area, 18.0);
                         }
                         _ => {}
                     }

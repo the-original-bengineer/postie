@@ -175,6 +175,9 @@ impl Window {
         if picked > 1 {
             return self.header.tell(&format!("{} selected", grouped(picked as u64)));
         }
+        if self.place().folder == Folder::Calls {
+            return self.header.tell(&calls::tell());
+        }
         if !self.header.typed().trim().is_empty() {
             return self.header.tell(&if doing.offline {
                 "Offline, so only mail on this Mac is searched".into()
@@ -218,7 +221,8 @@ impl Window {
     /// Why the list has nothing in it, when it has nothing.
     fn empty(&self) -> Option<blank::What> {
         use blank::What::{Coming, Nothing};
-        if self.list.len() > 0 || !self.known.get() {
+        // The calls have a list of their own, which says so by itself.
+        if self.list.len() > 0 || !self.known.get() || self.place().folder == Folder::Calls {
             return None;
         }
         let (doing, place, typed) = (DOING.get(), self.place(), self.header.typed());
@@ -259,7 +263,7 @@ impl Window {
             Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
             Folder::Waits => nothing(|i| &i.waits, "Nothing to Follow Up", "When you ask somebody something and hear nothing for three days, the conversation is listed here. Archive takes it off this list."),
             Folder::Files => nothing(|i| &i.papers, "No Files Yet", "Contracts, decks, PDFs and other documents that come with your mail are listed here."),
-            Folder::Calls => nothing(|i| &i.calls, "No Mail with a Call", "When a call was with somebody who writes to you, their conversation is listed here."),
+            Folder::Calls => None,
             Folder::Clients => nothing(|i| &i.clients, "No Clients Yet", "Companies that you write to and that write back are listed here by themselves."),
             Folder::Calendar => nothing(|i| &i.today, "Your Calendar", ""),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
@@ -332,7 +336,15 @@ impl Window {
             if let (true, Some(account)) = (named.is_empty(), place.account) {
                 with_mails(|mails| if let Some(own) = mails.accounts.borrow().iter().find(|own| own.id == account) { scope.clone_from(&own.name) });
             }
+            if place.folder == Folder::Calls {
+                scope = place.folder.name().into();
+            }
             self.header.name(&format!("Results in {scope}"));
+        }
+        if place.folder == Folder::Calls {
+            // They are all on this Mac, and nobody has to be asked for more of them.
+            self.tell();
+            return stead::renew();
         }
         self.asking.set(!text.trim().is_empty());
         self.tell();
@@ -366,6 +378,7 @@ impl Window {
         if panes::kind() == panes::Kind::Off && self.reader.opened().is_some() {
             self.reader.close(None);
         }
+        calls::back();
     }
 
     /// Closes a mail that lies over the list. Says whether there was one.
@@ -376,7 +389,7 @@ impl Window {
             self.list.back();
             stead::settle();
         }
-        over
+        over || calls::back()
     }
 
     /// The list is out of sight while something lies over it, or it would show through where that has nothing drawn yet. The keys stay with it.
