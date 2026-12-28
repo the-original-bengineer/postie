@@ -48,7 +48,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/lessons/restricted-tools.md](../../../docs/map/lessons/restricted-tools.md) `6ca74c6e7a4e`
 - [docs/map/lessons/sound-rate.md](../../../docs/map/lessons/sound-rate.md) `effe3a929290`
 - [docs/map/objects/CONTEXT.md](../../../docs/map/objects/CONTEXT.md) `cdac2a860715`
-- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `9d55ef9d7f52`
+- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `f9aad435bb47`
 - [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `06f8394083f1`
 - [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `0f4f15353cb1`
 - [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `3883f6654ad1`
@@ -75,7 +75,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [GEMINI.md](../../../GEMINI.md) `42fbbc9d55ee`
 - [LICENSE](../../../LICENSE) `3972dc9744f6`
 - [NOTICE](../../../NOTICE) `c4d912a0e97a`
-- [README.md](../../../README.md) `9001964eab79`
+- [README.md](../../../README.md) `244f33167444`
 - [SECURITY.md](../../../SECURITY.md) `cdd15bc9440e`
 
 ## Repository tooling
