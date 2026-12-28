@@ -116,7 +116,7 @@ fn all() -> Value {
         tool("read_client", "Read which client this is about", "The one client whose agreements the person wants to see: their name, a query for search_mail that finds all mail with them, what is noted already, and since when mail is new.", json!({}), &[], true),
         tool(
             "note_agreed", "Note what was agreed",
-            "Notes down what the person and this client have settled, for the page of the client in the app. Each entry has the mail that settles it, and the person can open that from there. Nothing happens to the mail or the calendar.",
+            "Notes down what the person and this client have settled, for the page of the client in the app. Each entry has the mail that settles it, and the person can open that from there. One with a figure that the conversation does not have up to that mail is left out. Nothing happens to the mail or the calendar.",
             json!({
                 "client": { "type": "string", "description": "The \"client\" that read_client gave" },
                 "entries": { "type": "array", "minItems": 1, "maxItems": 60, "items": {

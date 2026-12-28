@@ -40,31 +40,31 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/CONTEXT.md](../../../docs/map/CONTEXT.md) `2cfb621a929d`
 - [docs/map/effects/CONTEXT.md](../../../docs/map/effects/CONTEXT.md) `7acb8da10896`
 - [docs/map/lessons/CONTEXT.md](../../../docs/map/lessons/CONTEXT.md) `40d3f45c5d19`
-- [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) `10fba02d6c2c`
-- [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) `768a7495a2f6`
-- [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `6cba1643a62b`
+- [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) `77e3ea6be127`
+- [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) `e7d00bff14c0`
+- [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `9737a55fbc5b`
 - [docs/map/lessons/forecast-hours.md](../../../docs/map/lessons/forecast-hours.md) `0dd29442757b`
 - [docs/map/lessons/quoted-pictures.md](../../../docs/map/lessons/quoted-pictures.md) `e37436b04cfd`
-- [docs/map/lessons/restricted-tools.md](../../../docs/map/lessons/restricted-tools.md) `d6df4076024d`
+- [docs/map/lessons/restricted-tools.md](../../../docs/map/lessons/restricted-tools.md) `fe1754be4727`
 - [docs/map/lessons/sound-rate.md](../../../docs/map/lessons/sound-rate.md) `9b1638deb6ce`
 - [docs/map/objects/CONTEXT.md](../../../docs/map/objects/CONTEXT.md) `cdac2a860715`
-- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `506bef363496`
+- [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `d2eb52c2987f`
 - [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `fd821dfa73c3`
-- [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `38ba373243bc`
-- [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `721b5705ddf8`
+- [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `8e008fa16b0b`
+- [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `3390f5d14f26`
 - [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `f0f402a4ab41`
 - [docs/map/objects/mail.md](../../../docs/map/objects/mail.md) `a222b41b0f2b`
 - [docs/map/objects/window.md](../../../docs/map/objects/window.md) `d0fd210c145b`
 - [docs/map/processes/CONTEXT.md](../../../docs/map/processes/CONTEXT.md) `46c1a7e5f600`
-- [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `2adf712acec4`
-- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `6d9616e361e8`
+- [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `6d29979b6d0f`
+- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `8526132ea51a`
 - [docs/map/processes/mail-sync.md](../../../docs/map/processes/mail-sync.md) `83ea5872c209`
 
 ## Project
 
 - [.gitattributes](../../../.gitattributes) `8189bc01eeb7`
 - [.gitignore](../../../.gitignore) `9c1fe3bdd55a`
-- [AGENT.md](../../../AGENT.md) `eb8620e6eb41`
+- [AGENT.md](../../../AGENT.md) `e2fc643ff4d1`
 - [AGENTS.md](../../../AGENTS.md) `5795d7471e27`
 - [CLAUDE.md](../../../CLAUDE.md) `336cc4fbf19b`
 - [CODE_OF_CONDUCT.md](../../../CODE_OF_CONDUCT.md) `c967f5a62201`
@@ -119,7 +119,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agent/Cargo.toml](../../../agent/Cargo.toml) `6111ba401305`
 - [agent/examples/bridge.rs](../../../agent/examples/bridge.rs) `e75454ee6a8c`
 - [agent/examples/panel.rs](../../../agent/examples/panel.rs) `29ddf48844ca`
-- [agent/src/agreed.rs](../../../agent/src/agreed.rs) `6106303e1990` · Client, Entry, Kind, Page, add(), looked(), of(), put(), question(), since()
+- [agent/src/agreed.rs](../../../agent/src/agreed.rs) `5dde1dafcfb1` · Client, Entry, Kind, Page, add(), is_backed(), looked(), of(), put(), question(), since()
 - [agent/src/answer.rs](../../../agent/src/answer.rs) `7616a85d9b39` · Block, Kind, Run, model(), read()
 - [agent/src/brief.rs](../../../agent/src/brief.rs) `97bcc3a77ab1` · Brief, Fact, Meeting, begins(), follow_up(), forget(), is_due(), key(), link(), of(), question(), save(), tidy(), with()
 - [agent/src/calls/hear.rs](../../../agent/src/calls/hear.rs) `54ab6b800378` · Cut, Echo, Levels, Pace, Piece, Rate, Tape, level(), mend(), read()
@@ -129,7 +129,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agent/src/chase.rs](../../../agent/src/chase.rs) `51f06a983df8` · Chase, News, leaves(), look(), open(), plain(), question(), ready(), set(), stop(), with()
 - [agent/src/claude.rs](../../../agent/src/claude.rs) `910914d9759e` · Model, Question, Said, SignIn, Stop, Taste, ask(), command(), doing(), find(), hear(), links(), models(), seek(), seen(), settle(), shown(), sign_in(), who()
 - [agent/src/codex.rs](../../../agent/src/codex.rs) `91b951962ae8` · ask(), find(), models(), sign_in()
-- [agent/src/desk.rs](../../../agent/src/desk.rs) `e4c07047f6fe` · Desk, latest(), written()
+- [agent/src/desk.rs](../../../agent/src/desk.rs) `7556d97d57c5` · Desk, latest(), written()
 - [agent/src/door.rs](../../../agent/src/door.rs) `779dbdf059ae` · open(), path()
 - [agent/src/free.rs](../../../agent/src/free.rs) `f8b904450ecb` · Calendar, Wish, free(), minutes()
 - [agent/src/holds.rs](../../../agent/src/holds.rs) `25c3cb2e00da` · Hold, News, begin(), end(), look(), of_event(), open(), put()
@@ -140,9 +140,9 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [agent/src/rest.rs](../../../agent/src/rest.rs) `3dc3b1624101` · Rest, wants(), why()
 - [agent/src/style.rs](../../../agent/src/style.rs) `30f0cded40c3` · Style, own_words(), read(), refused(), samples(), write()
 - [agent/src/talk.rs](../../../agent/src/talk.rs) `9e09c947303a` · run()
-- [agent/src/tools.rs](../../../agent/src/tools.rs) `4098be6de971` · of()
+- [agent/src/tools.rs](../../../agent/src/tools.rs) `b7f93eee75dd` · of()
 - [agent/tests/pace.rs](../../../agent/tests/pace.rs) `078441700135`
-- [agent/tests/whole.rs](../../../agent/tests/whole.rs) `05a47a3cffa3`
+- [agent/tests/whole.rs](../../../agent/tests/whole.rs) `06b59d27cebd`
 
 ## docs
 
