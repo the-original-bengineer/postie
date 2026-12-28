@@ -1,5 +1,6 @@
 //! How the conversation with a helper looks: what the person asked in a bubble at the right, and the answer as text with headings, points and links into the mail.
 use agent::answer::{self, Kind, Run};
+use agent::claude::Goal;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker, define_class, msg_send};
@@ -78,14 +79,14 @@ fn set(looks: &Looks, key: &NSString, value: &AnyObject) {
     unsafe { looks.setObject_forKey(value, ProtocolObject::from_ref(key)) };
 }
 
-fn add(text: &NSMutableAttributedString, words: &str, font: &NSFont, color: &NSColor, style: &NSMutableParagraphStyle, link: Option<u32>) {
+fn add(text: &NSMutableAttributedString, words: &str, font: &NSFont, color: &NSColor, style: &NSMutableParagraphStyle, link: Option<Goal>) {
     let looks: Looks = NSMutableDictionary::new();
     // SAFETY: the keys are constants of AppKit.
     unsafe {
         set(&looks, NSFontAttributeName, font);
         set(&looks, NSForegroundColorAttributeName, color);
         set(&looks, NSParagraphStyleAttributeName, style);
-        link.iter().for_each(|mail| set(&looks, NSLinkAttributeName, &NSString::from_str(&format!("#{mail}"))));
+        link.iter().for_each(|goal| set(&looks, NSLinkAttributeName, &NSString::from_str(&goal.written())));
     }
     // SAFETY: the values have the types that AppKit expects.
     let part = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(words), &looks) };
@@ -167,7 +168,7 @@ pub fn write(text: &NSMutableAttributedString, who: Who, words: &str, is_first: 
                 style.setHeadIndent(8.0);
             }
             for run in &block.runs {
-                add(text, &run.words, &font(run, size, block.kind == Kind::Head), &plain, &style, run.mail);
+                add(text, &run.words, &font(run, size, block.kind == Kind::Head), &plain, &style, run.opens);
             }
             add(text, "\n", &NSFont::systemFontOfSize(size), &plain, &style, None);
         },

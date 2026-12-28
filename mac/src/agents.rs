@@ -16,11 +16,12 @@ use engine::changes::Action;
 use engine::compose::Origin;
 use engine::when;
 use engine::outbox::DraftRevision;
+use engine::place::Folder;
 use engine::worker::{Assistant, Event, Paper, Receipt};
 use serde_json::json;
 
 use crate::deed::{many, next_name};
-use crate::{composer, settings, toast, with_mails, with_window};
+use crate::{calls, composer, settings, toast, with_mails, with_window};
 
 /// The window answers within this, unless something is wrong.
 const SOON: Duration = Duration::from_secs(10);
@@ -95,7 +96,13 @@ pub fn before() -> Before {
         with_mails(|mails| before.place = if typed.is_empty() { mails.title(window.place()) } else { format!("Results for {typed}") });
         // What lies behind the calendar is not what the person sees.
         if !crate::is_covered() {
-            (before.open, before.picked) = (window.reader.opened(), window.list.meant());
+            before.open = window.reader.opened();
+            // The list of the calls lies over the one of the mail, and a mail from the page of a call over that page.
+            if window.place().folder == Folder::Calls {
+                before.call = calls::seen().map(|call| call.0).filter(|_| before.open.is_none());
+            } else {
+                before.picked = window.list.meant();
+            }
         }
     });
     before

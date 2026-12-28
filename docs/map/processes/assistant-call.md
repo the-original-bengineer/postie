@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: f9cf3118d66553ac
+Reviewed: a4910bfb5525f5fe
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -23,9 +23,9 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Steps
 
-1. The [headless entry](../../../mac/src/agents.rs#L49-L57) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
+1. The [headless entry](../../../mac/src/agents.rs#L50-L58) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
 2. [Line::may](../../../agent/src/talk.rs#L84-L108) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L112) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
-3. [Desk::call](../../../agent/src/desk.rs#L127-L167) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L270-L280) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
+3. [Desk::call](../../../agent/src/desk.rs#L129-L171) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L277-L287) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
 
 ## If you change this
 
@@ -38,8 +38,8 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## See
 
-[Socket startup](../../../mac/src/agents.rs#L59-L67), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
+[Socket startup](../../../mac/src/agents.rs#L60-L68), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L921) and [bridge reconnection](../../../agent/tests/whole.rs#L1132).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L955) and [bridge reconnection](../../../agent/tests/whole.rs#L1166).

@@ -176,6 +176,17 @@ pub fn has(event: &str) -> bool {
     !event.is_empty() && shown().iter().any(|call| call.event == event)
 }
 
+/// The call whose page the person sees, with its title.
+pub fn seen() -> Option<(u32, String)> {
+    chosen().filter(|_| is_here()).map(|call| (call.id, call.title.clone()))
+}
+
+/// Whether anything was recorded yet.
+pub fn are_there() -> bool {
+    want_all();
+    count() > 0
+}
+
 /// How many there are.
 fn count() -> u32 {
     STATE.with_borrow(|state| state.all.iter().filter(|call| !state.hidden.contains(&call.id)).count() as u32)
@@ -268,6 +279,15 @@ pub fn open_at(id: u32, said: Option<String>) {
             y.inspect(|y| stead::scroll((y - ABOVE).max(0.0)));
         });
     });
+}
+
+/// Goes to a call that a helper has named, and to what was said at this second. It can be gone by now.
+pub fn show(id: u32, at: Option<f32>) {
+    if is_hidden(id) || calls::of(&dir(), id).is_none() {
+        return toast::show("This call is not here any more", None, 5.0);
+    }
+    crate::brief::close();
+    open_moment(id, at);
 }
 
 /// Goes to what was said in a call at this second. The next press on the button plays it from there. Where nobody knows when it was, only the call opens.

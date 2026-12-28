@@ -1,6 +1,7 @@
 //! What Claude has written, as the panel shows it: headings, points and words in bold, and conversations to press. The addresses of web pages stay plain words, so that no
 //! answer leads anywhere else.
-use crate::claude::links;
+use crate::calls;
+use crate::claude::{Goal, links};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -18,8 +19,8 @@ pub struct Run {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
-    /// The conversation that a press on them opens.
-    pub mail: Option<u32>,
+    /// What a press on them opens.
+    pub opens: Option<Goal>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +90,7 @@ fn kind(line: &str, deep: usize) -> (Kind, &str) {
 fn put(words: &str, look: &Run, out: &mut Vec<Run>) {
     match out.last_mut() {
         _ if words.is_empty() => {}
-        Some(last) if (last.bold, last.italic, last.code, last.mail) == (look.bold, look.italic, look.code, look.mail) => last.words.push_str(words),
+        Some(last) if (last.bold, last.italic, last.code, last.opens) == (look.bold, look.italic, look.code, look.opens) => last.words.push_str(words),
         _ => out.push(Run { words: words.into(), ..look.clone() }),
     }
 }
@@ -154,7 +155,7 @@ fn inline(text: &str, look: &Run, out: &mut Vec<Run>) {
     put(&text[from..], look, out);
 }
 
-/// Claude writes #123 behind the name of a conversation. The person sees an arrow there, and the word before it opens it too. A number with no word before it stays.
+/// Claude writes #123 behind the name of a conversation. The person sees an arrow there, and the word before it opens it too. A number with no word before it stays. For a moment in a call they see its time.
 fn open(runs: Vec<Run>) -> Vec<Run> {
     let mut out: Vec<Run> = vec![];
     for run in runs {
@@ -163,17 +164,23 @@ fn open(runs: Vec<Run>) -> Vec<Run> {
             continue;
         }
         let mut at = 0;
-        for (place, mail) in links(&run.words) {
+        for (place, goal) in links(&run.words) {
             let mut before = &run.words[at..place.start];
             at = place.end;
+            if let Goal::Call(_, Some(second)) = goal {
+                put(before, &run, &mut out);
+                out.push(Run { words: format!("{}{ARROW}", calls::clock(second as f32)), opens: Some(goal), ..run.clone() });
+                continue;
+            }
             // The brackets around a single number go with it.
             if before.ends_with('(') && run.words[at..].starts_with(')') {
                 before = &before[..before.len() - 1];
                 at += 1;
             }
             put(before, &run, &mut out);
-            if !lead(&mut out, mail) {
-                out.push(Run { words: format!("#{mail}"), mail: Some(mail), ..run.clone() });
+            if !lead(&mut out, goal) {
+                let words = if matches!(goal, Goal::Call(..)) { format!("the call{ARROW}") } else { goal.written() };
+                out.push(Run { words, opens: Some(goal), ..run.clone() });
             }
         }
         put(&run.words[at..], &run, &mut out);
@@ -181,18 +188,18 @@ fn open(runs: Vec<Run>) -> Vec<Run> {
     out
 }
 
-/// Lets the last word lead to this conversation, if there is one that leads nowhere yet.
-fn lead(out: &mut Vec<Run>, mail: u32) -> bool {
+/// Lets the last word lead there, if there is one that leads nowhere yet.
+fn lead(out: &mut Vec<Run>, goal: Goal) -> bool {
     // The space between the bold name and the number may be a run of its own.
-    let gap = out.last().is_some_and(|last| last.words.trim().is_empty() && last.mail.is_none());
+    let gap = out.last().is_some_and(|last| last.words.trim().is_empty() && last.opens.is_none());
     let Some(n) = out.len().checked_sub(if gap { 2 } else { 1 }) else { return false };
     let last = &out[n];
     let words = last.words.trim_end();
     let from = words.rfind(char::is_whitespace).map_or(0, |at| at + words[at..].chars().next().map_or(1, char::len_utf8));
-    if last.mail.is_some() || last.code || !words[from..].contains(char::is_alphanumeric) {
+    if last.opens.is_some() || last.code || !words[from..].contains(char::is_alphanumeric) {
         return false;
     }
-    let link = Run { words: format!("{}{ARROW}", &words[from..]), mail: Some(mail), ..last.clone() };
+    let link = Run { words: format!("{}{ARROW}", &words[from..]), opens: Some(goal), ..last.clone() };
     let head = words[..from].to_string();
     out.truncate(n + 1);
     if head.is_empty() {
@@ -245,7 +252,7 @@ mod tests {
                         words = format!("{sign}{words}{sign}");
                     }
                 }
-                run.mail.map_or(words.clone(), |mail| format!("<{mail}:{words}>"))
+                run.opens.map_or(words.clone(), |goal| format!("<{}:{words}>", &goal.written()[1..]))
             }).collect();
             format!("{}{kind}{runs}", if block.apart { "~" } else { "" })
         }).collect()
@@ -271,6 +278,12 @@ mod tests {
     }
 
     #[test]
+    fn a_moment_of_a_call_shows_its_time() {
+        assert_eq!(told("Laura wants **oak** (#1798413456@95)."), ["Laura wants *oak* (<1798413456@95:01:35 \u{2197}>)."]);
+        assert_eq!(told("In Winter panels #1798413456. (#1798413456)"), ["In Winter <1798413456:panels \u{2197}>. <1798413456:the call \u{2197}>"]);
+    }
+
+    #[test]
     fn a_sign_alone_is_only_a_sign() {
         for line in ["2 * 3 * 4", "snake_case_name and _x", "a ** b", "5 > 3", "Costs $5* today", "[not a link] (yet)", "#hashtag"] {
             assert_eq!(told(line), [line], "{line}");
@@ -289,7 +302,7 @@ mod tests {
     fn a_web_page_stays_words() {
         assert_eq!(told("See [the page](https://bad.example/x) now"), ["See the page (https://bad.example/x) now"]);
         assert_eq!(told("[https://a.example](https://a.example)"), ["https://a.example"]);
-        assert!(read("[#12](https://bad.example)").iter().flat_map(|block| &block.runs).all(|run| run.mail.is_none_or(|mail| mail == 12)));
+        assert!(read("[#12](https://bad.example)").iter().flat_map(|block| &block.runs).all(|run| run.opens.is_none_or(|goal| goal == Goal::Mail(12))));
     }
 
     #[test]
