@@ -17,7 +17,7 @@ use crate::composer::{self, Start};
 use crate::draw::{Color, Font, Pen, Theme, rect, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::mails::Opened;
-use crate::{agents, brief, claude, faces, paper, settings, toast, with_mails, with_window};
+use crate::{agents, brief, calls, claude, faces, paper, settings, toast, with_mails, with_window};
 
 const LEFT: f64 = 16.0;
 /// The card with the account.
@@ -42,7 +42,7 @@ pub struct Usual {
     is_offered: fn() -> bool,
 }
 
-pub const USUAL: [Usual; 8] = [
+pub const USUAL: [Usual; 9] = [
     Usual {
         icon: |i| &i.needs, name: "What needs me today?", words: "What needs me today? Go through my inbox, sort what waits for me, and tell me what to do first.", needs_open: false, is_offered: || true,
     },
@@ -51,6 +51,11 @@ pub const USUAL: [Usual; 8] = [
         words: "Who hasn't replied to me? Go through Follow Up, and sort out what is settled. For at most 5 where I really wait for something, write a short friendly nudge as a draft, unless there is a draft already. \
          Then tell me whom I wait for, for what and how long.",
         needs_open: false, is_offered: || true,
+    },
+    Usual {
+        icon: |i| &i.record, name: "What came out of my calls?",
+        words: "What came out of my calls of the last 7 days? For each call tell me in a line or two what was settled and what is still open, with the moment at which it was said. Then list what I still have to do, the most urgent first.",
+        needs_open: false, is_offered: calls::are_there,
     },
     Usual { icon: |i| &i.signature, name: "Learn how I write", words: LEARN, needs_open: false, is_offered: || !crate::style::is_known() },
     Usual { icon: |i| &i.left, name: "Summarise", words: "Summarise this conversation: what it is about, where it stands, and what is asked of me.", needs_open: true, is_offered: || true },
@@ -97,6 +102,8 @@ pub enum How {
 struct Home {
     /// The conversation that is open.
     open: Option<Opened>,
+    /// The recorded call that is open, with its title.
+    call: Option<(u32, String)>,
 }
 
 thread_local! {
@@ -114,19 +121,21 @@ fn learn(change: impl FnOnce(&mut Home)) -> bool {
 
 /// Looks which conversation is open now. Says whether that is another one than before.
 pub fn turned() -> bool {
-    let (mail, mut open) = (agents::before().open, None);
-    if let Some(mail) = mail {
+    let (before, mut open) = (agents::before(), None);
+    let call = calls::seen().filter(|call| before.call == Some(call.0));
+    if let Some(mail) = before.open {
         with_mails(|mails| open = mails.opened(mail));
     }
-    learn(|home| home.open = open)
+    learn(|home| (home.open, home.call) = (open, call))
 }
 
 /// What the helper sees when it is asked now: a picture and a few words.
 pub fn about() -> (Pick, String) {
     HOME.with_borrow(|home| -> (Pick, String) {
-        match &home.open {
-            Some(open) => (|i| &i.email, format!("{}: {}", day::first(&open.name), open.subject)),
-            None => (|i| &i.inbox, "Your mail".into()),
+        match (&home.open, &home.call) {
+            (Some(open), _) => (|i| &i.email, format!("{}: {}", day::first(&open.name), open.subject)),
+            (None, Some((_, title))) => (|i| &i.record, title.clone()),
+            (None, None) => (|i| &i.inbox, "Your mail".into()),
         }
     })
 }
@@ -361,7 +370,7 @@ pub fn fill(page: &Page, wide: f64, helper: Helper, how: How, free: f64) {
         }
         How::Off => {
             lines.title(&format!("{name} can help with your mail"));
-            lines.note(&format!("If you turn this on, {name} can search and read your mail, archive, label, flag and snooze it, write drafts and prepare invites."));
+            lines.note(&format!("If you turn this on, {name} can search and read your mail and what was said in your recorded calls, archive, label, flag and snooze mail, write drafts and prepare invites."));
             lines.note("It cannot send or delete, and what it organises can be undone.");
             lines.note(&format!("It works through {program} on this Mac, with your own account. What it reads goes to {}. You can turn it off again in Settings.", helper.maker()));
             lines.y += 6.0;

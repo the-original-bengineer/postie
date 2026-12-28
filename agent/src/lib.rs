@@ -191,6 +191,8 @@ pub struct Before {
     pub picked: Vec<u32>,
     /// What the list shows, as the person reads it.
     pub place: String,
+    /// The recorded call that is open, by `calls::Call::id`.
+    pub call: Option<u32>,
 }
 
 /// What the app does for an agent. Each of these waits until it is done, and says when it could not be.

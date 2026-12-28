@@ -1,7 +1,7 @@
 //! The calls that this app has recorded: what was said and by whom, what the person noted while they spoke, and what an agent made of it afterwards.
 //!
 //! Each call has a folder of its own beside the mail, with `call.json` and, for some weeks, the sound. All of it stays on this Mac, except for the words, which go to the helper that writes the
-//! summary. That one gets this one call and can do nothing but hand in its summary and the mail that comes after it, which `recap` has. `hear` has what turns sound into pieces of speech, and `watch` says when a
+//! summary. That one gets this one call and can do nothing but hand in its summary and the mail that comes after it, which `recap` has. When the person asks about their calls, `asked` has what the helper gets. `hear` has what turns sound into pieces of speech, and `watch` says when a
 //! call begins and ends.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::brief::tidy;
 
+pub mod asked;
 pub mod hear;
 pub mod names;
 pub mod promised;

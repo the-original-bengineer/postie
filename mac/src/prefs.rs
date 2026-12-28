@@ -1478,7 +1478,7 @@ fn agents(form: &mut Form, now: &Settings) {
     });
     form.row();
     form.say(
-        "An agent such as Claude can then read and search your mail, archive, label, flag and snooze it, and write drafts. It cannot send, delete or unsubscribe. \
+        "An agent such as Claude can then read and search your mail and what was said in your recorded calls, archive, label, flag and snooze mail, and write drafts. It cannot send, delete or unsubscribe. \
          What it reads goes to the company that runs the agent.",
         WIDE - 2.0 * LEFT,
     );

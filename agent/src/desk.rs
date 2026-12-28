@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use engine::changes::Action;
 use engine::compose::{self, Letter, Origin, is_address, person, prefixed};
-use engine::index::{BACK, DRAFT, FILES, FLAGGED, Filter, GONE, INBOX, LIST, PINNED, Row, SENT, SNOOZED, SPAM, TRASH, UNREAD, WAITS};
+use engine::index::{BACK, DRAFT, FILES, FLAGGED, Filter, GONE, INBOX, Index, LIST, PINNED, Row, SENT, SNOOZED, SPAM, TRASH, UNREAD, WAITS};
 use engine::people::{addresses, groups};
 use engine::place::Folder;
 use engine::rich::{self, Line, Look, Piece};
@@ -20,6 +20,8 @@ use engine::worker::{Paper, Receipt};
 use serde_json::{Map, Value, json};
 
 use crate::brief::{self, Brief, Fact};
+use crate::calls::Call;
+use crate::calls::asked;
 use crate::calls::recap::{self, Recap};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
@@ -150,6 +152,8 @@ impl Desk {
             "read_client" => self.client(),
             "note_agreed" => self.agree(given),
             "note_stand" => self.stand(given),
+            "search_calls" => self.calls(given),
+            "read_past_call" => self.past_call(given),
             "read_call" => self.call_said(given),
             "save_call_summary" => self.call_summary(given),
             "save_call_recap" => self.call_recap(given),
@@ -302,6 +306,9 @@ impl Desk {
         }
         if before.picked.len() > 1 {
             answer["picked"] = before.picked.into();
+        }
+        if let Some(call) = before.call.and_then(|id| calls::of(&self.dir, id)) {
+            answer["open_call"] = json!({ "call": call.id, "title": call.title, "when": clock::written(call.id) });
         }
         Ok(answer)
     }
@@ -542,6 +549,34 @@ impl Desk {
         self.note("save_meeting_brief");
         self.app.prepared();
         Ok(json!({ "done": "Saved. The person sees it in their brief." }))
+    }
+
+    /// The recorded calls that fit what the person asks about.
+    fn calls(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let day = |name: &str| -> Done<Option<u32>> {
+            match text(given_, name)? {
+                "" => Ok(None),
+                typed => clock::read(typed).map(Some).ok_or_else(|| format!("Give \"{name}\" as a date, such as 2026-12-28.")),
+            }
+        };
+        let wish = asked::Wish { words: text(given_, "query")?.into(), with: text(given_, "with")?.into(), since: day("since")?, before: day("before")?, limit: given(given_, "limit", number)?.map(|limit| limit as usize) };
+        self.note("search_calls");
+        let index = self.store.assistant_index().map_err(broken)?;
+        Ok(asked::find(&calls::all(&self.dir), &wish, |call| self.mail_of(&index, call)))
+    }
+
+    /// One of them, with every word.
+    fn past_call(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let id = given(given_, "call", number)?.ok_or("Which one? Give its \"call\".")?;
+        let call = calls::of(&self.dir, id).filter(|call| call.end > 0).ok_or("There is no recorded call with this number, or it is still going on. Look for it with search_calls.")?;
+        self.note(&format!("read_past_call {id}"));
+        let index = self.store.assistant_index().map_err(broken)?;
+        Ok(asked::whole(&call, self.mail_of(&index, &call), given(given_, "from", number)?.unwrap_or(0) as usize))
+    }
+
+    /// The mail that a call belongs to, unless its number stands for another one by now.
+    fn mail_of(&self, index: &Index, call: &Call) -> Option<u32> {
+        call.mail.filter(|(mail, date)| (*mail as usize) < index.len() && index.date(*mail) == *date && self.store.assistant_can_read(*mail).unwrap_or(false)).map(|one| one.0)
     }
 
     /// The call that has just ended, for the one who writes its summary.

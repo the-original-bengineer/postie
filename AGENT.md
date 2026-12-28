@@ -19,12 +19,12 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 | Search and read mail, and the words inside attached files | Delete mail or mark it as spam |
 | Find conversations where somebody waits for you, or you for them | Unsubscribe or block |
 | Archive, label, flag, snooze, set reminders, mark as read | See Trash and Spam |
-| See which conversation is open and what is picked in the list | Read or change a draft that you began |
+| See which conversation or call is open and what is picked in the list | Read or change a draft that you began |
 | Sort the lists Needs You and Follow Up | Change a draft of its own that you have edited or have open |
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
 | See when you are free, once you allow it, and when guests are | See what is in your calendar, but for one meeting at a time while it [prepares that](#your-brief), once you allow it |
-| Write up a call that you recorded and the mail that comes after it, if the app asks it to | Hear the sound of a call, or read calls at any other time |
+| Look things up in the calls that you recorded, when you ask, and write up the one that has just ended with the mail after it | Hear the sound of a call, or look into your calls while it works by itself |
 | Fill in an invite and open it for you | Send an invite, or put something into your calendar |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
@@ -38,7 +38,8 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 `Shift+Cmd+K`. Before you ask anything it offers the questions that you may want to ask. While a mail is open it says something about that one as well, with **Say yes**, **Say no** and **Offer other times**. Claude reads nothing before you press a button or ask. How your day stands is on [your brief](#your-brief).
 
 - **The line under the names** says which model answers, with which account. A click opens a card where you choose another model and how hard it thinks. **Automatic** leaves both to Claude Code or Codex. The choice holds from your next question on, for each of the two by itself, and only in the panel: the morning sort and the notes for a meeting take what Claude Code gives by itself.
-- **The line in the box** says what Claude sees when you ask now: the open mail, or your mail.
+- **The line in the box** says what Claude sees when you ask now: the open mail or call, or your mail.
+- **Links** in an answer lead to the conversation, or to [the moment in a call](#calls), that it speaks of.
 - **The star** says what goes on. It turns while Claude reads, breathes with small stars around it while Claude thinks, and three of them follow each other while Claude writes. If you have chosen less motion in the settings of macOS, it stands still.
 - **A draft** comes back as a card. **Open and send** opens it in a window where you send it yourself. **Shorter** and **Warmer** have Claude write the same draft again.
 
@@ -130,10 +131,13 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 **Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**. The clients to choose from stand in the order of the alphabet, and typing the first letters goes to one.
 
+**Ask about your calls** in the panel, such as *What did Laura say about the price?*, *When did we settle on oak?* or, with a call open, *What did I leave unanswered?* Claude or ChatGPT looks through your calls for it and reads those that fit. Behind what somebody said stands its time, and a click on it opens the transcript at that moment, where you can play it. **What came out of my calls?** goes through the last seven days. Words can be misheard, so press the time where it matters.
+
 **Share** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
 
 - The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
-- The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI, and for the recap mail the notes on [how you write](#how-you-write). That helper sees this one call, and no mail and no calendar. It cannot send, and the recap mail is no draft at your mail service before you open it.
+- The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI, and for the recap mail the notes on [how you write](#how-you-write). The one who writes that sees this one call, and no mail and no calendar. It cannot send, and the recap mail is no draft at your mail service before you open it.
+- Once agents are on, the panel can also search all of your calls and read them, with their titles and guests, whenever you ask something. What fits goes to Anthropic or OpenAI. What runs without you asking, such as the morning sort and the notes for a meeting, cannot open them. A call that you delete is gone for the panel too.
 - For the names from Google Meet turn Postie on in System Settings, Privacy & Security, **Accessibility**; **Settings, General, Calls** has a button that leads there. While a call is recorded Postie reads the page of that call and no other one, and only as long as its tab is in front in its window. Beside the call it keeps `meet.txt`, which says how the page was made, with every word on it blanked out. That helps to repair this when Google changes the page. The same place has the switch to turn it off.
 - You need no headphones. What the microphone hears of the others from the loudspeakers is left out of your words. While both of you talk at once, some of your words can go with it. The recording itself has everything.
 - The first call fetches the speech model, about 630 MB, from huggingface.co. Until it is there the call is recorded, and the words follow.

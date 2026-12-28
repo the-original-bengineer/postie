@@ -5,7 +5,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::time::{Duration, Instant};
 
 use agent::agreed;
-use agent::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste};
+use agent::claude::{self, EFFORTS, Goal, Model, Question, Said, SignIn, Stop, Taste};
 use agent::{Helper, Reach, answer, morning};
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, Weak};
@@ -25,7 +25,7 @@ use crate::forms::{Form, Page};
 use crate::side::{self, Side};
 use crate::spark::{self, Light, Play};
 use crate::start::{self, How, USUAL};
-use crate::{agents, glass, panes, settings, toast, with_mails, with_window};
+use crate::{agents, calls, glass, panes, settings, toast, with_mails, with_window};
 
 const WIDE: f64 = 340.0;
 /// The slider with the names, and the line with the account under it, which is there only where a helper is let at the mail.
@@ -181,9 +181,12 @@ define_class!(
         /// Nothing but our own links is followed, so no answer can lead out of this app.
         #[unsafe(method(textView:clickedOnLink:atIndex:))]
         fn clicked(&self, _view: &NSTextView, link: &AnyObject, _at: usize) -> bool {
-            if let Some(mail) = link.downcast_ref::<NSString>().and_then(|link| link.to_string().strip_prefix('#')?.parse().ok()) {
+            if let Some(goal) = link.downcast_ref::<NSString>().and_then(|link| Goal::read(link.to_string().strip_prefix('#')?)) {
                 // The view is still at work in this click.
-                DispatchQueue::main().exec_async(move || go_to(mail));
+                DispatchQueue::main().exec_async(move || match goal {
+                    Goal::Mail(mail) => go_to(mail),
+                    Goal::Call(call, second) => calls::show(call, second.map(|second| second as f32)),
+                });
             }
             true
         }
