@@ -1,4 +1,4 @@
-//! The brief: how the day stands, what comes next and who waits, on a sheet of glass over the light of the hour. The sun stands where the day is now. Whoever
+//! The brief: how the day stands, what comes next and who waits, on a sheet over the light of the hour. The sun stands where the day is now. Whoever
 //! drags it along its way sees the rest of the day under it, in the weather of that hour.
 //!
 //! Everything here is read from this Mac. Only when the person has turned it on does Claude prepare the next meeting (`agent::brief`).
@@ -22,30 +22,30 @@ use engine::when;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions as Fit, NSCursor, NSEvent, NSGlassEffectView, NSPopover, NSPopoverBehavior, NSScrollView, NSScrollerStyle, NSView, NSViewController, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView,
+    NSAutoresizingMaskOptions as Fit, NSCursor, NSEvent, NSPopover, NSPopoverBehavior, NSScrollView, NSScrollerStyle, NSView, NSViewController,
 };
 use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_core_graphics::{CGColorSpace, CGContext, CGGradient, CGGradientDrawingOptions, CGLineJoin, CGPath};
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
-use objc2_quartz_core::{CADisplayLink, CAGradientLayer, CALayer};
+use objc2_quartz_core::CADisplayLink;
 
 use crate::button::{Button, Style};
 use crate::composer::{self, Start};
-use crate::draw::{Font, Pen, rect, rgb, rgba, themed};
+use crate::draw::{Font, Pen, Theme, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::keys::What;
 use crate::mails::{Last, Place, START, Told, Worked};
 use crate::marks::{self, About, Is};
-use crate::sky::{Heaven, SUN, Shape, changed, colour, glint, radial};
+use crate::sky::{Heaven, SUN, Shape, changed};
 use crate::touch::{come, fade, is_still, slide};
 use crate::{Window, air, calls, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
 
-/// Around the words on the sky, and around the sheet of glass.
+/// Around the words on the sky, and around the sheet.
 const LEFT: f64 = 40.0;
 const RIGHT: f64 = 52.0;
 const AROUND: f64 = 16.0;
-const ROUND: f64 = 30.0;
+/// The corners of the sheet.
+pub const ROUND: f64 = 20.0;
 /// Inside the sheet, and between its two halves. Under so much width they stand under each other.
 const PAD: f64 = 34.0;
 const GAP: f64 = 68.0;
@@ -84,6 +84,8 @@ pub struct Look {
     pub link: u32,
     pub good: (u32, u32, f64),
     pub open: (u32, u32, f64),
+    /// It lies on a page that nothing shines through, so its buttons look as on every other page.
+    pub solid: bool,
 }
 
 impl Look {
@@ -93,10 +95,17 @@ impl Look {
 
     pub fn of(dark: bool) -> Self {
         if dark {
-            Self { dark, ink: 0xf5f5f8, grey: 0xb9bdd0, line: (0xffffff, 0.13), soft: (0xffffff, 0.1), link: 0xa3c5ff, good: (0x7fdcb0, 0x5ad296, 0.18), open: (0xffd09a, 0xffa046, 0.2) }
+            Self { dark, ink: 0xf5f5f8, grey: 0xb9bdd0, line: (0xffffff, 0.13), soft: (0xffffff, 0.1), link: 0xa3c5ff, good: (0x7fdcb0, 0x5ad296, 0.18), open: (0xffd09a, 0xffa046, 0.2), solid: false }
         } else {
-            Self { dark, ink: 0x1c1a1e, grey: 0x5a5760, line: (0x321c0e, 0.12), soft: (0xffffff, 0.6), link: 0x1b52b4, good: (0x136246, 0x1f7a5c, 0.15), open: (0x8a3d00, 0xf5861f, 0.2) }
+            Self { dark, ink: 0x1c1a1e, grey: 0x5a5760, line: (0x321c0e, 0.12), soft: (0xffffff, 0.6), link: 0x1b52b4, good: (0x136246, 0x1f7a5c, 0.15), open: (0x8a3d00, 0xf5861f, 0.2), solid: false }
         }
+    }
+
+    /// The colours of the sheet, with the accent colour and the contrast that the person has chosen for their Mac.
+    fn solid(t: &Theme) -> Self {
+        let own = Self::of(t.dark);
+        let (ink, grey) = if t.contrast { (t.text_hex, if t.dark { 0xe2e2e8 } else { 0x38363c }) } else { (own.ink, own.grey) };
+        Self { ink, grey, soft: if t.dark { (0xffffff, 0.06) } else { (0x1c1a1e, 0.04) }, line: (own.line.0, if t.contrast { 0.5 } else { own.line.1 }), link: t.accent_hex, solid: true, ..own }
     }
 }
 
@@ -125,7 +134,7 @@ impl Fonts {
         let font = Font::system;
         Self {
             date: font(13.0, semibold, 0.0), hello: [64.0, 54.0, 44.0, 36.0, 28.0].map(|size| (size, font(size, bold, size * -0.036))).into(), words: font(19.0, plain, -0.15),
-            stop: font(14.0, semibold, -0.07), time: font(12.5, plain, 0.0), title: font(34.0, bold, -1.0), lesser: font(25.0, bold, -0.6), head: font(20.0, bold, -0.4), people: font(14.0, plain, 0.0),
+            stop: font(14.0, semibold, -0.07), time: font(12.5, plain, 0.0), title: font(34.0, bold, -1.0), lesser: font(25.0, bold, -0.6), head: font(18.0, bold, -0.36), people: font(14.0, plain, 0.0),
             fact: font(15.0, plain, -0.07), plain: font(13.0, plain, 0.0), strong: font(13.0, medium, 0.0), small: font(12.0, plain, 0.0), button: font(15.0, semibold, 0.0), letter: font(16.0, semibold, 0.0), heat: font(36.0, semibold, -1.4),
         }
     }
@@ -160,15 +169,9 @@ struct Held {
     drags: bool,
 }
 
-/// The glass of the sheet, the light on it, and the page with the words.
+/// The sheet, which nothing shines through, and the page with the words on it.
 struct Sheet {
-    glass: Retained<NSView>,
-    /// Its y axis points down.
-    root: Retained<CALayer>,
-    fill: Retained<CAGradientLayer>,
-    through: Retained<CAGradientLayer>,
-    edge: Retained<CAGradientLayer>,
-    storm: Retained<CALayer>,
+    ground: Retained<NSView>,
     page: Retained<Page>,
 }
 
@@ -207,7 +210,8 @@ pub struct State {
     unfolded: Cell<Option<u32>>,
     /// What was ticked off just now and still stands there with its tick, and since when.
     ticked: RefCell<Vec<(Key, Instant)>>,
-    glints: Cell<bool>,
+    /// The place that the sheet has. It is only as tall as what stands on it.
+    room: Cell<CGRect>,
     /// The person wants to see their week, also when it is not over yet. How it went, and how soon they answered in it and in the one before.
     weekly: Cell<bool>,
     week: RefCell<Week>,
@@ -466,8 +470,8 @@ fn show(w: &Window) {
         board.place();
         come(board);
         if let Some(sheet) = board.ivars().sheet.get() {
-            let to = sheet.glass.frame().origin;
-            slide(&sheet.glass, NSPoint::new(to.x, to.y + 46.0), 0.6);
+            let to = sheet.ground.frame().origin;
+            slide(&sheet.ground, NSPoint::new(to.x, to.y + 46.0), 0.6);
         }
         let day = board.ivars().day.borrow().clone();
         if day.now > day.from {
@@ -826,7 +830,7 @@ fn fill_weather(page: &Page) {
     let wide = page.frame().size.width;
     let Some(now) = weather::now() else {
         sheet.text(|f| &f.head, look.ink, &if weather::city().is_empty() { "No city yet".into() } else { weather::city() }, 20.0, 16.0, 26.0, wide - 40.0);
-        sheet.paragraph(|f| &f.plain, look.grey, if weather::city().is_empty() { "Type your city in Settings, General, Brief." } else { "There is no word from the weather service yet. It is asked again in a few minutes." }, 20.0, 46.0, 18.0, wide - 40.0, 3);
+        sheet.paragraph(|f| &f.plain, look.grey, if weather::city().is_empty() { "Type your city in Settings, Brief." } else { "There is no word from the weather service yet. It is asked again in a few minutes." }, 20.0, 46.0, 18.0, wide - 40.0, 3);
         return page.end(104.0);
     };
     sheet.text(|f| &f.head, look.ink, &now.city.name, 20.0, 14.0, 26.0, wide - 140.0);
@@ -853,7 +857,7 @@ fn fill_weather(page: &Page) {
     let room = with_fonts(|f| f.strong.width(words));
     sheet.link(words, wide - 20.0 - room, 166.0, || {
         close_weather();
-        crate::prefs::open(crate::prefs::Tab::General, None);
+        crate::prefs::open(crate::prefs::Tab::Brief, None);
     });
     page.end(196.0);
 }
@@ -931,9 +935,10 @@ impl Lines<'_> {
 
     /// The picture of somebody, or the first letter of their name. Whoever writes can be a company, and then `trusted` says whether its logo may stand there. A guest never is one.
     fn face(&self, letter: &str, address: &str, trusted: Option<bool>, colors: (u32, u32), area: CGRect) {
-        let (letter, address, ring) = (letter.to_string(), address.to_string(), if self.look.dark { (0x28264a, 0.9) } else { (0xffffff, 0.92) });
+        let (letter, address, solid) = (letter.to_string(), address.to_string(), self.look.solid);
         self.form.paint(area, move |pen, t, area| {
-            pen.disc(rect(area.origin.x - 2.0, area.origin.y - 2.0, area.size.width + 4.0, area.size.height + 4.0), &rgba(ring.0, ring.1));
+            let ring = if solid { t.white.clone() } else if t.dark { rgba(0x28264a, 0.9) } else { rgba(0xffffff, 0.92) };
+            pen.disc(rect(area.origin.x - 2.0, area.origin.y - 2.0, area.size.width + 4.0, area.size.height + 4.0), &ring);
             match trusted.map_or_else(|| crate::faces::guest(&address), |trusted| crate::faces::among(&address, trusted)) {
                 Some(face) => pen.face(&face, area, &t.line),
                 None => with_fonts(|f| {
@@ -954,9 +959,15 @@ impl Lines<'_> {
     }
 }
 
-/// The ground of a button on glass.
+/// The ground of a button, on glass or on the sheet.
 pub fn capsule(pen: &Pen, area: CGRect, main: bool, look: Look) {
     let radius = area.size.height / 2.0;
+    if look.solid {
+        return themed(|t| {
+            let ground = if main { t.accent.clone() } else { crate::calls::page::button(t) };
+            pen.round(area, radius, &ground);
+        });
+    }
     // Where macOS has no glass the sheet is white, and white on it would be nothing.
     if !main && !look.dark && !glass::is_there() {
         pen.round(area, radius, &rgba(look.ink, 0.06));
@@ -977,55 +988,14 @@ pub fn capsule(pen: &Pen, area: CGRect, main: bool, look: Look) {
     pen.border(area, radius, &rgba(0xffffff, 0.22));
 }
 
-/// Glass for a sheet of this size, with room for something on it. What comes first goes into the window, and what comes second holds what is on the glass.
-pub fn pane(mtm: MainThreadMarker, area: CGRect, radius: f64) -> (Retained<NSView>, Retained<NSView>) {
-    let whole = rect(0.0, 0.0, area.size.width, area.size.height);
-    let ground = NSView::initWithFrame(NSView::alloc(mtm), whole);
-    ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
-    ground.setWantsLayer(true);
-    if let Some(layer) = ground.layer() {
-        layer.setCornerRadius(radius);
-        layer.setMasksToBounds(true);
-    }
-    if glass::is_there() {
-        let glass = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), area);
-        glass.setCornerRadius(radius);
-        glass.setContentView(Some(&ground));
-        return (glass.into_super(), ground);
-    }
-    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), area);
-    blur.setMaterial(NSVisualEffectMaterial::Popover);
-    blur.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
-    blur.setState(NSVisualEffectState::Active);
-    blur.setWantsLayer(true);
-    if let Some(layer) = blur.layer() {
-        layer.setCornerRadius(radius);
-        layer.setMasksToBounds(true);
-    }
-    blur.addSubview(&ground);
-    (blur.into_super(), ground)
-}
-
 impl Sheet {
     fn new(mtm: MainThreadMarker) -> Self {
         let area = rect(0.0, 0.0, 800.0, NEEDS);
-        let (glass, ground) = pane(mtm, area, ROUND);
-        // The light lies in a view of its own under the words, because AppKit orders the layers of views by itself.
-        let light = NSView::initWithFrame(NSView::alloc(mtm), area);
-        light.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
-        light.setWantsLayer(true);
-        let (root, fill, through, edge, storm) = (CALayer::new(), CAGradientLayer::layer(), radial(), radial(), CALayer::new());
-        root.setGeometryFlipped(true);
-        fill.setStartPoint(CGPoint::new(0.5, 0.0));
-        fill.setEndPoint(CGPoint::new(0.5, 1.0));
-        through.setBounds(rect(0.0, 0.0, 1_120.0, 500.0));
-        edge.setBounds(rect(0.0, 0.0, 660.0, 5.0));
-        root.setCornerRadius(ROUND);
-        root.setMasksToBounds(true);
-        root.setBorderWidth(1.0);
-        [&*fill as &CALayer, &through, &storm, &edge].into_iter().for_each(|layer| root.addSublayer(layer));
-        if let Some(own) = light.layer() {
-            own.addSublayer(&root);
+        let ground = NSView::initWithFrame(NSView::alloc(mtm), area);
+        ground.setWantsLayer(true);
+        if let Some(layer) = ground.layer() {
+            layer.setCornerRadius(ROUND);
+            layer.setMasksToBounds(true);
         }
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), area);
         scroll.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
@@ -1036,33 +1006,15 @@ impl Sheet {
         page.bare();
         page.on_escape(|| _ = takes(What::Back));
         scroll.setDocumentView(Some(&page));
-        ground.addSubview(&light);
         ground.addSubview(&scroll);
-        Self { glass, root, fill, through, edge, storm, page }
+        Self { ground, page }
     }
 
-    fn lay(&self, area: CGRect) {
-        self.glass.setFrame(area);
-        let whole = rect(0.0, 0.0, area.size.width, area.size.height);
-        changed(0.0, || [&*self.root as &CALayer, &self.fill, &self.storm].into_iter().for_each(|layer| layer.setFrame(whole)));
-    }
-
-    /// The light of the sky on the glass and through it. `x` is where the sun stands over its left end.
-    fn shine(&self, sky: &Sky, x: f64, seconds: f64) {
-        changed(0.0, || {
-            self.through.setPosition(CGPoint::new(x, -40.0));
-            self.edge.setPosition(CGPoint::new(x, 1.0));
-        });
-        changed(seconds, || {
-            let (body, thick) = (if sky.is_dark { 0x17183a } else { 0xffffff }, sky.glass());
-            colour(&self.fill, &[(0.0, body, (thick + 0.12).min(0.94)), (1.0, body, thick)]);
-            let much = (if sky.is_dark { 0.26 } else { 0.34 }) * (1.0 - sky.veiled * 0.6);
-            colour(&self.through, &[(0.0, sky.sun, much), (1.0, sky.sun, 0.0)]);
-            let lit = if sky.is_dark { mix(sky.sun, 0xffffff, 0.5) } else { 0xffffff };
-            colour(&self.edge, &[(0.0, lit, 0.95), (1.0, lit, 0.0)]);
-            self.root.setBorderColor(Some(&rgba(0xffffff, if sky.is_dark { 0.16 } else { 0.5 })));
-            self.storm.setOpacity(sky.air.thunder as f32);
-        });
+    /// The colour of a page as macOS has it now.
+    fn dress(&self) {
+        if let Some(layer) = self.ground.layer() {
+            changed(0.0, || themed(|t| layer.setBackgroundColor(Some(&t.white))));
+        }
     }
 }
 
@@ -1081,7 +1033,7 @@ impl Board {
         let (heaven, sheet) = (Heaven::new(mtm, frame), Sheet::new(mtm));
         let back = Button::new(mtm, rect(0.0, 0.0, 116.0, 34.0), None, "Back to now", "", Style::Framed, false, || with_board(Board::to_now));
         back.setHidden(true);
-        for view in [&*heaven as &NSView, &over, &sheet.glass, &disc, &back] {
+        for view in [&*heaven as &NSView, &over, &sheet.ground, &disc, &back] {
             this.addSubview(view);
         }
         let state = this.ivars();
@@ -1169,7 +1121,7 @@ impl Board {
     /// Puts everything where it belongs in a page of this size.
     fn place(&self) {
         let (state, size) = (self.ivars(), self.bounds().size);
-        let (Some(heaven), Some(over), Some(sheet)) = (state.heaven.get(), state.over.get(), state.sheet.get()) else { return };
+        let (Some(heaven), Some(over)) = (state.heaven.get(), state.over.get()) else { return };
         if size.width < 200.0 || size.height < 200.0 {
             return;
         }
@@ -1189,7 +1141,7 @@ impl Board {
         // The words come first, then the sheet, and what is left lets the sun rise higher.
         let rest = size.height - AROUND - NEEDS - (words.origin.y + words.size.height) - over_it - UNDER;
         let high = rest.clamp(HIGH.1, HIGH.0);
-        // In a tall window some of what is still left goes to the sky, and not all of it to empty glass.
+        // In a tall window some of what is still left goes to the sky, and not all of it to the sheet.
         let over_it = over_it + ((rest - HIGH.0).max(0.0) * 0.3).min(60.0);
         let foot = words.origin.y + words.size.height + over_it + high;
         let from = (foot + UNDER).round();
@@ -1198,12 +1150,7 @@ impl Board {
         state.way.set(Way { from: day.from, till: day.till, left: free.origin.x + LEFT, wide: (free.size.width - LEFT - RIGHT).max(1.0), foot, high });
         drop(day);
         heaven.lay(Shape { wide: size.width, high: size.height, foot, sheet: area, words });
-        let is_new = sheet.glass.frame().size != area.size;
-        sheet.lay(area);
-        if is_new {
-            state.glints.set(false);
-            self.fill(false);
-        }
+        if state.room.replace(area).size.width != area.size.width { self.fill(false) } else { self.fit() }
         self.paint(0.0);
         self.cursors();
         self.beside();
@@ -1223,17 +1170,13 @@ impl Board {
         let (Some(heaven), Some(over), Some(sheet), Some(disc)) = (state.heaven.get(), state.over.get(), state.sheet.get(), state.sun.get()) else { return };
         let time = self.time();
         let sky = sky_at(time);
-        let air = sky.air;
         if state.sky.replace(sky).is_pale != sky.is_pale && is_shown() {
             with_window(|w| w.header.tone());
         }
         let (x, y) = self.sun_at();
         heaven.show(&sky, (x, y), seconds);
-        if air.thunder > 0.02 && !state.glints.replace(true) {
-            glint(&sheet.storm);
-        }
         self.beside();
-        sheet.shine(&sky, x - sheet.glass.frame().origin.x, seconds);
+        sheet.dress();
         disc.setFrameOrigin(NSPoint::new(x - SUN / 2.0, y - SUN / 2.0));
         disc.setNeedsDisplay(true);
         over.setNeedsDisplay(true);
@@ -1591,15 +1534,17 @@ impl Board {
         let state = self.ivars();
         let Some(sheet) = state.sheet.get() else { return };
         let (page, time) = (&sheet.page, self.time());
-        // The glass has its size at once, and what is in it follows a little later.
-        let size = sheet.glass.frame().size;
+        let size = state.room.get().size;
+        if size.width < 1.0 {
+            return;
+        }
         let day = state.day.borrow().clone();
         let event = day.about(time).cloned();
         *state.about.borrow_mut() = event.as_ref().map(|event| meeting_of(event).key).unwrap_or_default();
         page.clear();
         // Its height stays until the new one is known, or what is in sight would jump to the top.
         page.setFrameSize(NSSize::new(size.width, page.frame().size.height));
-        let lines = Lines { form: Form::new(page), look: Look::now() };
+        let lines = Lines { form: Form::new(page), look: themed(Look::solid) };
         let inner = size.width - 2.0 * PAD;
         let (first, second, y) = if inner >= TWO - 2.0 * PAD {
             let first = ((inner - GAP) * 1.26 / 2.26).round();
@@ -1625,13 +1570,23 @@ impl Board {
             lines.form.paint(rect(second.origin.x - GAP / 2.0, 32.0, 1.0, (end.max(last) - 46.0).max(10.0)), move |pen, _, area| pen.fill(area, &rgba(color, much)));
         }
         // Where all of it comes from stands at the foot.
-        let foot = (end.max(last) + 14.0).max(size.height - 32.0);
+        let foot = end.max(last) + 18.0;
         page.part("foot");
         lines.text(|f| &f.small, lines.look.grey, &self.made(event.as_ref()), PAD, foot, 18.0, inner);
-        page.end(foot + 26.0);
+        page.end(foot + 36.0);
+        self.fit();
         if blends {
             fade(page);
         }
+    }
+
+    /// Makes the sheet as tall as what stands on it, or as its place allows. What is longer scrolls.
+    fn fit(&self) {
+        let (state, room) = (self.ivars(), self.ivars().room.get());
+        let (Some(sheet), Some(heaven)) = (state.sheet.get(), state.heaven.get()) else { return };
+        let area = rect(room.origin.x, room.origin.y, room.size.width, sheet.page.ends().clamp(120.0, room.size.height.max(120.0)));
+        sheet.ground.setFrame(area);
+        heaven.under(area);
     }
 
     /// From what and when this was put together.
@@ -1652,8 +1607,8 @@ impl Board {
         };
         lines.text(|f| &f.title, look.ink, title, x, y + 8.0, 42.0, wide);
         let (high, _) = lines.paragraph(|f| &f.fact, look.grey, words, x, y + 58.0, 22.0, wide.min(460.0), 4);
-        lines.button(|f| &f.button, if day.is_known { "Open your calendar" } else { "Connect a calendar" }, x, y + 74.0 + high, 44.0, 24.0, true, || DispatchQueue::main().exec_async(week::open));
-        y + 74.0 + high + 44.0
+        lines.button(|f| &f.button, if day.is_known { "Open your calendar" } else { "Connect a calendar" }, x, y + 74.0 + high, crate::look::HIGH, 24.0, true, || DispatchQueue::main().exec_async(week::open));
+        y + 74.0 + high + crate::look::HIGH
     }
 
     /// The meeting: when, what and with whom, what is known about it, and the way into it.
@@ -1720,7 +1675,7 @@ impl Board {
         let mut at = x;
         let soon = !event.call.is_empty() && event.start < day.now + 3_600 && event.end > day.now;
         let own = event.clone();
-        at += lines.button(|f| &f.button, if soon { "Join call" } else { "Open in calendar" }, at, y, 44.0, 24.0, true, move || {
+        at += lines.button(|f| &f.button, if soon { "Join call" } else { "Open in calendar" }, at, y, crate::look::HIGH, 24.0, true, move || {
             if soon {
                 planner::join(&own);
                 return meeting::show(&own);
@@ -1732,16 +1687,16 @@ impl Board {
             });
         }) + 10.0;
         if !people.is_empty() {
-            at += lines.button(|f| &f.button, "Get me ready", at, y, 44.0, 20.0, false, move || get_ready(&one)) + 14.0;
+            at += lines.button(|f| &f.button, "Get me ready", at, y, crate::look::HIGH, 20.0, false, move || get_ready(&one)) + 14.0;
         }
         // Whoever has Claude here can let it prepare this, and is asked first.
         let (agents, on) = settings::with(|settings| (settings.agents, settings.prepares_meetings));
         if agents && !on && !people.is_empty() && at - x + 170.0 < wide {
-            lines.link("Let Claude prepare this", at, y + 12.0, offer);
+            lines.link("Let Claude prepare this", at, y + 9.0, offer);
         } else if claude::is_preparing() && at - x + 150.0 < wide {
-            lines.text(|f| &f.plain, look.grey, "Claude is reading\u{2026}", at, y + 12.0, 20.0, wide - (at - x));
+            lines.text(|f| &f.plain, look.grey, "Claude is reading\u{2026}", at, y + 9.0, 20.0, wide - (at - x));
         }
-        y + 44.0
+        y + crate::look::HIGH
     }
 
     /// What is known about a meeting: from Claude, or else what this Mac finds by itself. Each with its name, a word about how it stands, and the mail that says so.
@@ -1828,7 +1783,7 @@ impl Board {
             lines.text(|f| &f.plain, look.grey, &one.words, left, y + 31.0, 19.0, room);
             let draft = one.draft;
             let long = with_fonts(|f| f.date.width(does)).ceil() + 30.0;
-            lines.button(|f| &f.date, does, x + wide - long, y + 14.0, 34.0, 15.0, false, move || match draft {
+            lines.button(|f| &f.date, does, x + wide - long, y + 15.0, 32.0, 15.0, false, move || match draft {
                 Some(_) => with_board(|board| {
                     let state = board.ivars();
                     state.unfolded.set(if state.unfolded.get() == Some(mail) { None } else { Some(mail) });
@@ -1889,7 +1844,7 @@ impl Board {
                     let half = area.size.width / 2.0 * much.max(0.0);
                     let (x, y) = (area.origin.x + area.size.width / 2.0, area.origin.y + area.size.height / 2.0);
                     pen.disc(rect(x - half, y - half, 2.0 * half, 2.0 * half), &rgb(accent));
-                    pen.faint(((p - 0.35) / 0.4).clamp(0.0, 1.0), || pen.icon(&t.icons.check, area.origin.x + 4.0, area.origin.y + 4.0, 14.0, &rgb(if look.dark { 0x17183a } else { 0xffffff })));
+                    pen.faint(((p - 0.35) / 0.4).clamp(0.0, 1.0), || pen.icon(&t.icons.check, area.origin.x + 4.0, area.origin.y + 4.0, 14.0, &t.on_accent));
                 }
             });
             let own = one.clone();
@@ -1904,7 +1859,7 @@ impl Board {
             let late = match (one.is_dated, days) { (false, _) => format!("said {}", said_at(one.date)), (true, 0) => "due today".into(), (true, 1) => "due yesterday".into(), (true, days) => format!("{days} days late") };
             lines.text(|f| &f.small, if one.is_dated && days > 0 { look.open.0 } else { look.grey }, &format!("{}, {late}", one.told()), x + 36.0, y + 8.0 + high, 18.0, room);
             let own = one.clone();
-            lines.button(|f| &f.date, words, x + wide - long, y + 10.0, 34.0, 15.0, false, move || put_off(&own));
+            lines.button(|f| &f.date, words, x + wide - long, y + 11.0, 32.0, 15.0, false, move || put_off(&own));
             y += high + 38.0;
             lines.rule(x, y - 2.0, wide);
         }
@@ -1944,7 +1899,7 @@ impl Board {
             lines.face(&letter, &to, None, colors, rect(x, y + 12.0, 38.0, 38.0));
             lines.text(|f| &f.stop, look.ink, &firm.name, left, y + 11.0, 20.0, room);
             lines.paragraph(|f| &f.plain, look.grey, &words, left, y + 31.0, 19.0, room, 2);
-            lines.button(|f| &f.date, "Write", x + wide - long, y + 14.0, 34.0, 15.0, false, move || composer::write_for("", &to, "", ""));
+            lines.button(|f| &f.date, "Write", x + wide - long, y + 15.0, 32.0, 15.0, false, move || composer::write_for("", &to, "", ""));
             let place = firm.place.clone();
             y += high + 2.0;
             lines.link("Not now", left, y, move || missed::put_off(&place));
@@ -2011,12 +1966,12 @@ impl Board {
         }
         y += 14.0;
         let tomorrow = when::midnight(day.now, -1);
-        lines.button(|f| &f.button, "See tomorrow", x, y, 44.0, 24.0, true, move || DispatchQueue::main().exec_async(move || {
+        lines.button(|f| &f.button, "See tomorrow", x, y, crate::look::HIGH, 24.0, true, move || DispatchQueue::main().exec_async(move || {
             week::open();
             week::go(tomorrow);
         }));
-        lines.link("Your week so far", x, y + 60.0, || DispatchQueue::main().exec_async(open_week));
-        y + 84.0
+        lines.link("Your week so far", x, y + 54.0, || DispatchQueue::main().exec_async(open_week));
+        y + 78.0
     }
 
     /// The end of the week: with whom the time went, what got done, what is still open, and how Monday begins.
@@ -2124,17 +2079,17 @@ impl Board {
             y += 26.0;
         }
         y += 14.0;
-        lines.button(|f| &f.button, "See Monday", x, y, 44.0, 24.0, true, move || DispatchQueue::main().exec_async(move || {
+        lines.button(|f| &f.button, "See Monday", x, y, crate::look::HIGH, 24.0, true, move || DispatchQueue::main().exec_async(move || {
             week::open();
             week::go(monday);
         }));
         if !is_over {
-            lines.link("Back to today", x, y + 60.0, || with_board(|board| {
+            lines.link("Back to today", x, y + 54.0, || with_board(|board| {
                 board.ivars().weekly.set(false);
                 board.glide();
                 board.ivars().over.get().inspect(|over| over.setNeedsDisplay(true));
             }));
-            return y + 84.0;
+            return y + 78.0;
         }
         y + 44.0
     }
@@ -2236,7 +2191,7 @@ fn leave_for(place: Place) {
 fn offer() {
     crate::ask(
         "Let Claude prepare your meetings?",
-        "Before a meeting Claude gets its title, time and guests, and reads your mail with them. It says where things stand, what they wait for and what you promised. That goes to Anthropic without you asking each time, and counts towards your Claude account. You can turn it off in Settings, General, Brief.",
+        "Before a meeting Claude gets its title, time and guests, and reads your mail with them. It says where things stand, what they wait for and what you promised. That goes to Anthropic without you asking each time, and counts towards your Claude account. You can turn it off in Settings, Claude and ChatGPT.",
         &["Turn On".into()],
         |_| {
             crate::prefs::choose(|settings| settings.prepares_meetings = true);

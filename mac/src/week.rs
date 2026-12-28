@@ -16,15 +16,17 @@ use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
 
 use crate::button::{Button, Style};
+use crate::calls::page::{Ink, capsule, capsule_wide, line, segments, width};
 use crate::draw::{Pen, Theme, account, rect, rgb, rgba, themed};
+use crate::forms::{Form, Page};
 use crate::keys::What;
+use crate::look::{self, HIGH, SIDE, TOP};
 use crate::mails::{Place, START};
 use crate::marks::{self, About, Is};
 use crate::touch::{Touch, fade};
 use crate::{Window, card, plan, planner, quick, settings, today, with_window};
 
-/// The line with the buttons, the one with the days, and an event over whole days, of which so many rows are shown at most.
-const BAR: f64 = 52.0;
+/// The line with the days, and an event over whole days, of which so many rows are shown at most.
 const HEAD: f64 = 48.0;
 const ROW: f64 = 22.0;
 const ROWS: usize = 4;
@@ -70,8 +72,10 @@ impl Seen {
 pub struct State {
     scroll: OnceCell<Retained<NSScrollView>>,
     grid: OnceCell<Retained<Grid>>,
-    /// Today, back, on, a day, a week, and a new event.
-    bar: RefCell<Vec<Retained<Button>>>,
+    /// What days these are, and the way to others. It ends here.
+    head: OnceCell<Retained<Page>>,
+    named: RefCell<Option<(String, f64, usize)>>,
+    ends: Cell<f64>,
     help: RefCell<Vec<Retained<Button>>>,
     /// Any moment of the first day, and how many there are.
     from: Cell<u32>,
@@ -499,7 +503,11 @@ pub fn renew() {
     crate::today::renew();
     crate::brief::renew();
     if is_shown() {
-        with_window(Window::tell);
+        with_window(|w| {
+            w.tell();
+            // A calendar that has just been connected takes new events.
+            w.header.place();
+        });
     }
 }
 
@@ -655,6 +663,11 @@ pub fn is_connected() -> bool {
     !planner::book().calendars.is_empty()
 }
 
+/// Whether the calendar is in front and can take a new event.
+pub fn is_ready() -> bool {
+    is_shown() && is_connected()
+}
+
 /// An event among the hours, with its title and as much else as there is room for.
 fn block(pen: &Pen, t: &Theme, event: &Event, color: u32, area: CGRect, over: bool, now: u32) {
     ground(pen, t, event, color, area, over);
@@ -713,17 +726,9 @@ impl Board {
         let scroll = grid.scroll();
         this.addSubview(&scroll);
         Touch::watch(&this, false);
-        let framed = |words: &str, act: fn()| Button::new(mtm, rect(0.0, 0.0, 60.0, 28.0), None, words, "", Style::Framed, false, act);
-        let bar = [
-            framed("Today", || go(when::now())),
-            Button::icon(mtm, (0.0, 0.0), |i| &i.back, 16.0, "Earlier", || with_board(|board| board.step(-1))),
-            Button::icon(mtm, (0.0, 0.0), |i| &i.next, 16.0, "Later", || with_board(|board| board.step(1))),
-            Button::new(mtm, rect(0.0, 0.0, 50.0, 28.0), None, "Day", "", Style::Quiet, false, || days(1)),
-            Button::new(mtm, rect(0.0, 0.0, 50.0, 28.0), None, "Week", "", Style::Quiet, false, || days(7)),
-            Button::new(mtm, rect(0.0, 0.0, 100.0, 28.0), None, "New Event", "", Style::Full, false, plan::blank),
-        ];
-        bar.iter().for_each(|button| this.addSubview(button));
-        *state.bar.borrow_mut() = bar.into();
+        let head = Page::new(mtm, area.size.width);
+        this.addSubview(&head);
+        state.head.set(head).ok();
         state.scroll.set(scroll).ok();
         state.grid.set(grid).ok();
         this
@@ -766,35 +771,66 @@ impl Board {
     /// Where the hours begin.
     fn top(&self) -> f64 {
         let rows = self.ivars().seen.borrow().bars.iter().map(|bar| bar.row + 1).max().unwrap_or(0).min(rows());
-        BAR + HEAD + if rows == 0 { 0.0 } else { rows as f64 * ROW + 6.0 }
+        self.ivars().ends.get() + HEAD + if rows == 0 { 0.0 } else { rows as f64 * ROW + 6.0 }
     }
 
     /// Every part at its place.
     fn place(&self) {
         let state = self.ivars();
         let (Some(scroll), Some(grid)) = (state.scroll.get(), state.grid.get()) else { return };
+        self.name();
         let (NSSize { width, height }, edge, top, there) = (self.bounds().size, self.bounds().size.width, self.top(), is_connected());
         scroll.setFrame(rect(0.0, top, edge, (height - top).max(10.0)));
         grid.stretch(edge);
         scroll.setHidden(!there);
-        let bar = state.bar.borrow();
-        if let [today, back, on, day, week, new] = &**bar {
-            let y = (BAR - 28.0) / 2.0;
-            let sized = |button: &Button, x: f64| button.setFrame(rect(x, y, button.room(), 28.0));
-            sized(today, 16.0);
-            let after = 16.0 + today.room();
-            back.setFrameOrigin(NSPoint::new(after + 4.0, y - 1.0));
-            on.setFrameOrigin(NSPoint::new(after + 35.0, y - 1.0));
-            sized(new, width - 16.0 - new.room());
-            sized(week, width - 28.0 - new.room() - week.room());
-            sized(day, width - 30.0 - new.room() - week.room() - day.room());
-            day.is_on(count() == 1);
-            week.is_on(count() == 7);
-            bar.iter().for_each(|button| button.setHidden(!there));
-        }
         self.offer(there, width, height);
         self.aim();
         self.setNeedsDisplay(true);
+    }
+
+    /// Writes what days these are at the top, as on every other page, with the way to others beside it, or under it where there is no room.
+    fn name(&self) {
+        let state = self.ivars();
+        let Some(page) = state.head.get() else { return };
+        page.setHidden(!is_connected());
+        let now = (format!("{}\n{}", self.title(), self.about()), self.bounds().size.width, count());
+        if state.named.borrow().as_ref() == Some(&now) {
+            return;
+        }
+        state.named.replace(Some(now));
+        page.clear();
+        page.setFrame(rect(0.0, 0.0, self.bounds().size.width, 10.0));
+        let form = Form::new(page);
+        let room = (page.frame().size.width - 2.0 * SIDE).max(200.0);
+        let (today, views) = (capsule_wide("Today", 16.0, None), ["Day", "Week"].map(|name| width(|l| &l.bold, name) + 28.0));
+        let needs = today + 10.0 + look::ARROWS + 10.0 + views.iter().sum::<f64>() + 6.0;
+        let is_beside = room > needs + 260.0;
+        let left = if is_beside { room - needs - 20.0 } else { room };
+        line(&form, |l| &l.head, Ink::Dark, &self.title(), rect(SIDE, TOP, left, 32.0));
+        line(&form, |l| &l.plain, Ink::Grey, &self.about(), rect(SIDE, TOP + 35.0, left, 18.0));
+        let (mut x, y) = if is_beside { (SIDE + room - needs, TOP + 8.0) } else { (SIDE, TOP + 65.0) };
+        capsule(&form, rect(x, y, today, HIGH), None, "Today", false, || go(when::now()));
+        x += today + 10.0;
+        look::arrows(&form, x, y, ["Earlier", "Later"], |by| with_board(|board| board.step(by)));
+        segments(&form, x + look::ARROWS + 10.0, y, HIGH - 6.0, &views, &["Day", "Week"], usize::from(count() == 7), false, |n| days(if n == 0 { 1 } else { 7 }));
+        let end = if is_beside { TOP + 67.0 } else { y + HIGH + 12.0 };
+        page.end(end);
+        page.setFrame(rect(0.0, 0.0, self.bounds().size.width, end));
+        state.ends.set(end);
+    }
+
+    /// The line under the name: which week this is, and how much stands in it.
+    fn about(&self) -> String {
+        let seen = self.ivars().seen.borrow();
+        let events = match seen.events.len() {
+            0 => "nothing planned".to_string(),
+            1 => "1 event".into(),
+            n => format!("{n} events"),
+        };
+        match &*seen.days {
+            [first, _, ..] => format!("Week {}, {events}", grid::number(*first)),
+            _ => events,
+        }
     }
 
     /// The buttons that connect a calendar, while there is none.
@@ -852,15 +888,15 @@ impl Board {
         if !is_connected() {
             return drop(state.hits.replace(hits));
         }
-        let edge = self.bounds().size.width;
+        let (edge, high) = (self.bounds().size.width, state.ends.get());
         let column = (edge - GUTTER) / (seen.days.len().max(2) - 1) as f64;
         if seen.days.len() > 2 {
             for (n, day) in seen.days[..seen.days.len() - 1].iter().enumerate() {
-                hits.push((rect(GUTTER + n as f64 * column + 2.0, BAR + 2.0, column - 4.0, HEAD - 4.0), when::on_which_day(*day, when::now()), Hit::Day(*day)));
+                hits.push((rect(GUTTER + n as f64 * column + 2.0, high + 2.0, column - 4.0, HEAD - 4.0), when::on_which_day(*day, when::now()), Hit::Day(*day)));
             }
         }
         for bar in seen.bars.iter().filter(|bar| bar.row < rows()) {
-            let area = rect(GUTTER + bar.first as f64 * column + 1.0, BAR + HEAD + bar.row as f64 * ROW, (bar.last - bar.first + 1) as f64 * column - 4.0, ROW - 2.0);
+            let area = rect(GUTTER + bar.first as f64 * column + 1.0, high + HEAD + bar.row as f64 * ROW, (bar.last - bar.first + 1) as f64 * column - 4.0, ROW - 2.0);
             hits.push((area, words(&seen.events[bar.n].0), Hit::Event(bar.n)));
         }
         state.hits.replace(hits);
@@ -897,11 +933,7 @@ impl Board {
             pen.paragraph(&t.note, &t.grey, HELLO, (width - wide) / 2.0, middle - 22.0, 18.0, wide, lines);
             return;
         }
-        let bar = state.bar.borrow();
-        if let [_, _, on, day, ..] = &**bar {
-            let (left, right) = (on.frame().origin.x + 38.0, day.frame().origin.x - 10.0);
-            pen.text(&t.said, &t.text, &self.title(), left, 0.0, BAR, (right - left).max(0.0));
-        }
+        let high = state.ends.get();
         let today = when::midnight(now, 0);
         let column = (edge - GUTTER) / (seen.days.len().max(2) - 1) as f64;
         for (n, day) in seen.days.iter().take(seen.days.len().saturating_sub(1)).enumerate() {
@@ -909,18 +941,18 @@ impl Board {
             let (name, (_, number)) = (when::DAYS[when::weekday(*day)], when::leaf(*day));
             let is_today = *day == today;
             let short = if column < 110.0 { &name[..3] } else { name };
-            pen.text(&t.tag, if is_today { &t.accent } else { &t.grey }, short, x + 8.0, BAR + 4.0, 16.0, column - 12.0);
+            pen.text(&t.tag, if is_today { &t.accent } else { &t.grey }, short, x + 8.0, high + 4.0, 16.0, column - 12.0);
             if is_today {
                 let wide = t.said.width(&number).max(12.0) + 12.0;
-                pen.round(rect(x + 4.0, BAR + 21.0, wide, 22.0), 11.0, &t.accent);
-                pen.text(&t.said, &t.on_accent, &number, x + 4.0 + (wide - t.said.width(&number)) / 2.0, BAR + 21.0, 22.0, column);
+                pen.round(rect(x + 4.0, high + 21.0, wide, 22.0), 11.0, &t.accent);
+                pen.text(&t.said, &t.on_accent, &number, x + 4.0 + (wide - t.said.width(&number)) / 2.0, high + 21.0, 22.0, column);
             } else {
-                pen.text(&t.said, &t.text, &number, x + 8.0, BAR + 21.0, 22.0, column);
+                pen.text(&t.said, &t.text, &number, x + 8.0, high + 21.0, 22.0, column);
             }
         }
         let more = seen.bars.iter().filter(|bar| bar.row >= rows()).count();
         if !seen.bars.is_empty() {
-            pen.text(&t.tag, &t.grey, &if more > 0 { format!("+{more}") } else { "All day".into() }, 10.0, BAR + HEAD, ROW - 2.0, GUTTER - 12.0);
+            pen.text(&t.tag, &t.grey, &if more > 0 { format!("+{more}") } else { "All day".into() }, 10.0, high + HEAD, ROW - 2.0, GUTTER - 12.0);
         }
         for (n, (area, _, hit)) in state.hits.borrow().iter().enumerate() {
             match hit {

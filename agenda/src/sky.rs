@@ -185,11 +185,6 @@ impl Sky {
             (1.0, mix(self.sun, if is_moon { 0xd9b8a6 } else { 0xff5c1a }, 0.72 * (1.0 - self.veiled * 0.6))),
         ]
     }
-
-    /// How dense the glass is. It gets denser as the sky behind it gets darker, so that its words stay easy to read.
-    pub fn glass(&self) -> f64 {
-        if self.is_dark { 0.5 } else { 0.66 + 0.22 * self.dusk.max(self.gloom) }
-    }
 }
 
 fn is_pale(top: Rgb, mid: Rgb) -> bool {

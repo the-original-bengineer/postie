@@ -134,7 +134,7 @@ impl Desk {
     /// `alone` says that the app has started the agent by itself and nobody watches.
     pub fn call(&self, tool: &str, given: &Value, alone: bool) -> Done<Value> {
         if !self.app.is_open() {
-            return Err("The person has not let agents in. They can do that in Mailwoot, under Settings, General, Agent.".into());
+            return Err("The person has not let agents in. They can do that in Mailwoot, under Settings, Claude and ChatGPT.".into());
         }
         let none = Map::new();
         let given = match given {
@@ -748,12 +748,12 @@ impl Desk {
             return Err(why);
         }
         if style::read(&self.dir).is_some_and(|old| old.is_theirs) {
-            return Err("The person has written these notes themselves, so they stay. Tell them what you would add. They can change the notes in Settings, General, Agent, or press Learn Again there.".into());
+            return Err("The person has written these notes themselves, so they stay. Tell them what you would add. They can change the notes in Settings, Claude and ChatGPT, or press Learn Again there.".into());
         }
         style::write(&self.dir, notes, false).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.note("save_writing_style");
         self.app.styled();
-        Ok(json!({ "done": "Saved. The person can read and change the notes in Settings, General, Agent." }))
+        Ok(json!({ "done": "Saved. The person can read and change the notes in Settings, Claude and ChatGPT." }))
     }
 
     fn label(&self, account: u16, name: &str) -> Done<u32> {

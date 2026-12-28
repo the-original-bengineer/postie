@@ -12,7 +12,7 @@ test: changes_only_drafts_of_its_own
 
 # Respect a draft after the user takes over
 
-Reviewed: 85975c52e9486e09
+Reviewed: 1877d25ad210f219
 Sources: `agent/src/desk.rs`, `agent/tests/whole.rs`, `engine/src/outbox.rs`, `engine/src/store.rs`, `mac/src/agents.rs`
 
 ## Mistake

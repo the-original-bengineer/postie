@@ -129,9 +129,9 @@ pub fn stumbled(mtm: MainThreadMarker) {
 /// The mail on this Mac cannot be read. All of it is at Gmail, so the person may have it fetched again. What was there is set aside and not deleted.
 pub fn mend(mtm: MainThreadMarker, dir: &Path, newer: bool) {
     if newer {
-        let text = "Your mail was last opened by a newer version of Mailwoot. Get the newest version at mailwoot.com, and everything is there again.";
-        if ask(mtm, "This Mailwoot is too old for your mail", text, &["Open mailwoot.com", "Quit"]) == 0 {
-            let _ = Command::new("/usr/bin/open").arg("https://mailwoot.com").status();
+        let text = "Your mail was last opened by a newer version of Mailwoot. Get the newest version from its page on GitHub, and everything is there again.";
+        if ask(mtm, "This Mailwoot is too old for your mail", text, &["Open GitHub", "Quit"]) == 0 {
+            let _ = Command::new("/usr/bin/open").arg("https://github.com/the-original-bengineer/postie").status();
         }
         std::process::exit(0);
     }

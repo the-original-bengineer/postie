@@ -12,7 +12,7 @@ use crate::{Reach, door, tools};
 
 /// The versions of MCP that say these few things in the same way, the newest last.
 const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
-const CLOSED: &str = "Mailwoot is not open, or the person has not let agents in. Ask them to open it and to look at Settings, General, Agent.";
+const CLOSED: &str = "Mailwoot is not open, or the person has not let agents in. Ask them to open it and to look at Settings, Claude and ChatGPT.";
 /// The app starts itself anew when its window closes and when it has a new version, which takes less than this.
 const TRIES: u32 = 15;
 const PAUSE: Duration = Duration::from_millis(200);

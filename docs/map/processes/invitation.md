@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: efa1c078c6e6e628
+Reviewed: 3c27747f01bcdb37
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output

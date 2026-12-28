@@ -221,6 +221,7 @@ impl Header {
 
     pub fn run(&self, does: Do) {
         match does {
+            Do::Compose if crate::week::is_ready() => crate::plan::blank(),
             Do::Compose => composer::open(Start::New),
             Do::Claude => crate::claude::toggle(),
             Do::Day => crate::side::toggle(crate::side::Side::Day),

@@ -9,22 +9,20 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSProgressIndicator, NSProgressIndicatorStyle, NSScrollView, NSView};
 use objc2_foundation::{NSRect, NSSize, NSString};
 
-use crate::blank::wrap;
 use crate::button::{Button, Style};
+use crate::calls::page::{Ink, button, ink, looks, width};
 use crate::draw::{Pen, rect, themed};
+use crate::look::{HIGH as VIEWS, TOP};
 use crate::subs::{self, SIDE, Subs, Tab};
 use crate::touch::{at_once, fade};
 use crate::{grouped, leaving};
 
-const TOP: f64 = 21.0;
-const HIGH: f64 = 28.0;
+const HIGH: f64 = 32.0;
 const GAP: f64 = 8.0;
 /// With less room than this the buttons stand in a line of their own.
 pub const NARROW: f64 = 700.0;
 /// From here on the buttons for the chosen ones stand beside "Select All", and below that they always have a line of their own.
 const ONE_LINE: f64 = 520.0;
-
-const ABOUT: &str = "Everybody you can unsubscribe from. Auto-Read keeps their mail in the Inbox and marks it as read.";
 
 /// What there is to show.
 #[derive(Clone, Default, PartialEq)]
@@ -58,6 +56,8 @@ pub struct State {
     now: RefCell<Now>,
     /// Where the part ends that does not scroll.
     end: Cell<f64>,
+    /// What the tabs lie on.
+    grounds: RefCell<Vec<NSRect>>,
 }
 
 define_class!(
@@ -107,7 +107,7 @@ impl Bulk {
             button.setHidden(true);
             button
         };
-        let tabs = Tab::ALL.map(|tab| (tab, make("", tab.hint(), Style::Quiet, Box::new(move || subs::with_page(|page| page.turn(tab))))));
+        let tabs = Tab::ALL.map(|tab| (tab, make("", tab.hint(), Style::Side, Box::new(move || subs::with_page(|page| page.turn(tab))))));
         let all = Button::new(mtm, rect(0.0, 0.0, 10.0, HIGH), Some((|i| &i.ring, 18.0)), "Select All", "\u{2318}A", Style::Quiet, false, on(Subs::pick_all));
         let deeds = [
             make("Unsubscribe", "Ask each of them to stop", Style::Full, Box::new(on(Subs::leave_picked))),
@@ -135,6 +135,7 @@ impl Bulk {
             })),
             now: RefCell::default(),
             end: Cell::default(),
+            grounds: RefCell::default(),
         };
         // SAFETY: the usual way to make a view.
         let this: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(state)), initWithFrame: frame] };
@@ -224,28 +225,42 @@ impl Bulk {
         let from_left = |buttons: &[&Button], y: f64| {
             buttons.iter().filter(|button| !button.isHidden()).fold(SIDE, |x, button| x + put(button, x, y));
         };
+        let tabs: Vec<&Button> = state.tabs.iter().map(|(_, button)| &**button).filter(|button| !button.isHidden()).collect();
+        let long: f64 = tabs.iter().map(|button| button.room()).sum::<f64>() + 6.0;
+        let beside = wide - 2.0 * SIDE - titled() - 24.0 >= long;
         // The words about the page, and in their place how far it is.
-        let mut y = TOP + 34.0;
+        let mut y = TOP + 38.0;
         let news: [&Button; 3] = [&state.done, &state.clear, &state.stop];
+        let is_news = state.now.borrow().news.is_some();
         let mut room = wide - 2.0 * SIDE;
         if narrow {
             from_left(&[&state.stop, &state.clear, &state.done], y + 48.0);
-            y += if news.iter().any(|button| !button.isHidden()) { 38.0 } else { 0.0 };
+            y += if news.iter().any(|button| !button.isHidden()) { HIGH + 10.0 } else { 0.0 };
         } else {
-            from_right(&news, y + 8.0);
+            from_right(&news, y + 6.0);
             room -= news.iter().filter(|button| !button.isHidden()).map(|button| button.room() + GAP).sum::<f64>() + 12.0;
         }
-        state.bar.setFrame(rect(SIDE, TOP + 34.0 + 23.0, room.clamp(80.0, 420.0), 12.0));
-        y += 44.0 + 8.0;
-        // The words of the first tab stand under the other words, not its ground. Those without room go on in a second line.
-        let mut x = SIDE - 14.0;
-        for (_, button) in state.tabs.iter().filter(|(_, button)| !button.isHidden()) {
-            if x + button.room() > wide - SIDE + 14.0 && x > SIDE {
-                (x, y) = (SIDE - 14.0, y + HIGH + 2.0);
+        state.bar.setFrame(rect(SIDE, TOP + 38.0 + 23.0, room.clamp(80.0, 420.0), 12.0));
+        y += if is_news { 46.0 } else { 20.0 };
+        // The tabs lie on one capsule beside the title. Without that room they stand under the words, and those that do not fit there go on in a second one.
+        let mut grounds = vec![];
+        let (mut x, mut top) = if beside { (wide - SIDE - long, TOP - 2.0) } else { (SIDE, y + 14.0) };
+        let from = x;
+        for button in &tabs {
+            let room = button.room();
+            if x + room + 6.0 > wide - SIDE + 1.0 && x > from {
+                grounds.push(rect(from, top, x - from + 6.0, VIEWS));
+                (x, top) = (from, top + VIEWS + 6.0);
             }
-            x += put(button, x, y) - GAP / 2.0;
+            button.setFrame(rect(x + 3.0, top + 3.0, room, VIEWS - 6.0));
+            x += room;
         }
-        y += HIGH + 10.0;
+        grounds.push(rect(from, top, x - from + 6.0, VIEWS));
+        state.grounds.replace(if tabs.is_empty() { vec![] } else { grounds });
+        if !beside {
+            y = top + VIEWS;
+        }
+        y += 16.0;
         let after = SIDE - 14.0 + put(&state.all, SIDE - 14.0, y);
         let [leave, block, unblock, clean, quiet] = &state.deeds;
         let needs: f64 = [leave, block, unblock, clean, quiet].iter().filter(|button| !button.isHidden()).map(|button| button.room() + GAP).sum();
@@ -269,14 +284,20 @@ impl Bulk {
         let room = wide - 2.0 * SIDE;
         themed(|t| {
             pen.fill(self.bounds(), &t.white);
-            pen.text(if t.paper { &t.title } else { &t.subject }, &t.text, Folder::Subscriptions.name(), SIDE, TOP, 26.0, room);
-            let y = TOP + 34.0;
+            state.grounds.borrow().iter().for_each(|area| pen.round(*area, VIEWS / 2.0, &button(t)));
+            looks(|l| _ = pen.text(&l.head, &ink(t, Ink::Dark), Folder::Subscriptions.name(), SIDE, TOP, 34.0, room));
+            let y = TOP + 38.0;
             let beside = [&state.stop, &state.clear, &state.done].iter().filter(|button| !button.isHidden() && wide >= NARROW).map(|button| button.frame().origin.x - 12.0).fold(wide - SIDE, f64::min) - SIDE;
             match now.news {
                 None => {
-                    for (n, line) in wrap(&t.side, ABOUT, room).iter().take(if wide < NARROW { 4 } else { 2 }).enumerate() {
-                        pen.text(&t.side, &t.grey, line, SIDE, y + n as f64 * 20.0, 20.0, room);
-                    }
+                    let all = now.tabs.iter().find(|(tab, _)| *tab == Tab::All).map_or(0, |(_, count)| *count);
+                    let about = match (now.tab, all) {
+                        (Tab::All, 0) => String::new(),
+                        (Tab::All, 1) => "1 sender writes to you regularly".into(),
+                        (Tab::All, all) => format!("{} senders write to you regularly", grouped(all as u64)),
+                        (tab, _) => tab.hint().into(),
+                    };
+                    looks(|l| _ = pen.text(&l.plain, &ink(t, Ink::Grey), &about, SIDE, y, 20.0, room));
                 }
                 Some((round, true, ..)) => {
                     let (first, rest) = leaving::summary(round);
@@ -301,6 +322,10 @@ impl Bulk {
             pen.fill(rect(0.0, state.end.get(), wide, 1.0), &t.line);
         });
     }
+}
+
+fn titled() -> f64 {
+    width(|l| &l.head, Folder::Subscriptions.name())
 }
 
 pub fn messages(count: usize) -> String {

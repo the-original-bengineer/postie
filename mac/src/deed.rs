@@ -553,7 +553,7 @@ pub fn block(mail: u32) {
     if !SHARED.contains(&domain.as_str()) {
         buttons.push(format!("Block @{domain}"));
     }
-    let text = "New mail from there goes to Trash without a notification. You can take this back in Settings, under Blocked Senders.";
+    let text = "New mail from there goes to Trash without a notification. You can take this back in Settings, under Rules and Blocked.";
     crate::ask(&format!("Block {address}?"), text, &buttons, move |n| block_these(vec![if n == 0 { address.clone() } else { format!("@{domain}") }]));
 }
 
@@ -570,7 +570,7 @@ fn block_senders(mails: &[u32]) {
 
 /// Several senders at once, by their addresses.
 pub fn block_all(who: Vec<String>) {
-    let text = "New mail from them goes to Trash without a notification. You can take this back in Settings, under Blocked Senders.";
+    let text = "New mail from them goes to Trash without a notification. You can take this back in Settings, under Rules and Blocked.";
     crate::ask(&format!("Block {}?", leaving::many(who.len())), text, &["Block".into()], move |_| block_these(who.clone()));
 }
 

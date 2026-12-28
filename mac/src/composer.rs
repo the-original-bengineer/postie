@@ -74,6 +74,8 @@ const INSIDE: f64 = 5.0;
 const PAUSE: Duration = Duration::from_secs(10);
 /// Gmail takes no more than this in one mail.
 const MOST: usize = 25 << 20;
+/// The button that shows the row with the looks of the text.
+const FORMAT: &str = "Format";
 /// The button that lets the model write.
 const DRAFT: (&str, &str, &str) = ("Draft Reply", "Write a draft of this answer. What you have typed are its notes.", "wand.and.stars");
 pub const FONTS: [&str; 9] = ["Sans Serif", "Arial", "Courier New", "Georgia", "Helvetica Neue", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"];
@@ -537,6 +539,7 @@ const TEMPLATE: isize = 300;
 const SIGNATURE: isize = 400;
 const REMIND: isize = 500;
 const CHASE: isize = 600;
+const DEED: isize = 700;
 /// The last one, because there can be more than a hundred.
 const ACCOUNT: isize = 1000;
 
@@ -905,18 +908,16 @@ impl Sheet {
             Rc::new(move || if let Some(sheet) = weak.upgrade() { f(&sheet) })
         };
         let weak = Rc::downgrade(self);
-        let templates = move |menu: &NSMenu| if let Some(sheet) = weak.upgrade() { sheet.templates(menu) };
-        let weak = Rc::downgrade(self);
-        let reminds = move |menu: &NSMenu| if let Some(sheet) = weak.upgrade() { sheet.reminds(menu) };
+        let more = move |menu: &NSMenu| if let Some(sheet) = weak.upgrade() { sheet.more(menu) };
         let mut items = vec![
             Item::Stretch,
-            Item::Press("Delete", "Delete this draft", "trash", act(Self::delete)),
-            Item::Space,
-            Item::Menu("Templates", "doc.on.doc", Rc::new(templates)),
-            Item::Press("Insert Picture", "Put a picture into the text", "photo", act(|s| s.choose(true))),
+            Item::Press(FORMAT, "Show or hide the fonts, lists and colors", "textformat", Rc::new(|| {
+                settings::change(|settings| settings.shows_format = !settings.shows_format);
+                arrange();
+            })),
             Item::Press("Attach Files", "Attach files (\u{21e7}\u{2318}A)", "paperclip", act(|s| s.choose(false))),
+            Item::Menu("More", "ellipsis", Rc::new(more)),
             Item::Space,
-            Item::Menu("Nudge", "bell", Rc::new(reminds)),
             Item::Press("Send Later", "Send later", "clock", act(Self::ask_later)),
             Item::Main("Send", "Send (\u{2318}\u{21a9})", "paperplane.fill", act(|s| s.send(None))),
         ];
@@ -1436,6 +1437,8 @@ impl Sheet {
         self.subject.setFrame(if paper { rect(SIDE - 2.0, y + 10.0, wide - 2.0 * SIDE, 32.0) } else { rect(TEXT - 2.0, y + 13.0, wide - TEXT - SIDE, 20.0) });
         head(BAR - 1, y, tall);
         y += tall;
+        // The looks of the text have a row of their own once "Aa" is pressed.
+        let looks = settings::with(|settings| settings.shows_format);
         let bar = if paper { high - ROW } else { y };
         let same = |a: &Retained<Button>, b: &Retained<Button>| Retained::as_ptr(a) == Retained::as_ptr(b);
         let fixed = [&b.cc, &b.bcc, &b.signature, &b.from];
@@ -1443,11 +1446,12 @@ impl Sheet {
             let frame = button.frame();
             button.setFrameOrigin(NSPoint::new(frame.origin.x, bar + 7.0));
             // What does not fit in a narrow window is still in the menu bar.
-            button.setHidden(frame.origin.x + frame.size.width > wide);
+            button.setHidden(!looks || frame.origin.x + frame.size.width > wide);
         }
         head(BAR, bar, ROW);
-        let high = if paper { bar } else { high };
-        y += if paper { 0.0 } else { ROW };
+        self.heads[BAR].setHidden(!looks);
+        let high = if paper && looks { bar } else { high };
+        y += if paper || !looks { 0.0 } else { ROW };
         // As many lines of cards as they need. Where they would leave no room to write, they stand closer.
         let files = b.files.borrow();
         let wides: Vec<f64> = files.iter().map(|(card, _)| themed(|t| t.preview.width(card.words().lines().next().unwrap_or("")).max(60.0) + 94.0).ceil()).collect();
@@ -2072,6 +2076,20 @@ impl Sheet {
         self.menu(SIGNATURE, &names, |b| &b.signature);
     }
 
+    /// What is needed now and then: a picture in the text, a template, a nudge for later, and the end of this draft.
+    fn more(&self, menu: &NSMenu) {
+        self.fill(menu, DEED, &["Insert Picture\u{2026}".into()]);
+        for (name, fill) in [("Templates", Self::templates as fn(&Self, &NSMenu)), ("Nudge", Self::reminds)] {
+            let (item, under) = (NSMenuItem::new(self.mtm), NSMenu::new(self.mtm));
+            item.setTitle(&NSString::from_str(name));
+            fill(self, &under);
+            item.setSubmenu(Some(&under));
+            menu.addItem(&item);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+        self.fill(menu, DEED + 1, &["Delete Draft".into()]);
+    }
+
     fn templates(&self, menu: &NSMenu) {
         let names: Vec<String> = settings::with(|settings| settings.templates.iter().map(|one| one.title.clone()).collect());
         if names.is_empty() {
@@ -2126,6 +2144,8 @@ impl Sheet {
         }
         let n = (tag % 100) as usize;
         match tag / 100 * 100 {
+            DEED if n == 0 => self.choose(true),
+            DEED => self.delete(),
             FONT => self.text.dress(&|look| look.family = if n == 0 { String::new() } else { FONTS[n].into() }),
             SIZE => self.text.dress(&|look| look.size = Some(SIZES[n]).filter(|size| *size != 14)),
             REMIND => {

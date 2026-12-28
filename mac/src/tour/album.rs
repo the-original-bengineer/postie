@@ -238,7 +238,9 @@ fn all() -> Vec<Step> {
         ("search in a file", || click(0, Held::empty()), Here(|| is_open("marina")), Main),
 
         ("subscriptions", || with_window(|w| { w.header.search(""); w.places.choose(Place { account: None, folder: Folder::Subscriptions }); }), Here(|| crate::subs::ring(3).is_some()), Main),
-        ("auto-read", || tap_all(crate::subs::unread()), Here(|| true), Main),
+        ("a sender", || tap_all(crate::subs::unread()), Here(|| crate::subs::find("Auto-Read").is_some()), Main),
+        ("auto-read", || tap_all(crate::subs::find("Auto-Read")), Here(|| true), Main),
+        ("everybody", || with_window(|w| w.header.search("")), Here(|| crate::subs::find("Auto-Read").is_none()), Nothing),
         ("two of them", || { crate::toast::hide(); tap_all(crate::subs::ring(1)); tap_all(crate::subs::ring(3)); }, Here(|| crate::subs::picked() == 2), Main),
         ("unsubscribe from both", || tap_all(crate::subs::above("Unsubscribe")), Here(|| sheet().is_some()), Both),
         ("how it went", answer_first, Late(|| crate::subs::above("Done").is_some()), Main),

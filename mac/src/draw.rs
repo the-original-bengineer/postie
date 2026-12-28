@@ -53,6 +53,8 @@ pub fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
 
 /// What everything looks like, light or dark. Values come from Edison's style sheets and from the measurements in docs/edison-look.md.
 pub struct Theme {
+    /// The person wants more contrast.
+    pub contrast: bool,
     pub dark: bool,
     /// Mails take on the colours of a dark window.
     pub adapts: bool,
@@ -272,6 +274,7 @@ impl Theme {
         // SAFETY: these statics are plain numbers that AppKit exports.
         let (regular, medium, half, bold) = unsafe { (NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold) };
         Self {
+            contrast,
             dark,
             adapts,
             paper,

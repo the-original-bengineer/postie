@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 2578812c49667865
+Reviewed: 1108f3fefee03bd3
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -29,7 +29,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 The search field opens [a panel of its own](../../../mac/src/anything.rs) that never takes the keys from it. It reads the mail from [the list behind](../../../mac/src/list.rs) and never searches it a second time, so an answer that [is not the last one](../../../mac/src/mails.rs) must not reach it. Everything else it finds with [Things](../../../agent/src/anything.rs), put together when it opens and dropped when it closes.
 
-The right side of the window holds one thing at a time, the assistant panel or My Day. [side](../../../mac/src/side.rs) decides which and [Panes::beside](../../../mac/src/panes.rs#L403) slides it. The week and the [brief](../../../mac/src/brief.rs#L441) each cover the list and the mail with [Panes::cover](../../../mac/src/panes.rs#L349), one at a time. The brief does so with `Panes::fill`, so it lies under the sidebar and the title bar too, and counts itself how much of it is [covered](../../../mac/src/brief.rs#L441). While [either does](../../../mac/src/main.rs#L1097), no key and no agent may act on the mail that is chosen under it. [Needs You](../../../mac/src/needs.rs), [Follow Up](../../../mac/src/waits.rs), all clients and all files take that room as well, with [Panes::widen](../../../mac/src/panes.rs#L354). [stead](../../../mac/src/stead.rs#L251) decides when they have it. They make room for the week, for the brief and for an open mail, and come back after it, and while they are there the keys that act on mail end in [stead::takes](../../../mac/src/stead.rs#L280). `Panes::dress` lays the panes on sheets or edge to edge, as the look in the settings says, and [air](../../../mac/src/air.rs) gives the window the light of the sky behind them. The [slider](../../../mac/src/switch.rs) follows the place that is open and does not decide it.
+The right side of the window holds one thing at a time, the assistant panel or My Day. [side](../../../mac/src/side.rs) decides which and [Panes::beside](../../../mac/src/panes.rs#L403) slides it. The week and the [brief](../../../mac/src/brief.rs#L445) each cover the list and the mail with [Panes::cover](../../../mac/src/panes.rs#L349), one at a time. The brief does so with `Panes::fill`, so it lies under the sidebar and the title bar too, and counts itself how much of it is [covered](../../../mac/src/brief.rs#L441). While [either does](../../../mac/src/main.rs#L1097), no key and no agent may act on the mail that is chosen under it. [Needs You](../../../mac/src/needs.rs), [Follow Up](../../../mac/src/waits.rs), all clients and all files take that room as well, with [Panes::widen](../../../mac/src/panes.rs#L354). [stead](../../../mac/src/stead.rs#L251) decides when they have it. They make room for the week, for the brief and for an open mail, and come back after it, and while they are there the keys that act on mail end in [stead::takes](../../../mac/src/stead.rs#L280). `Panes::dress` lays the panes on sheets or edge to edge, as the look in the settings says, and [air](../../../mac/src/air.rs) gives the window the light of the sky behind them. The [slider](../../../mac/src/switch.rs) follows the place that is open and does not decide it.
 
 ## If you change this
 
