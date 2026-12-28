@@ -1,0 +1,1314 @@
+//! How the calls look: the list of them, the page of one with its summary, its words and the person's notes, what hangs beside that, the bar that plays the sound, and the card to share it.
+use std::cell::{OnceCell, RefCell};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use agent::Helper;
+use agent::calls::{self, Call, Line, Point, SOUND_KEPT, Share, Task, Voice};
+use agenda::day;
+use engine::firms::Firm;
+use engine::when;
+use objc2::rc::Retained;
+use objc2::runtime::NSObjectProtocol;
+use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2_app_kit::{
+    NSAccessibility, NSColor, NSControlStateValueOn, NSFont, NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSPopover, NSPopoverBehavior, NSScrollView, NSScrollerStyle, NSTextView, NSViewController,
+};
+use objc2_core_foundation::CGRect;
+use objc2_foundation::{NSPoint, NSRange, NSRectEdge, NSSize, NSString};
+
+use super::{STATE, Tab, change, chosen, copy, cue, firm_of, give, hide, is_playing, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, recap, save_pdf, save_text, shown, turn, typed, watch};
+use crate::brief::{dir, own_name};
+use crate::button::Pick;
+use crate::client::{self, face, named, text};
+use crate::draw::{Color, Font, Pen, Theme, rect, rgb, rgba};
+use crate::forms::{Form, Page};
+use crate::quick::Menu;
+use crate::spark::{self, Play};
+use crate::{meet, panes, planner, prefs, recorder, settings, stead, with_mails};
+
+/// Around what stands on the page, and the least of it in a narrow pane.
+const SIDE: f64 = 34.0;
+const NARROW: f64 = 20.0;
+const TOP: f64 = 28.0;
+const WIDEST: f64 = 1_180.0;
+/// What hangs beside the text, and what lies between them. With less room than this it goes under the text.
+const RAIL: f64 = 290.0;
+const GAP: f64 = 34.0;
+const BESIDE: f64 = 740.0;
+/// A line of the list, with the gap to the next one.
+const ROW: f64 = 67.0;
+const EDGE: f64 = 8.0;
+/// The bar at the foot of the page.
+pub const FOOT: f64 = 61.0;
+const CHIP: f64 = 30.0;
+/// So many calls are in the list. The search finds the rest. And so many are on the page of a client.
+const MOST: usize = 200;
+const FEW: usize = 5;
+/// The card to share a call.
+const CARD: f64 = 316.0;
+
+/// The letters of a call, on its page and on what floats over it.
+pub struct Looks {
+    head: Font,
+    large: Font,
+    pub title: Font,
+    pub write: Font,
+    strong: Font,
+    body: Font,
+    said: Font,
+    pub bold: Font,
+    half: Font,
+    pub plain: Font,
+    chip: Font,
+    pub tag: Font,
+    small: Font,
+    clock: Font,
+    pub time: Font,
+}
+
+pub fn looks<R>(f: impl FnOnce(&Looks) -> R) -> R {
+    thread_local! { static LOOKS: OnceCell<Looks> = const { OnceCell::new() } }
+    let (plain, half, bold) = (0.0, 0.3, 0.4);
+    let font = Font::system;
+    LOOKS.with(|looks| f(looks.get_or_init(|| Looks {
+        head: font(26.0, bold, -0.65), large: font(19.0, half, -0.19), title: font(18.0, bold, -0.36), write: font(16.0, plain, 0.0), strong: font(15.0, half, -0.1), body: font(15.0, plain, 0.0), said: font(14.0, plain, 0.0), bold: font(13.0, half, 0.0), half: font(13.0, 0.23, 0.0), plain: font(13.0, plain, 0.0),
+        chip: font(12.5, half, 0.0), tag: font(12.0, half, 0.0), small: font(12.0, plain, 0.0), clock: Font::digits(12.0, plain), time: Font::digits(13.0, plain),
+    })))
+}
+
+pub type Which = fn(&Looks) -> &Font;
+
+#[derive(Clone, Copy)]
+pub enum Ink {
+    Dark,
+    /// What was added from the call to what the person typed.
+    Soft,
+    Grey,
+    Link,
+    /// Something is not known yet.
+    Open,
+    /// This one on a light ground, and that one on a dark one.
+    Own(u32, u32),
+}
+
+pub fn ink(t: &Theme, ink: Ink) -> Color {
+    match ink {
+        Ink::Dark if t.dark => t.text.clone(),
+        Ink::Dark => rgb(0x1b1d21),
+        Ink::Soft => if t.dark { rgba(t.text_hex, 0.72) } else { rgb(0x5b6068) },
+        Ink::Grey => if t.dark { t.grey.clone() } else { rgb(0x62666d) },
+        Ink::Link => t.accent.clone(),
+        Ink::Open => rgb(if t.dark { 0xffd09a } else { 0x855000 }),
+        Ink::Own(light, dark) => rgb(if t.dark { dark } else { light }),
+    }
+}
+
+/// The ground of a card on the page, and of what the words of a call stand on beside the notes.
+pub fn card(t: &Theme) -> Color {
+    if t.dark { rgba(0xffffff, 0.06) } else { rgb(0xf5f6f8) }
+}
+
+/// The ground of a grey button.
+fn button(t: &Theme) -> Color {
+    if t.dark { t.pill.clone() } else { rgb(0xebecef) }
+}
+
+/// White, or on a dark page a little lighter than what is under it.
+fn lit(t: &Theme) -> Color {
+    rgba(0xffffff, if t.dark { 0.2 } else { 1.0 })
+}
+
+/// Words in one look, as a part of one line.
+#[derive(Debug, PartialEq)]
+struct Piece {
+    /// The how many-th of the parts it is from.
+    of: usize,
+    line: usize,
+    x: f64,
+    words: String,
+}
+
+/// Breaks parts with a look of their own into lines that they share. `long` says how wide words of a part are. Gives the pieces and how many lines they take.
+fn flow(parts: &[&str], wide: f64, long: impl Fn(usize, &str) -> f64) -> (Vec<Piece>, usize) {
+    let (mut all, mut x, mut line): (Vec<Piece>, f64, usize) = (vec![], 0.0, 0);
+    let mut put = |of: usize, line: usize, x: f64, words: &str| match all.last_mut() {
+        Some(last) if (last.of, last.line) == (of, line) => last.words.push_str(words),
+        _ => all.push(Piece { of, line, x, words: words.into() }),
+    };
+    for (of, part) in parts.iter().enumerate() {
+        for word in part.split_inclusive(char::is_whitespace) {
+            let (mut bare, space) = (word.trim_end(), if word.ends_with(char::is_whitespace) { " " } else { "" });
+            if x > 0.0 && x + long(of, bare) > wide {
+                (x, line) = (0.0, line + 1);
+            }
+            // An address, or a language that has no spaces, breaks wherever the line is full.
+            while x == 0.0 && long(of, bare) > wide {
+                let ends = |n: &usize| *n > 0 && long(of, &bare[..*n]) <= wide;
+                let first = bare.chars().next().map_or(0, char::len_utf8);
+                let end = bare.char_indices().map(|(at, _)| at).skip(1).take_while(ends).last().unwrap_or(first);
+                put(of, line, 0.0, &bare[..end]);
+                (bare, line) = (&bare[end..], line + 1);
+                if bare.is_empty() {
+                    line -= 1;
+                    break;
+                }
+            }
+            let words = format!("{bare}{space}");
+            put(of, line, x, &words);
+            x += long(of, &words);
+        }
+    }
+    (all, line + 1)
+}
+
+/// How high these parts will be.
+pub fn height(parts: &[(Which, Ink, String)], step: f64, wide: f64) -> f64 {
+    looks(|l| flow(&parts.iter().map(|part| &*part.2).collect::<Vec<_>>(), wide, |n, words| parts[n].0(l).width(words)).1) as f64 * step
+}
+
+/// Words in several looks after each other. Gives how high they are together.
+pub fn mixed(form: &Form, parts: Vec<(Which, Ink, String)>, x: f64, y: f64, step: f64, wide: f64) -> f64 {
+    let words: Vec<&str> = parts.iter().map(|part| &*part.2).collect();
+    let (pieces, lines) = looks(|l| flow(&words, wide, |n, words| parts[n].0(l).width(words)));
+    let area = rect(x, y, wide, step * lines as f64);
+    form.known(&words.concat(), area);
+    form.paint(area, move |pen, t, area| looks(|l| for piece in &pieces {
+        let (font, color, _) = &parts[piece.of];
+        pen.text(font(l), &ink(t, *color), &piece.words, area.origin.x + piece.x, area.origin.y + step * piece.line as f64, step, area.size.width - piece.x + 4.0);
+    }));
+    area.size.height
+}
+
+/// One line, or as much of it as fits. Gives how wide it is.
+pub fn line(form: &Form, font: Which, color: Ink, words: &str, area: CGRect) -> f64 {
+    text(form, area, words, move |pen, t, area, words| looks(|l| _ = pen.text(font(l), &ink(t, color), words, area.origin.x, area.origin.y, area.size.height, area.size.width)));
+    width(font, words).min(area.size.width)
+}
+
+/// Several lines in one look. Gives how high they are together.
+pub fn paragraph(form: &Form, font: Which, color: Ink, words: &str, x: f64, y: f64, step: f64, wide: f64) -> f64 {
+    let lines = looks(|l| Pen::lines(font(l), words, wide)).max(1);
+    let area = rect(x, y, wide, step * lines as f64);
+    text(form, area, words, move |pen, t, area, words| looks(|l| pen.paragraph(font(l), &ink(t, color), words, area.origin.x, area.origin.y, step, area.size.width, lines)));
+    area.size.height
+}
+
+pub fn width(font: Which, words: &str) -> f64 {
+    looks(|l| font(l).width(words)).ceil()
+}
+
+/// How wide a capsule with these words is, and one with a picture before them.
+pub fn capsule_wide(words: &str, pad: f64, icon: Option<Pick>) -> f64 {
+    width(|l| &l.bold, words) + 2.0 * pad + if icon.is_some() { 24.0 } else { 0.0 }
+}
+
+/// A capsule with words in it: a blue one for the main thing to do here, or a grey one.
+pub fn capsule(form: &Form, area: CGRect, icon: Option<Pick>, words: &str, is_main: bool, act: impl Fn() + Clone + Send + 'static) {
+    let round = area.size.height / 2.0;
+    form.press(area, round, move || later(act.clone()));
+    text(form, area, words, move |pen, t, area, words| {
+        let (ground, dark) = (button(t), ink(t, Ink::Dark));
+        pen.round(area, round, if is_main { &t.accent } else { &ground });
+        let color = if is_main { &t.on_accent } else { &dark };
+        looks(|l| {
+            let font = if is_main { &l.bold } else { &l.half };
+            let wide = font.width(words) + if icon.is_some() { 24.0 } else { 0.0 };
+            let mut x = area.origin.x + (area.size.width - wide) / 2.0;
+            if let Some(icon) = icon {
+                pen.icon(icon(&t.icons), x, area.origin.y + (area.size.height - 16.0) / 2.0, 16.0, color);
+                x += 24.0;
+            }
+            pen.text(font, color, words, x, area.origin.y, area.size.height, area.size.width);
+        });
+    });
+}
+
+/// Names beside each other in one capsule, of which one is on.
+fn segments(form: &Form, x: f64, y: f64, high: f64, widths: &[f64], names: &[&str], now: usize, on_wash: bool, act: impl Fn(usize) + Clone + Send + 'static) {
+    form.paint(rect(x, y, widths.iter().sum::<f64>() + 6.0, high + 6.0), move |pen, t, area| {
+        let ground = if on_wash { rgba(0xffffff, if t.dark { 0.1 } else { 0.55 }) } else { button(t) };
+        pen.round(area, area.size.height / 2.0, &ground);
+    });
+    let mut at = x + 3.0;
+    for (n, (name, wide)) in names.iter().zip(widths).enumerate() {
+        let (area, is_on, act) = (rect(at, y + 3.0, *wide, high), n == now, act.clone());
+        if !is_on {
+            form.press(area, high / 2.0, move || later({ let act = act.clone(); move || act(n) }));
+        }
+        text(form, area, name, move |pen, t, area, words| {
+            if is_on {
+                let ground = lit(t);
+                if t.dark { pen.round(area, high / 2.0, &ground) } else { pen.shadowed(1.0, 3.0, &rgba(0x142850, 0.2), || pen.round(area, high / 2.0, &ground)) }
+            }
+            looks(|l| { let font = if high < 31.0 { &l.chip } else { &l.bold }; pen.text(font, &t.text, words, area.origin.x + (area.size.width - font.width(words)) / 2.0, area.origin.y, high, area.size.width) });
+        });
+        at += wide;
+    }
+}
+
+/// How wide a white capsule with this name is.
+pub fn chip_wide(words: &str) -> f64 {
+    width(|l| &l.chip, words) + 26.0
+}
+
+/// A white capsule with a name to choose.
+pub fn chip(form: &Form, area: CGRect, round: f64, words: &str, act: impl Fn() + Clone + Send + 'static) {
+    form.press(area, round, move || later(act.clone()));
+    text(form, area, words, move |pen, t, area, words| {
+        pen.round(area, round, &rgba(0xffffff, if t.dark { 0.08 } else { 1.0 }));
+        pen.border(area, round, &ink(t, Ink::Own(0xd3d8e1, 0x4a4b50)));
+        looks(|l| _ = pen.text(&l.chip, &t.accent, words, area.origin.x + 13.0, area.origin.y, area.size.height, area.size.width - 24.0));
+    });
+}
+
+/// Blue words that do something. Gives where they end.
+fn link(form: &Form, x: f64, y: f64, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
+    let area = rect(x, y, width(|l| &l.plain, words) + 16.0, 28.0);
+    line(form, |l| &l.plain, Ink::Link, words, rect(x + 8.0, y, area.size.width - 14.0, 28.0));
+    form.press(area, 8.0, move || later(act.clone()));
+    x + area.size.width
+}
+
+/// The mark of the helper while it is at work.
+pub fn star(form: &Form, x: f64, y: f64, high: f64, play: Play) {
+    thread_local! { static SINCE: Instant = Instant::now(); }
+    let since = SINCE.with(|since| *since);
+    let mark = Page::new(form.page.mtm(), high);
+    mark.bare();
+    mark.setFrame(rect(x, y, high, high));
+    Form::new(&mark).paint(rect(0.0, 0.0, high, high), move |pen, _, _| spark::draw(pen, (0.0, 0.0), high, play, since.elapsed().as_secs_f64()));
+    form.add(&mark);
+    mark.beat(Duration::from_secs(1_200));
+}
+
+/// How long a call was, as short as it fits beside something else.
+fn long(seconds: f32) -> String {
+    match (seconds / 60.0).round() as u32 {
+        0 => "under 1 min".into(),
+        minutes @ 1..60 => format!("{minutes} min"),
+        _ => calls::length(seconds),
+    }
+}
+
+/// "Today", "Yesterday", "Friday" within a week, or "17 Dec".
+fn on_day(time: u32, now: u32) -> String {
+    match when::midnight(now, 0) {
+        today if time >= today => "Today".into(),
+        _ if time >= when::midnight(now, 1) => "Yesterday".into(),
+        _ if time >= when::midnight(now, 6) => when::DAYS[when::weekday(time)].into(),
+        _ => when::in_list(time, now),
+    }
+}
+
+/// The same inside a sentence, with this between the day and the time: "today at 11:25".
+fn moment(time: u32, between: &str) -> String {
+    let words = when::in_mail(time, when::now());
+    let words = words.rsplit_once(", ").map_or_else(|| words.clone(), |(day, clock)| format!("{day}{between}{clock}"));
+    if words.starts_with("Today") || words.starts_with("Yesterday") { words[..1].to_lowercase() + &words[1..] } else { words }
+}
+
+fn is_on(id: u32) -> bool {
+    recorder::doing(id) == Some("Recording now")
+}
+
+/// The first words and the first summary of this call are being written, and there is nothing else to see on its page.
+pub fn is_fresh(call: &Call) -> bool {
+    call.summary.is_empty() && STATE.with_borrow(|state| state.tab == Tab::Summary) && recorder::doing(call.id).is_some() && !is_on(call.id)
+}
+
+/// The list of all calls, over the list of mail.
+pub fn list(page: &Page) {
+    let form = Form::new(page);
+    let (now, x, wide, typed) = (when::now(), EDGE, page.frame().size.width - 2.0 * EDGE, typed());
+    let (all, open) = (listed(), STATE.with_borrow(|state| state.chosen));
+    let mut y = EDGE;
+    if !STATE.with_borrow(|state| state.known) {
+        return page.end(y);
+    }
+    if all.is_empty() {
+        if !typed.is_empty() {
+            y += paragraph(&form, |l| &l.plain, Ink::Grey, "No call has all of these words.", x + 14.0, y + 14.0, 18.0, wide - 28.0) + 18.0;
+            y = { link(&form, x + 6.0, y, "Search all mail instead", move || crate::seek(&typed)); y + 34.0 };
+        } else if panes::kind() == panes::Kind::Off {
+            y = nobody(&form, SIDE, TOP, (page.frame().size.width - 2.0 * SIDE).clamp(200.0, 620.0));
+        } else {
+            line(&form, |l| &l.plain, Ink::Grey, "No calls yet", rect(x + 14.0, y + 14.0, wide - 28.0, 18.0));
+        }
+        return page.end(y);
+    }
+    for call in all.iter().take(MOST) {
+        page.part(&format!("call {}", call.id));
+        let (id, area) = (call.id, rect(x, y, wide, ROW - 2.0));
+        if open == Some(id) {
+            form.paint(area, |pen, t, area| pen.round(area, 12.0, &t.selected));
+        }
+        form.hit(area, 12.0, move || later(move || pick(Some(id))));
+        let (left, right) = (x + 14.0, x + wide - 14.0);
+        let day = on_day(id, now);
+        let used = width(|l| &l.small, &day);
+        line(&form, |l| &l.small, Ink::Grey, &day, rect(right - used, y + 12.0, used + 2.0, 20.0));
+        text(&form, rect(left, y + 12.0, right - used - 8.0 - left, 20.0), &call.title, |pen, t, area, words| _ = pen.text(&t.strong, &t.text, words, area.origin.x, area.origin.y, 20.0, area.size.width));
+        let under = rect(left, y + 33.0, right - left, 19.0);
+        match recorder::doing(id) {
+            Some(doing) if is_on(id) => {
+                form.paint(rect(left, y + 38.0, 9.0, 9.0), |pen, _, area| pen.disc(area, &rgb(0xe0362b)));
+                line(&form, |l| &l.plain, Ink::Dark, doing, rect(left + 16.0, y + 33.0, right - left - 16.0, 19.0));
+            }
+            Some(doing) => _ = line(&form, |l| &l.plain, Ink::Grey, doing, under),
+            None => {
+                let with = firm_of(&call.client).map(|firm| firm.name).or_else(|| call.guests.first().map(called)).unwrap_or_default();
+                line(&form, |l| &l.plain, Ink::Grey, &if with.is_empty() { long(call.long) } else { format!("{with}, {}", long(call.long)) }, under);
+            }
+        }
+        y += ROW;
+    }
+    page.part("rest");
+    if all.len() > MOST {
+        line(&form, |l| &l.plain, Ink::Grey, &format!("and {} more. The search finds them.", all.len() - MOST), rect(x + 14.0, y + 6.0, wide - 28.0, 18.0));
+        y += 26.0;
+    }
+    page.end(y + EDGE);
+}
+
+/// Brings this line of the list into sight.
+pub fn reveal(list: &Page, n: usize) {
+    list.scrollRectToVisible(rect(0.0, n as f64 * ROW, 1.0, ROW + 2.0 * EDGE));
+}
+
+fn called(guest: &(String, String)) -> String {
+    if guest.0.trim().is_empty() { guest.1.clone() } else { guest.0.trim().into() }
+}
+
+/// What the person sees before their first call. Gives where it ends.
+fn nobody(form: &Form, x: f64, y: f64, room: f64) -> f64 {
+    line(form, |l| &l.head, Ink::Dark, "Calls", rect(x, y, room, 34.0));
+    let words = match &*settings::with(|settings| settings.records_calls.clone()) {
+        "never" => "Calls are not recorded by themselves. Press the button below during a call, or choose in Settings that they are.",
+        "asks" => "When a call begins in your browser, Zoom, Teams or another app, a bar at the top of the screen asks whether to record it.",
+        _ => "Join a meeting from your calendar, in your browser, Zoom, Teams or another app, and it is recorded by itself. About any other call a bar at the top of the screen asks. It shows up here with a summary when it is over.",
+    };
+    let y = y + 44.0 + paragraph(form, |l| &l.body, Ink::Soft, words, x, y + 44.0, 23.0, room.min(620.0)) + 20.0;
+    let name = if recorder::is_on() { "Stop recording" } else { "Record a call" };
+    let wide = capsule_wide(name, 18.0, None);
+    capsule(form, rect(x, y, wide, 38.0), None, name, true, record);
+    capsule(form, rect(x + wide + 8.0, y, capsule_wide("Settings", 18.0, None), 38.0), None, "Settings", false, || prefs::open(prefs::Tab::General, None));
+    y + 38.0
+}
+
+fn record() {
+    if recorder::is_on() { recorder::end() } else { recorder::begin() }
+}
+
+/// The page of the open call.
+pub fn fill(page: &Page) {
+    let form = Form::new(page);
+    let whole = page.frame().size.width;
+    let side = if whole < 560.0 { NARROW } else { SIDE };
+    let room = (whole - 2.0 * side).clamp(200.0, WIDEST);
+    let x = ((whole - room) / 2.0).max(side);
+    let end = match chosen() {
+        Some(call) if is_fresh(&call) => writing(&form, &call, whole),
+        Some(call) => one(&form, &call, x, room),
+        None => nobody(&form, x, TOP, room),
+    };
+    page.end(end + TOP);
+}
+
+/// The call is over, and its words and its summary are on their way.
+fn writing(form: &Form, call: &Call, whole: f64) -> f64 {
+    let high = form.page.enclosingScrollView().map_or(500.0, |scroll| panes::seen(&scroll).height).max(260.0);
+    form.page.part("writing");
+    form.paint(rect(0.0, 0.0, whole, high), |pen, _, area| spark::glow(pen, area));
+    let y = (high - 110.0) / 2.0;
+    let words = recorder::doing(call.id).unwrap_or_default().trim_end_matches('\u{2026}').to_string();
+    star(form, (whole - 64.0) / 2.0, y, 64.0, Play::Reads);
+    let wide = width(|l| &l.large, &words);
+    line(form, |l| &l.large, Ink::Dark, &words, rect((whole - wide) / 2.0, y + 84.0, wide + 2.0, 26.0));
+    if !call.lines.is_empty() {
+        let words = "Read the transcript meanwhile";
+        let wide = width(|l| &l.plain, words) + 16.0;
+        link(form, (whole - wide) / 2.0, y + 120.0, words, || to(Tab::Said));
+    }
+    high - TOP
+}
+
+/// Shows another side of the call.
+fn to(tab: Tab) {
+    keep_notes();
+    STATE.with_borrow_mut(|state| (state.tab, state.asks) = (tab, None));
+    stead::glide();
+}
+
+fn one(form: &Form, call: &Arc<Call>, x: f64, room: f64) -> f64 {
+    let (page, id) = (form.page, call.id);
+    let (tab, renames) = STATE.with_borrow(|state| (state.tab, state.renames));
+    let is_on = is_on(id);
+    let mut y = TOP;
+    page.part("head");
+    if panes::kind() == panes::Kind::Off {
+        let back = rect(x - 8.0, y - 12.0, 70.0, 28.0);
+        text(form, back, "Calls", |pen, t, area, words| {
+            pen.icon(&t.icons.back, area.origin.x + 4.0, area.origin.y + 7.0, 14.0, &t.accent);
+            pen.text(&t.side, &t.accent, words, area.origin.x + 21.0, area.origin.y, 28.0, area.size.width);
+        });
+        form.hit(back, 8.0, || later(|| pick(None)));
+        y += 26.0;
+    }
+    let mut right = x + room;
+    if !is_on && !(call.lines.is_empty() && call.summary.is_empty()) {
+        let icon: Pick = |i| &i.share;
+        let wide = capsule_wide("Share", 16.0, Some(icon));
+        let area = rect(right - wide, y, wide, 36.0);
+        capsule(form, area, Some(icon), "Share", false, move || share(id, area));
+        right -= wide + 8.0;
+    }
+    let more = rect(right - 36.0, y, 36.0, 36.0);
+    form.known("More", more);
+    form.press(more, 18.0, move || later(move || menu(id, more)));
+    form.paint(more, |pen, t, area| {
+        pen.round(area, 18.0, &button(t));
+        pen.icon(&t.icons.more, area.origin.x + 10.0, area.origin.y + 10.0, 16.0, &ink(t, Ink::Dark));
+    });
+    right -= 36.0 + 12.0;
+    if renames {
+        let mut own = Form::new(page);
+        (own.x, own.y) = (x, y + 6.0);
+        own.field("", &call.title, "Title of this call", (right - 90.0).max(x + 120.0), move |typed| _ = calls::change(&dir(), id, |call| if !typed.trim().is_empty() { call.title = typed.trim().into() }));
+        capsule(form, rect((right - 90.0).max(x + 120.0) + 8.0, y + 3.0, 74.0, 30.0), None, "Done", true, || {
+            STATE.with_borrow_mut(|state| state.renames = false);
+            super::renew();
+        });
+        y += 38.0;
+    } else {
+        let wide = right - x;
+        let lines = looks(|l| Pen::lines(&l.head, &call.title, wide)).clamp(1, 3);
+        text(form, rect(x, y, wide, 34.0 * lines as f64), &call.title, move |pen, t, area, words| looks(|l| pen.paragraph(&l.head, &t.text, words, area.origin.x, area.origin.y, 34.0, area.size.width, lines)));
+        y += 34.0 * lines as f64;
+    }
+    y += 4.0 + about(form, call, is_on, x, y + 4.0, room) + 18.0;
+
+    let names = ["Written up", "Transcript", "My notes"];
+    let all = [Tab::Summary, Tab::Said, Tab::Notes];
+    page.part("tabs");
+    segments(form, x, y, 32.0, &names.map(|name| width(|l| &l.bold, name) + 32.0), &names, all.iter().position(|one| *one == tab).unwrap_or(0), false, move |n| to(all[n]));
+    y += 38.0 + 18.0;
+    if !is_on && call.is_one_sided() {
+        y = one_sided(form, x, y, room);
+    }
+
+    let is_beside = room >= BESIDE;
+    let wide = if is_beside { room - RAIL - GAP } else { room };
+    let end = match tab {
+        Tab::Summary => written(form, call, x, y, wide),
+        Tab::Said => said(form, call, x, y, wide),
+        Tab::Notes => own_notes(form, call, is_on, x, y, wide),
+    };
+    let (left, top, wide) = if is_beside { (x + room - RAIL, y, RAIL) } else { (x, end + 26.0, room.min(520.0)) };
+    let last = rail(form, call, is_on, left, top, wide);
+    end.max(last)
+}
+
+/// "Today, 11:00. 24 minutes with Laura Chen and Tomas Lindqvist".
+fn sentence(call: &Call, is_on: bool, names: &[String]) -> String {
+    let with = if names.is_empty() { String::new() } else { format!(" with {}", day::list(&names.iter().map(String::as_str).collect::<Vec<_>>(), 4)) };
+    let mut long = if is_on { "recording now".into() } else { calls::length(call.long) };
+    long[..1].make_ascii_uppercase();
+    format!("{}. {long}{with}", when::in_mail(call.id, when::now()))
+}
+
+/// The same under the title of a call. Gives how high it is.
+fn about(form: &Form, call: &Call, is_on: bool, x: f64, y: f64, room: f64) -> f64 {
+    let names: Vec<String> = call.guests.iter().map(called).collect();
+    paragraph(form, |l| &l.plain, Ink::Grey, &sentence(call, is_on, &names), x, y, 19.0, room)
+}
+
+/// macOS kept the sound of the others back. Gives where the next part begins.
+fn one_sided(form: &Form, x: f64, y: f64, room: f64) -> f64 {
+    form.page.part("one side");
+    let words = "Only your side was heard in this call. To hear the others next time, turn Mailwoot on in System Settings, under Screen & System Audio Recording.";
+    let button = capsule_wide("Allow\u{2026}", 16.0, None);
+    let wide = room - 44.0 - button - 26.0;
+    let high = (looks(|l| Pen::lines(&l.plain, words, wide)) as f64 * 19.0 + 24.0).max(54.0);
+    form.paint(rect(x, y, room, high), |pen, t, area| {
+        pen.round(area, 14.0, &t.warn);
+        pen.icon(&t.icons.warning, area.origin.x + 16.0, area.origin.y + (area.size.height - 16.0) / 2.0, 16.0, &t.flagged);
+    });
+    paragraph(form, |l| &l.plain, Ink::Dark, words, x + 44.0, y + 12.0, 19.0, wide);
+    capsule(form, rect(x + room - button - 12.0, y + (high - 32.0) / 2.0, button, 32.0), None, "Allow\u{2026}", true, recorder::allow);
+    y + high + 20.0
+}
+
+/// What a helper wrote about the call: the short of it on a card, and the rest under headings.
+fn written(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
+    let (page, own) = (form.page, &call.summary);
+    let mut y = summary(form, call, x, y, room);
+    let open = STATE.with_borrow(|state| state.open);
+    let (mut n, mut typed) = (0, false);
+    for (title, points) in own.parts() {
+        page.part(&format!("topic {title}"));
+        line(form, |l| &l.strong, Ink::Dark, title, rect(x + 10.0, y, room - 20.0, 22.0));
+        y += 24.0;
+        for point in points {
+            page.part(&format!("point {n}"));
+            y = item(form, call, point, n, open == Some(n), x, y, room);
+            typed |= !point.note.is_empty();
+            n += 1;
+        }
+        y += 18.0;
+    }
+    if n == 0 && own.is_empty() {
+        return y;
+    }
+    page.part("hint");
+    let hint = match (typed, n) {
+        (true, _) => "Dark is what you typed. Grey is what was added from the call. Press a line for the words behind it.",
+        (false, 0) => "",
+        (false, _) => "Press a line for the words behind it.",
+    };
+    let by = if own.by.is_empty() { String::new() } else { format!("{} wrote this {} and can be wrong.", own.by, moment(own.made, " at ")) };
+    y + 4.0 + paragraph(form, |l| &l.small, Ink::Grey, format!("{hint} {by}").trim(), x + 10.0, y + 4.0, 18.0, room - 20.0)
+}
+
+/// The card with the call in two or three sentences, and who writes them.
+fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
+    let (id, own, doing) = (call.id, &call.summary, recorder::doing(call.id));
+    let has_words = !(call.lines.is_empty() && call.notes.trim().is_empty());
+    let (writer, both) = (recorder::writer(), settings::with(|settings| settings.agents && settings.chatgpt));
+    form.page.part("summary");
+    let (left, wide) = (x + 20.0, (room - 40.0).min(620.0));
+    let words = match doing {
+        _ if is_on(id) => "The summary comes here when the call is over.".to_string(),
+        Some(doing) if doing.starts_with("Writing") => format!("{} is writing it again", recorder::sums(id).or(writer).unwrap_or_default().name()),
+        Some(doing) => doing.trim_end_matches('\u{2026}').into(),
+        None if !own.short.is_empty() => own.short.clone(),
+        None if !own.is_empty() => String::new(),
+        None if !has_words => "Nothing was heard in this call, so there is nothing to write up.".into(),
+        None => match writer {
+            None => "Claude or ChatGPT can write up every call when it is over: what was decided, and who does what. Turn that on in Settings. The words of the call go to them then, and never its sound.".into(),
+            Some(helper) => format!("{} can write up this call. Its words and your notes go there, and never its sound.", helper.name()),
+        },
+    };
+    let (works, asks) = (doing.is_some() && !is_on(id), doing.is_none() && own.is_empty() && has_words);
+    let lines = if words.is_empty() { 0 } else { looks(|l| Pen::lines(&l.body, &words, wide)).max(1) };
+    let long = if works { 46.0 } else { 23.0 * lines as f64 };
+    let high = 16.0 + 34.0 + if long > 0.0 { 10.0 + long } else { 0.0 } + if asks { 52.0 } else { 0.0 } + 18.0;
+    form.paint(rect(x, y, room, high), |pen, t, area| spark::wash(pen, area, 18.0, if t.dark { 0.2 } else { 0.115 }));
+    form.paint(rect(left, y + 24.0, 18.0, 18.0), |pen, _, area| spark::draw(pen, (area.origin.x, area.origin.y), 18.0, Play::Reads, 0.0));
+    line(form, |l| &l.strong, Ink::Dark, "Summary", rect(left + 28.0, y + 16.0, 120.0, 34.0));
+    if both && !own.is_empty() {
+        let names = Helper::ALL.map(Helper::name);
+        let widths = names.map(|name| width(|l| &l.chip, name) + 26.0);
+        let all = widths.iter().sum::<f64>() + 6.0;
+        let now = names.iter().position(|name| *name == own.by).unwrap_or(0);
+        if left + 120.0 + all < x + room {
+            segments(form, x + room - 20.0 - all, y + 16.0, 28.0, &widths, &names, now, true, move |n| _ = recorder::sum_by(id, Helper::ALL[n]));
+        }
+    }
+    let mut at = y + 60.0;
+    if works {
+        star(form, left, at + 13.0, 20.0, Play::Reads);
+        line(form, |l| &l.said, Ink::Soft, &words, rect(left + 30.0, at, wide - 30.0, 46.0));
+        at += 46.0;
+    } else if !words.is_empty() {
+        at += paragraph(form, |l| &l.body, Ink::Dark, &words, left, at, 23.0, wide);
+    }
+    if asks && writer.is_some() {
+        capsule(form, rect(left, at + 14.0, capsule_wide("Write it up", 18.0, None), 36.0), None, "Write it up", true, move || _ = recorder::sum(id));
+    } else if asks {
+        capsule(form, rect(left, at + 14.0, capsule_wide("Open Settings", 18.0, None), 36.0), None, "Open Settings", true, || prefs::open(prefs::Tab::General, None));
+    }
+    y + high + 24.0
+}
+
+/// One point of a summary: what the person typed about it is dark, and what the helper added from the call is grey. A press opens the words behind it.
+#[expect(clippy::too_many_arguments)]
+fn item(form: &Form, call: &Arc<Call>, point: &Point, n: usize, is_open: bool, x: f64, y: f64, room: f64) -> f64 {
+    let (id, at) = (call.id, point.at.filter(|_| !call.lines.is_empty()));
+    let mut wide = room - 20.0;
+    if let Some(at) = at {
+        let clock = calls::clock(at);
+        let used = width(|l| &l.clock, &clock);
+        line(form, |l| &l.clock, Ink::Link, &clock, rect(x + room - 10.0 - used, y + 8.0, used + 2.0, 22.0));
+        wide -= used + 14.0;
+    }
+    let mut parts: Vec<(Which, Ink, String)> = vec![];
+    if !point.note.trim().is_empty() {
+        parts.push((|l| &l.strong, Ink::Dark, format!("{} ", point.note.trim())));
+    }
+    parts.push((|l| &l.body, Ink::Soft, point.words.clone()));
+    let high = 16.0 + mixed(form, parts, x + 10.0, y + 8.0, 22.5, wide);
+    if let Some(at) = at {
+        form.hit(rect(x, y, room, high), 10.0, move || later(move || {
+            STATE.with_borrow_mut(|state| (state.open, state.asks) = (if state.open == Some(n) { None } else { Some(n) }, None));
+            if !is_playing(id) {
+                cue(id, at);
+            }
+            stead::glide();
+        }));
+    }
+    let y = y + high;
+    match at.filter(|_| is_open) {
+        Some(at) => behind(form, call, &call.around(at), x + 10.0, y + 4.0, room - 20.0) + 12.0,
+        None => y,
+    }
+}
+
+/// The words of the call that a point comes from, on a ground of their own. Gives where it ends.
+fn behind(form: &Form, call: &Arc<Call>, all: &[Line], x: f64, y: f64, room: f64) -> f64 {
+    form.page.part("behind");
+    // How high the ground is comes out last, and it lies under everything else.
+    let (left, wide) = (x + 16.0, room - 32.0);
+    let parts = |line: &Line| -> Vec<(Which, Ink, String)> { vec![(|l| &l.bold, Ink::Dark, format!("{}: ", call.by(line.voice))), (|l| &l.plain, Ink::Dark, line.words.clone())] };
+    let highs: Vec<f64> = all.iter().map(|line| {
+        let parts = parts(line);
+        height(&parts, 19.5, wide)
+    }).collect();
+    let free = call.strangers();
+    let stranger = all.iter().find_map(|line| if let Voice::Other(n) = line.voice { free.contains(&n).then_some(n) } else { None });
+    let asks = stranger.map_or(0.0, |voice| 8.0 + who_high(call, voice, wide));
+    let high = 24.0 + highs.iter().sum::<f64>() + 6.0 * all.len().saturating_sub(1) as f64 + asks;
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 12.0, &rgba(t.accent_hex, if t.dark { 0.16 } else { 0.06 })));
+    let mut at = y + 12.0;
+    for (line, high) in all.iter().zip(highs) {
+        mixed(form, parts(line), left, at, 19.5, wide);
+        at += high + 6.0;
+    }
+    if let Some(voice) = stranger {
+        who(form, call, voice, left, at + 2.0, wide);
+    }
+    y + high
+}
+
+/// Who a voice can be: the guests, and those that Meet has seen. Whoever has a voice already comes last, because one person can be heard as two.
+fn free(call: &Call) -> Vec<String> {
+    let mut all: Vec<String> = call.guests.iter().map(called).collect();
+    let came: Vec<String> = call.people.iter().filter(|name| !all.iter().any(|guest| guest.to_lowercase().contains(&name.to_lowercase()))).cloned().collect();
+    all.extend(came);
+    all.sort_by_key(|name| call.names.values().any(|one| one == name));
+    all
+}
+
+const ASKED: &str = "Who said this?";
+const ELSE: &str = "Someone else";
+
+/// Each name to choose, short and whole, and where it stands, counted from the left upper corner. With how high they are together.
+fn chips(call: &Call, room: f64) -> (Vec<(String, String, CGRect)>, f64) {
+    let (mut x, mut y) = (width(|l| &l.tag, ASKED) + 6.0, 0.0);
+    let all = free(call).into_iter().map(|name| (call.short(&name), name)).chain([(ELSE.into(), String::new())]).map(|(short, name)| {
+        let wide = chip_wide(&short).min(room);
+        if x > 0.0 && x + wide > room {
+            (x, y) = (0.0, y + CHIP + 6.0);
+        }
+        let area = rect(x, y, wide, CHIP);
+        x += wide + 6.0;
+        (short, name, area)
+    }).collect();
+    (all, y + CHIP)
+}
+
+fn who_high(call: &Call, voice: u16, room: f64) -> f64 {
+    chips(call, room).1 + if STATE.with_borrow(|state| state.asks) == Some(voice) { 38.0 } else { 0.0 }
+}
+
+/// Asks whose voice it is. Gives how high that is.
+fn who(form: &Form, call: &Call, voice: u16, x: f64, y: f64, room: f64) -> f64 {
+    let (id, (all, high)) = (call.id, chips(call, room));
+    line(form, |l| &l.tag, Ink::Open, ASKED, rect(x, y, room, CHIP));
+    for (short, name, area) in all {
+        let area = rect(x + area.origin.x, y + area.origin.y, area.size.width, area.size.height);
+        chip(form, area, CHIP / 2.0, &short, move || if name.is_empty() {
+            // Somebody can be there who was not invited.
+            STATE.with_borrow_mut(|state| state.asks = Some(voice));
+            stead::glide();
+        } else {
+            let name = name.clone();
+            change(id, |call| _ = call.names.insert(voice, name));
+        });
+    }
+    if STATE.with_borrow(|state| state.asks) == Some(voice) {
+        let mut own = Form::new(form.page);
+        (own.x, own.y) = (x, y + high + 9.0);
+        let field = own.field("", "", "Their name", x + 200.0_f64.min(room - 70.0), move |typed| _ = calls::change(&dir(), id, |call| {
+            if typed.trim().is_empty() { call.names.remove(&voice); } else { call.names.insert(voice, typed.trim().into()); }
+        }));
+        form.page.window().inspect(|window| _ = window.makeFirstResponder(Some(&field)));
+        capsule(form, rect(x + 200.0_f64.min(room - 70.0) + 8.0, y + high + 7.0, 60.0, 28.0), None, "OK", true, || {
+            STATE.with_borrow_mut(|state| state.asks = None);
+            super::renew();
+        });
+    }
+    who_high(call, voice, room)
+}
+
+/// The picture of whoever spoke, or a question mark where nobody has said who it is.
+fn speaker(form: &Form, call: &Call, voice: Voice, area: CGRect) {
+    let name = call.name(voice);
+    match voice {
+        Voice::Me => face(form, &own_name(), &call.account, true, area),
+        Voice::Other(n) if call.names.contains_key(&n) || call.guests.len() == 1 && n == 0 => {
+            let address = call.guests.iter().find(|guest| called(guest) == name || day::first(&called(guest)) == day::first(&name)).map(|guest| guest.1.clone()).unwrap_or_default();
+            face(form, &name, if address.is_empty() { &name } else { &address }, true, area);
+        }
+        Voice::Other(_) => form.paint(area, |pen, t, area| {
+            pen.disc(area, &rgb(0x8a909b));
+            looks(|l| _ = pen.text(&l.tag, &t.on_accent, "?", area.origin.x + (area.size.width - l.tag.width("?")) / 2.0, area.origin.y, area.size.height, area.size.width));
+        }),
+    }
+}
+
+/// What was said, each time with who said it and when.
+fn said(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
+    let (page, id, doing, mut y) = (form.page, call.id, recorder::doing(call.id), y);
+    if let Some(doing) = doing.filter(|_| !is_on(id)) {
+        page.part("reads");
+        star(form, x, y + 4.0, 20.0, Play::Reads);
+        line(form, |l| &l.said, Ink::Soft, doing.trim_end_matches('\u{2026}'), rect(x + 30.0, y, room - 30.0, 28.0));
+        y += 44.0;
+    }
+    if call.lines.is_empty() {
+        page.part("nothing said");
+        let words = match () {
+            () if doing.is_some() => "The words come here.",
+            () if !recorder::can_read() => "The part that reads speech did not come with this build. It needs Xcode's command line tools on the Mac that builds the app.",
+            () => "No words were heard.",
+        };
+        return y + paragraph(form, |l| &l.said, Ink::Soft, words, x, y, 21.0, room.min(620.0));
+    }
+    let has_sound = calls::sound(&dir(), id).is_some();
+    let (spoken, mut strangers) = (call.spoken(), if doing.is_none() { call.strangers() } else { vec![] });
+    let (left, wide) = (x + 42.0, room - 42.0);
+    for (n, one) in spoken.iter().enumerate() {
+        // Hours of words are thousands of parts, and none of them ever moves alone.
+        page.part("words");
+        let (name, at) = (call.by(one.voice), one.from);
+        speaker(form, call, one.voice, rect(x, y, 30.0, 30.0));
+        let used = line(form, |l| &l.bold, Ink::Dark, &name, rect(left, y, wide - 70.0, 21.0));
+        let clock = calls::clock(at);
+        let area = rect(left + used + 2.0, y + 0.5, width(|l| &l.small, &clock) + 10.0, 21.0);
+        line(form, |l| &l.small, Ink::Grey, &clock, rect(area.origin.x + 5.0, area.origin.y, area.size.width, 21.0));
+        if has_sound {
+            form.hit(area, 8.0, move || later(move || play(id, at)));
+        }
+        y += 21.0;
+        y += paragraph(form, |l| &l.said, Ink::Dark, &one.words, left, y, 21.0, wide);
+        // Once for each of them, where they have said enough to know them by.
+        if let Voice::Other(voice) = one.voice && strangers.contains(&voice) && (one.words.split_whitespace().count() >= 6 || !spoken[n + 1..].iter().any(|next| next.voice == one.voice)) {
+            strangers.retain(|other| *other != voice);
+            y += 8.0 + who(form, call, voice, left, y + 8.0, wide);
+        }
+        y += 16.0;
+    }
+    page.part("after words");
+    let more = |y: f64, words: &str, act: fn(u32)| { link(form, left - 8.0, y, words, move || act(id)); 32.0 };
+    if !call.strangers().is_empty() && settings::with(|settings| settings.reads_meet) {
+        if !meet::is_allowed() {
+            y += more(y, "Read names from Google Meet next time\u{2026}", |_| meet::ask());
+        } else if call.turns.is_empty() && recorder::meet_log(&dir(), id).is_file() {
+            // For whoever repairs this. It has no names and nothing of what was said.
+            y += more(y, "Meet has shown no names. Show what was seen", |id| _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(recorder::meet_log(&dir(), id)).spawn());
+        }
+    }
+    if !has_sound && doing.is_none() {
+        y += paragraph(form, |l| &l.small, Ink::Grey, "The sound of this call is not here any more. What was said is.", left, y, 18.0, wide);
+    }
+    y
+}
+
+/// What the person wrote down, to go on with.
+fn own_notes(form: &Form, call: &Call, is_on: bool, x: f64, y: f64, room: f64) -> f64 {
+    form.page.part("notes");
+    if is_on {
+        // Two places to write in would take the words from each other.
+        return y + paragraph(form, |l| &l.body, Ink::Soft, "While the call goes on, your notes are in the small panel over it. They come here when it is over.", x, y, 23.0, room.min(620.0));
+    }
+    let (mtm, id) = (form.page.mtm(), call.id);
+    let old = STATE.with_borrow(|state| state.writes.as_ref().filter(|writes| writes.0 == id).map(|writes| writes.1.clone()));
+    // Down to the end of the page, as far as that is in sight.
+    let high = (form.page.enclosingScrollView().map_or(500.0, |scroll| panes::seen(&scroll).height) - y - 74.0).max(240.0);
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(x - 5.0, y + 3.0, room + 5.0, high));
+    scroll.setHasVerticalScroller(true);
+    scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    let is_new = old.is_none();
+    let view = old.unwrap_or_else(|| {
+        let view = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0.0, 0.0, room + 5.0, high));
+        let color = NSColor::textColor();
+        write_in(&view, &call.notes, 16.0, 7.5, &color);
+        view.setAccessibilityLabel(Some(&NSString::from_str("My notes")));
+        view
+    });
+    scroll.setDocumentView(Some(&view));
+    form.add(&scroll);
+    if is_new {
+        STATE.with_borrow_mut(|state| state.writes = Some((id, view, call.notes.clone())));
+        watch(id);
+    } else if STATE.with_borrow(|state| state.typed) {
+        form.page.window().inspect(|window| _ = window.makeFirstResponder(Some(&view)));
+    }
+    let end = y + high + 8.0;
+    end + paragraph(form, |l| &l.small, Ink::Grey, "Only you see these. They help whoever writes the summary, and never go along when you share the call.", x, end, 18.0, room)
+}
+
+/// Makes a plain sheet of a text view, with nothing around it: these words, as large as this, with so much air between the lines.
+pub fn write_in(view: &NSTextView, words: &str, size: f64, air: f64, color: &NSColor) {
+    view.setRichText(false);
+    view.setAllowsUndo(true);
+    view.setDrawsBackground(false);
+    let style = NSMutableParagraphStyle::new();
+    style.setLineSpacing(air);
+    view.setDefaultParagraphStyle(Some(&style));
+    view.setString(&NSString::from_str(words));
+    view.setFont(Some(&NSFont::systemFontOfSize(size)));
+    view.setTextColor(Some(color));
+    view.setInsertionPointColor(Some(color));
+    // SAFETY: the range is all of the text, the key is one of AppKit's own, and the value has the type that it asks for.
+    unsafe {
+        if let Some(text) = view.textStorage() {
+            text.addAttribute_value_range(NSParagraphStyleAttributeName, &style, NSRange::new(0, text.length()));
+        }
+    }
+}
+
+/// What hangs beside the text: who has promised what, what the call belongs to, and the mail that comes after it.
+fn rail(form: &Form, call: &Arc<Call>, is_on: bool, x: f64, y: f64, room: f64) -> f64 {
+    let (id, mut y) = (call.id, y);
+    if !call.summary.tasks.is_empty() {
+        y = promises(form, call, &call.summary.tasks, x, y, room) + 24.0;
+    }
+    y = linked(form, call, x, y, room) + 24.0;
+    if !is_on && !call.summary.is_empty() {
+        form.page.part("recap");
+        capsule(form, rect(x, y, room, 42.0), None, "Read the recap email", true, move || give(id, recap));
+        y += 42.0;
+    }
+    y
+}
+
+fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
+    line(form, |l| &l.strong, Ink::Dark, words, rect(x, y, room, 20.0));
+    y + 30.0
+}
+
+fn promises(form: &Form, call: &Call, all: &[Task], x: f64, y: f64, room: f64) -> f64 {
+    form.page.part("promises");
+    let y = heading(form, x, y, room, "Promises");
+    let id = call.id;
+    let (left, wide) = (x + 46.0, room - 62.0);
+    let parts = |task: &Task| -> Vec<(Which, Ink, String)> {
+        let who = if task.is_mine { "You".into() } else { call.short(task.who.trim()) };
+        // The words go on after the name. Where they begin anew, a colon stands between them.
+        let ends = if task.words.starts_with(char::is_uppercase) { ":" } else { "" };
+        let mut parts: Vec<(Which, Ink, String)> = vec![];
+        if !who.is_empty() {
+            parts.push((|l| &l.bold, Ink::Dark, format!("{who}{ends} ")));
+        }
+        parts.push((|l| &l.plain, Ink::Dark, task.words.clone()));
+        parts
+    };
+    let highs: Vec<f64> = all.iter().map(|task| {
+        let parts = parts(task);
+        20.0 + height(&parts, 18.5, wide) + if task.by.is_empty() { 0.0 } else { 18.0 }
+    }).collect();
+    let high = 8.0 + highs.iter().sum::<f64>();
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 14.0, &card(t)));
+    let mut at = y + 4.0;
+    for (n, (task, high)) in all.iter().zip(highs).enumerate() {
+        let done = task.is_done;
+        let tick = rect(x + 16.0, at + 9.0, 20.0, 20.0);
+        form.known(if done { "Done" } else { "Not done yet" }, tick);
+        form.press(rect(x + 8.0, at + 2.0, 36.0, 34.0), 12.0, move || later(move || change(id, |call| if let Some(task) = call.summary.tasks.get_mut(n) { task.is_done = !done })));
+        form.paint(tick, move |pen, t, area| if done {
+            pen.disc(area, &t.accent);
+            pen.icon(&t.icons.check, area.origin.x + 4.0, area.origin.y + 4.0, 12.0, &t.on_accent);
+        } else {
+            pen.ring(area, 1.5, 1.0, &ink(t, Ink::Own(0x8d95a3, 0x98989c)));
+        });
+        let color = if done { Ink::Grey } else { Ink::Dark };
+        let used = mixed(form, parts(task).into_iter().map(|(font, _, words)| (font, color, words)).collect(), left, at + 10.0, 18.5, wide);
+        if !task.by.is_empty() {
+            line(form, |l| &l.plain, Ink::Grey, &task.by, rect(left, at + 10.0 + used, wide, 18.0));
+        }
+        at += high;
+    }
+    y + high
+}
+
+/// The client, the mail and the event of a call. Each opens with a press, and where one of them is wrong the person picks another one.
+fn linked(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
+    let (page, id) = (form.page, call.id);
+    page.part("linked");
+    let y = heading(form, x, y, room, "Linked to");
+    let event = planner::book().events.iter().find(|event| !call.event.is_empty() && crate::brief::meeting_of(event).key == call.event).cloned();
+    let firm = firm_of(&call.client);
+    let mut subject = None;
+    if let Some((mail, date)) = call.mail {
+        with_mails(|all| if all.is_of(mail, date) { subject = all.brief(mail).map(|one| if one.1.trim().is_empty() { "(No Subject)".into() } else { one.1 }) });
+    }
+    let (opens, choices) = STATE.with_borrow(|state| (state.links, if state.choices.0 == id { state.choices.1.clone() } else { vec![] }));
+    let has_mail = subject.is_some();
+    let choices: Vec<_> = if opens { choices.into_iter().filter(|one| Some((one.0, one.1)) != call.mail).collect() } else { vec![] };
+    let more = if !opens { 0.0 } else if choices.is_empty() && !has_mail { 30.0 } else { 40.0 * (choices.len() + usize::from(has_mail)) as f64 + 4.0 };
+    let wrong = firm.is_some() || has_mail;
+    let high = 12.0 + 36.0 * (2 + usize::from(event.is_some()) + usize::from(wrong)) as f64 + more;
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 14.0, &card(t)));
+    let entry = |y: f64, icon: Pick, words: &str, is_known: bool, act: Box<dyn Fn()>| {
+        let area = rect(x + 8.0, y, room - 16.0, 36.0);
+        form.press(area, 9.0, act);
+        form.paint(rect(x + 16.0, y + 9.5, 17.0, 17.0), move |pen, t, area| pen.icon(icon(&t.icons), area.origin.x, area.origin.y, 17.0, &t.accent));
+        line(form, |l| &l.plain, if is_known { Ink::Dark } else { Ink::Grey }, words, rect(x + 43.0, y, room - 43.0 - 16.0, 36.0));
+    };
+    let mut at = y + 6.0;
+    let below = NSPoint::new(x + 16.0, at + 36.0);
+    match &firm {
+        Some(firm) => entry(at, |i| &i.clients, &firm.name, true, { let place = firm.place.clone(); Box::new(move || later({ let place = place.clone(); move || client::open(&place) })) }),
+        None => entry(at, |i| &i.clients, "Choose a client", false, Box::new(move || later(move || clients(id, below)))),
+    }
+    at += 36.0;
+    match (subject, call.mail) {
+        (Some(subject), Some((mail, date))) => entry(at, |i| &i.email, &subject, true, Box::new(move || later(move || client::show(mail, date)))),
+        _ => entry(at, |i| &i.email, "Choose an email", false, Box::new(move || later(turn_links))),
+    }
+    at += 36.0;
+    if let Some(event) = event {
+        let start = event.start;
+        entry(at, |i| &i.today, &format!("{}, {}", event.title, if event.whole_day { on_day(start, when::now()) } else { moment(start, " ") }), true, Box::new(move || later(move || { crate::week::open(); crate::week::go(start); })));
+        at += 36.0;
+    }
+    if wrong {
+        let mut left = x + 8.0;
+        if firm.is_some() {
+            let below = NSPoint::new(left + 8.0, at + 34.0);
+            left = link(form, left, at + 4.0, "Wrong client?", move || clients(id, below));
+        }
+        if has_mail {
+            link(form, left, at + 4.0, "Wrong email?", turn_links);
+        }
+        at += 36.0;
+    }
+    if opens && choices.is_empty() && !has_mail {
+        line(form, |l| &l.small, Ink::Grey, "No mail with them was found.", rect(x + 16.0, at, room - 32.0, 22.0));
+    } else if opens {
+        for (mail, date, words) in choices {
+            chip(form, rect(x + 16.0, at, room - 32.0, 34.0), 10.0, &words, move || link_to(id, Some((mail, date))));
+            at += 40.0;
+        }
+        if has_mail {
+            chip(form, rect(x + 16.0, at, room - 32.0, 34.0), 10.0, "None of these", move || link_to(id, None));
+        }
+    }
+    y + high
+}
+
+fn turn_links() {
+    STATE.with_borrow_mut(|state| state.links = !state.links);
+    stead::glide();
+}
+
+fn link_to(id: u32, mail: Option<(u32, u32)>) {
+    STATE.with_borrow_mut(|state| state.links = false);
+    change(id, |call| call.mail = mail);
+}
+
+/// Shows a menu under something on the page.
+fn pop(menu: &Menu, at: NSPoint) {
+    let mut page = None;
+    stead::with_page(|own| page = Some(own));
+    page.inspect(|page| _ = menu.menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(page)));
+}
+
+/// Every client that a call can be with.
+fn clients(id: u32, at: NSPoint) {
+    let (Some(mtm), Some(call)) = (MainThreadMarker::new(), super::one_of(id)) else { return };
+    let mut firms: Vec<Firm> = STATE.with_borrow(|state| state.firms.iter().map(named).collect());
+    if let Some(own) = firm_of(&call.client).filter(|own| !firms.iter().any(|firm| firm.place == own.place)) {
+        firms.insert(0, own);
+    }
+    let menu = Menu::new(mtm);
+    let choose = move |place: String| {
+        change(id, |call| call.client = place);
+        if let Some(call) = calls::of(&dir(), id) { look_for_mail(&call) }
+    };
+    for firm in firms {
+        let place = firm.place.clone();
+        let item = menu.add(&firm.name, "building.2", move || choose(place.clone()));
+        if firm.place == call.client {
+            item.setState(NSControlStateValueOn);
+        }
+    }
+    menu.line();
+    menu.add("No Client", "xmark", move || choose(String::new()));
+    pop(&menu, at);
+}
+
+/// Everything else that can be done with a call.
+fn menu(id: u32, under: CGRect) {
+    let (Some(mtm), Some(call)) = (MainThreadMarker::new(), super::one_of(id)) else { return };
+    let (menu, is_idle) = (Menu::new(mtm), recorder::doing(id).is_none());
+    let has_sound = calls::sound(&dir(), id).is_some();
+    menu.add("Rename\u{2026}", "pencil", || {
+        STATE.with_borrow_mut(|state| state.renames = true);
+        stead::glide();
+    });
+    if is_idle && recorder::writer().is_some() && !(call.lines.is_empty() && call.notes.trim().is_empty()) {
+        menu.add(if call.summary.is_empty() { "Write It Up" } else { "Write It Again" }, "sparkles", move || _ = recorder::sum(id));
+    }
+    if is_idle && has_sound && recorder::can_read() {
+        menu.add("Read the Words Again", "waveform", move || recorder::read_again(id));
+    }
+    if is_idle && !call.names.is_empty() {
+        menu.add("Name the Voices Again", "person.2", move || {
+            change(id, |call| call.names.clear());
+            to(Tab::Said);
+        });
+    }
+    if has_sound {
+        menu.line();
+        let (month, day) = when::leaf(id + SOUND_KEPT);
+        let is_kept = call.is_kept;
+        let item = menu.add(&if is_kept { "Keep the Sound".to_string() } else { format!("Keep the Sound after {day} {month}") }, "speaker.wave.2", move || change(id, |call| call.is_kept = !is_kept));
+        if is_kept {
+            item.setState(NSControlStateValueOn);
+        }
+    }
+    menu.line();
+    menu.add(if recorder::is_on() { "Stop Recording" } else { "Record a Call" }, "record.circle", record);
+    menu.add("Settings for Calls\u{2026}", "gearshape", || prefs::open(prefs::Tab::General, None));
+    if is_idle {
+        menu.line();
+        menu.add("Delete This Call", "trash", move || later(move || hide(id)));
+    }
+    pop(&menu, NSPoint::new(under.origin.x, under.origin.y + under.size.height + 6.0));
+}
+
+/// What plays the sound of the open call, at the foot of its page.
+pub fn player(page: &Page) {
+    let Some(call) = chosen() else { return };
+    let (form, id, wide, long) = (Form::new(page), call.id, page.frame().size.width, call.long);
+    let side = if wide < 560.0 { 16.0 } else { 24.0 };
+    form.paint(rect(0.0, 0.0, wide, 1.0), |pen, t, area| pen.fill(area, &t.line));
+    let button = rect(side, 10.5, 40.0, 40.0);
+    form.known("Play or pause", button);
+    form.press(button, 20.0, move || later(move || turn(id)));
+    form.paint(button, move |pen, t, area| {
+        pen.disc(area, &t.accent);
+        let plays = is_playing(id);
+        pen.icon(if plays { &t.icons.pause } else { &t.icons.play }, area.origin.x + if plays { 12.0 } else { 13.0 }, area.origin.y + 12.0, 16.0, &t.on_accent);
+    });
+    let whole = move || Some(played(id).1).filter(|end| *end > 0.0).unwrap_or(long).max(1.0);
+    let clock = width(|l| &l.clock, &calls::clock(long)).max(40.0);
+    form.paint(rect(side + 54.0, 0.0, clock, FOOT), move |pen, t, area| looks(|l| _ = pen.text(&l.clock, &ink(t, Ink::Soft), &calls::clock(played(id).0), area.origin.x, area.origin.y, FOOT, area.size.width)));
+    let end = width(|l| &l.clock, &calls::clock(long));
+    line(&form, |l| &l.clock, Ink::Soft, &calls::clock(long), rect(wide - side - end, 0.0, end + 2.0, FOOT));
+    let left = side + 54.0 + clock + 14.0;
+    let room = wide - side - end - 14.0 - left;
+    if room < 40.0 {
+        return page.end(FOOT);
+    }
+    let count = ((room / 5.0) as usize).clamp(8, 90);
+    let (step, bars) = (room / count as f64, call.bars(count));
+    form.paint(rect(left, 15.5, room, 30.0), move |pen, t, area| {
+        let (share, ahead) = (f64::from(played(id).0 / whole()), if t.dark { rgba(0xffffff, 0.26) } else { rgb(0xc5ccd8) });
+        for (n, bar) in bars.iter().enumerate() {
+            let high = 5.0 + 22.0 * f64::from(*bar).clamp(0.0, 1.0);
+            let is_past = share > 0.0 && (n as f64 + 0.5) / bars.len() as f64 <= share;
+            pen.round(rect(area.origin.x + n as f64 * step, area.origin.y + (30.0 - high) / 2.0, (step - 2.0).max(1.0), high), 2.0, if is_past { &t.accent } else { &ahead });
+        }
+    });
+    for n in 0..count {
+        let area = rect(left + n as f64 * step, 6.0, step, FOOT - 12.0);
+        let at = long * n as f32 / count as f32;
+        form.known(&format!("From {}", calls::clock(at)), rect(area.origin.x - 4.0 + step / 2.0, area.origin.y, step, area.size.height));
+        form.hit(area, 3.0, move || later(move || if is_playing(id) { play(id, at) } else { cue(id, at) }));
+    }
+    page.end(FOOT);
+}
+
+thread_local! {
+    static OPEN: RefCell<Option<(u32, Retained<NSPopover>)>> = const { RefCell::new(None) };
+}
+
+pub fn close_share() {
+    if let Some((_, open)) = OPEN.take() {
+        open.close();
+    }
+}
+
+/// Opens the card with the ways to give this call to somebody.
+fn share(id: u32, under: CGRect) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    close_share();
+    let card = Page::new(mtm, CARD);
+    card.on_escape(close_share);
+    card.in_card();
+    let high = ways(&card, id);
+    let keeper = NSViewController::new(mtm);
+    keeper.setView(&card);
+    let popover = NSPopover::new(mtm);
+    popover.setBehavior(NSPopoverBehavior::Transient);
+    popover.setContentSize(NSSize::new(CARD, high));
+    popover.setContentViewController(Some(&keeper));
+    // The card hangs under its button without an arrow, on every macOS that can do that.
+    if popover.respondsToSelector(sel!(setShouldHideAnchor:)) {
+        // SAFETY: the popover has just said that it has this method, which takes a truth value.
+        let () = unsafe { msg_send![&popover, setShouldHideAnchor: true] };
+    }
+    stead::with_page(|page| popover.showRelativeToRect_ofView_preferredEdge(rect(under.origin.x, under.origin.y, under.size.width, under.size.height + 4.0), &page, NSRectEdge::MaxY));
+    OPEN.set(Some((id, popover)));
+}
+
+/// The same card once more, for another part of the call.
+fn turn_share(part: Share) {
+    STATE.with_borrow_mut(|state| state.share = part);
+    let Some((id, popover)) = OPEN.with_borrow(Clone::clone) else { return };
+    let page = popover.contentViewController().and_then(|keeper| keeper.view().downcast::<Page>().ok());
+    page.inspect(|page| {
+        page.clear();
+        let high = ways(page, id);
+        popover.setContentSize(NSSize::new(CARD, high));
+    });
+}
+
+/// What goes along, and where to. Gives how high the card is.
+fn ways(page: &Page, id: u32) -> f64 {
+    let Some(call) = super::one_of(id) else { return 40.0 };
+    let (form, part) = (Form::new(page), part_of(&call));
+    page.setFrameSize(NSSize::new(CARD, 10.0));
+    let mut y = 12.0;
+    if !call.lines.is_empty() && !call.summary.is_empty() {
+        let all = [Share::Both, Share::Transcript, Share::Summary];
+        segments(&form, 14.0, y, 30.0, &[(CARD - 34.0) / 3.0; 3], &["Both", "Transcript", "Summary"], all.iter().position(|one| *one == part).unwrap_or(0), false, move |n| turn_share(all[n]));
+        y += 36.0 + 8.0;
+    }
+    let names: Vec<&str> = call.guests.iter().map(|(name, _)| day::first(name)).filter(|name| !name.is_empty()).collect();
+    let how = if part == Share::Summary { "in the mail itself" } else { "as an attachment" };
+    let to = if names.is_empty() { format!("{}{}", how[..1].to_uppercase(), &how[1..]) } else { format!("To {}, {how}", day::list(&names, if names.len() > 2 { 1 } else { 2 })) };
+    let all: [(Pick, &str, &str, fn(&Call)); 4] = [
+        (|i| &i.email, "Email it", &to, mail), (|i| &i.download, "Download PDF", "With names and times", save_pdf), (|i| &i.download, "Download text", "Opens anywhere", save_text), (|i| &i.papers, "Copy", "Paste it wherever you like", copy),
+    ];
+    for (icon, name, under, act) in all {
+        let area = rect(8.0, y, CARD - 16.0, 52.0);
+        form.hit(area, 9.0, move || later(move || { close_share(); give(id, act); }));
+        form.paint(rect(18.0, y + 17.0, 18.0, 18.0), move |pen, t, area| pen.icon(icon(&t.icons), area.origin.x, area.origin.y, 18.0, &t.accent));
+        line(&form, |l| &l.bold, Ink::Dark, name, rect(48.0, y + 9.0, CARD - 70.0, 18.0));
+        line(&form, |l| &l.small, Ink::Grey, under, rect(48.0, y + 27.0, CARD - 70.0, 16.0));
+        y += 52.0;
+    }
+    page.end(y + 8.0);
+    y + 8.0
+}
+
+/// The part with the calls on the page of a client. Gives where the next part begins.
+pub fn of_client(form: &Form, place: &str, x: f64, y: f64, room: f64) -> f64 {
+    super::want();
+    let all: Vec<Arc<Call>> = shown().into_iter().filter(|call| call.client == place).collect();
+    if all.is_empty() {
+        return y;
+    }
+    let (now, count) = (when::now(), all.len());
+    let y = client::heading(form, x, y, room, &if count > FEW { format!("Calls, the newest {FEW} of {count}") } else { "Calls".into() });
+    let high = 12.0 + 44.0 * count.min(FEW) as f64;
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 14.0, &card(t)));
+    for (n, call) in all.iter().take(FEW).enumerate() {
+        let (id, top) = (call.id, y + 6.0 + 44.0 * n as f64);
+        form.press(rect(x + 8.0, top, room - 16.0, 44.0), 9.0, move || later(move || super::open(id)));
+        let end = recorder::doing(id).map_or_else(|| format!("{}, {}", on_day(id, now), long(call.long)), String::from);
+        let used = width(|l| &l.plain, &end);
+        line(form, |l| &l.plain, Ink::Grey, &end, rect(x + room - 18.0 - used, top, used + 2.0, 44.0));
+        line(form, |l| &l.bold, Ink::Dark, &call.title, rect(x + 18.0, top, room - used - 50.0, 44.0));
+    }
+    y + high + 26.0
+}
+
+/// A call as it stands in the conversation that it belongs to.
+#[derive(Clone, PartialEq)]
+pub struct Card {
+    pub id: u32,
+    title: String,
+    about: String,
+    short: String,
+}
+
+impl Card {
+    /// Only the newest call of a conversation says what it was about, so that the mail stays in sight.
+    pub fn new(call: &Call, is_newest: bool) -> Self {
+        let names: Vec<String> = call.guests.iter().map(|guest| call.short(&called(guest))).collect();
+        let (about, short) = match recorder::doing(call.id) {
+            Some(doing) => (format!("{}. {doing}", when::in_mail(call.id, when::now())), String::new()),
+            None => (sentence(call, false, &names), if is_newest { call.summary.short.trim().into() } else { String::new() }),
+        };
+        Self { id: call.id, title: call.title.clone(), about, short }
+    }
+
+    fn lines(&self, wide: f64) -> usize {
+        if self.short.is_empty() { 0 } else { looks(|l| Pen::lines(&l.said, &self.short, Self::room(wide))).clamp(1, 4) }
+    }
+
+    fn room(wide: f64) -> f64 {
+        (wide - 40.0).clamp(80.0, 600.0)
+    }
+
+    pub fn high(&self, wide: f64) -> f64 {
+        match self.lines(wide) { 0 => 62.0, lines => 74.0 + 12.0 + 22.0 * lines as f64 }
+    }
+
+    pub fn draw(&self, pen: &Pen, t: &Theme, area: CGRect) {
+        let (lines, dark, soft) = (self.lines(area.size.width), ink(t, Ink::Dark), ink(t, Ink::Soft));
+        let (x, y) = (area.origin.x + 20.0, area.origin.y + if lines == 0 { 12.0 } else { 18.0 });
+        if lines == 0 { pen.round(area, 18.0, &card(t)) } else { spark::wash(pen, area, 18.0, if t.dark { 0.2 } else { 0.115 }) }
+        pen.disc(rect(x, y, 38.0, 38.0), &rgba(0xffffff, if t.dark { 0.08 } else { 1.0 }));
+        pen.icon(&t.icons.calls, x + 9.5, y + 9.5, 19.0, &t.accent);
+        looks(|l| {
+            let (left, mut right) = (x + 50.0, area.origin.x + area.size.width - 20.0);
+            let wide = l.half.width(OPEN_NOTES) + 32.0;
+            if right - wide - left > 180.0 {
+                right -= wide;
+                pen.round(rect(right, y + 1.0, wide, 36.0), 18.0, &lit(t));
+                pen.text(&l.half, &dark, OPEN_NOTES, right + 16.0, y + 1.0, 36.0, wide);
+                right -= 14.0;
+            }
+            pen.text(&t.strong, &dark, &self.title, left, y, 20.0, right - left);
+            pen.text(&l.small, &soft, &self.about, left, y + 20.0, 17.0, right - left);
+            if lines > 0 {
+                pen.paragraph(&l.said, &dark, &self.short, x, y + 50.0, 22.0, Self::room(area.size.width), lines);
+            }
+        });
+    }
+
+    /// For VoiceOver.
+    pub fn told(&self) -> String {
+        format!("Open the call {}. {}. {}", self.title, self.about, self.short)
+    }
+}
+
+const OPEN_NOTES: &str = "Open notes";
+
+/// Trial only: the open card.
+pub fn is_shared() -> bool {
+    OPEN.with_borrow(|open| open.as_ref().is_some_and(|open| open.1.isShown()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every letter is one wide.
+    fn lines(parts: &[&str], wide: f64) -> (Vec<(usize, usize, f64, String)>, usize) {
+        let (all, count) = flow(parts, wide, |_, words| words.chars().count() as f64);
+        (all.into_iter().map(|piece| (piece.of, piece.line, piece.x, piece.words)).collect(), count)
+    }
+
+    #[test]
+    fn a_name_and_what_was_said_share_their_first_line() {
+        assert_eq!(lines(&["Laura: ", "we need the oak"], 14.0), (vec![(0, 0, 0.0, "Laura: ".into()), (1, 0, 7.0, "we need ".into()), (1, 1, 0.0, "the oak".into())], 2));
+        assert_eq!(lines(&["", "oak"], 14.0), (vec![(1, 0, 0.0, "oak".into())], 1));
+    }
+
+    #[test]
+    fn a_word_that_is_wider_than_the_line_breaks_inside() {
+        assert_eq!(lines(&["ab ", "cdefghij kl"], 4.0), (vec![(0, 0, 0.0, "ab ".into()), (1, 1, 0.0, "cdef".into()), (1, 2, 0.0, "ghij ".into()), (1, 3, 0.0, "kl".into())], 4));
+        // One letter goes on a line even where that is too narrow for it, or this would never end.
+        assert_eq!(lines(&["\u{8a71}\u{3059}"], 0.5).1, 2);
+    }
+}

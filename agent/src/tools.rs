@@ -35,7 +35,10 @@ fn all() -> Value {
         "properties": { "words": { "type": "string", "maxLength": 180 }, "mail": { "type": "integer", "minimum": 0, "description": "The number of the mail that says so" } },
     });
     let second = json!({ "type": "integer", "minimum": 0, "description": "The second in brackets where it was said" });
-    let said = |what: &str| json!({ "type": "object", "required": ["words"], "additionalProperties": false, "description": what, "properties": { "words": { "type": "string", "maxLength": 400 }, "at": second } });
+    let said = json!({ "type": "object", "required": ["words"], "additionalProperties": false, "properties": {
+        "words": { "type": "string", "maxLength": 400, "description": "One thing in one or two plain sentences. Such as: They take 150 copies on uncoated paper" },
+        "note": { "type": "string", "maxLength": 400, "description": "The line of the person's own notes that this fills out, exactly as they wrote it. Left out where they wrote nothing about it." }, "at": second,
+    } });
     let people = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
     json!([
         tool("list_accounts", "List accounts", "The mail accounts in the app with their labels and unread conversations, and what time it is on this Mac.", json!({}), &[], true),
@@ -94,12 +97,16 @@ fn all() -> Value {
             json!({
                 "call": { "type": "integer", "minimum": 0, "description": "The \"call\" that read_call gave" },
                 "short": { "type": "string", "maxLength": 1200, "description": "What the call was about and how it ended, in two or three sentences" },
-                "decided": { "type": "array", "maxItems": 20, "items": said("One thing that both sides settled. Such as: 150 copies on uncoated paper") },
-                "points": { "type": "array", "maxItems": 20, "items": said("One thing worth knowing later. Such as: Hannah worries that the green looks too dark in print") },
+                "topics": { "type": "array", "maxItems": 8, "description": "What is worth knowing later, under headings that fit this call", "items": {
+                    "type": "object", "required": ["name", "points"], "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string", "maxLength": 60, "description": "One to three words. Such as: Paper" }, "points": { "type": "array", "maxItems": 20, "items": said },
+                    },
+                } },
                 "tasks": { "type": "array", "maxItems": 20, "items": {
                     "type": "object", "required": ["who", "words"], "additionalProperties": false,
                     "properties": {
-                        "who": { "type": "string", "maxLength": 80, "description": "\"You\" for the person, or else the name" }, "words": { "type": "string", "maxLength": 400, "description": "What they do. Such as: Send the last page" },
+                        "who": { "type": "string", "maxLength": 80, "description": "\"You\" for the person, or else the name" }, "words": { "type": "string", "maxLength": 400, "description": "What they do, so that it goes on after the name. Such as: sends the last page. After \"You\": send the last page" },
                         "by": { "type": "string", "maxLength": 80, "description": "Until when, as it was said. Such as: Friday" }, "at": second,
                     },
                 } },

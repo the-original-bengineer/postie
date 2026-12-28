@@ -85,6 +85,8 @@ const PLAYS: u32 = code(b"piro");
 const STREAM_FORMAT: u32 = code(b"sfmt");
 const TAP_FORMAT: u32 = code(b"tfmt");
 const UID: u32 = code(b"uid ");
+/// How many samples a device gives in a second right now. The format of a tap goes on to tell the rate from before a headset went over to calls.
+const NOMINAL: u32 = code(b"nsrt");
 /// Samples as 32-bit floats, and each channel in a buffer of its own.
 const IS_FLOAT: u32 = 1;
 const IS_APART: u32 = 1 << 5;
@@ -226,6 +228,12 @@ unsafe extern "C" fn heard(_: Id, _: *const c_void, sound: *const Buffers, _: *c
     0
 }
 
+const IS_RATE: std::ops::RangeInclusive<f64> = 8_000.0..=400_000.0;
+
+fn rate_of(device: Id) -> Option<f64> {
+    value::<f64>(device, NOMINAL, GLOBAL).filter(|rate| IS_RATE.contains(rate))
+}
+
 /// A device that is being listened to. It ends when this is let go of.
 struct Ear {
     device: Id,
@@ -237,10 +245,10 @@ struct Ear {
 
 impl Ear {
     fn open(device: Id, format: Format, last: bool) -> Result<Self, String> {
-        if format.flags & IS_FLOAT == 0 || format.bits != 32 || !(8_000.0..=400_000.0).contains(&format.rate) {
+        if format.flags & IS_FLOAT == 0 || format.bits != 32 || !IS_RATE.contains(&format.rate) {
             return Err("The sound of this device cannot be read.".into());
         }
-        let ring = Arc::new(Ring::new(format.rate));
+        let ring = Arc::new(Ring::new(format.rate.max(48_000.0)));
         let about = NonNull::from(Box::leak(Box::new(About { ring: ring.clone(), last })));
         let mut ear = Self { device, id: null_mut(), ring, about, rate: format.rate };
         // SAFETY: `heard` has the shape that Core Audio wants, and `about` is let go of only after the device was stopped.
@@ -248,7 +256,12 @@ impl Ear {
             let made = AudioDeviceCreateIOProcID(device, heard, about.as_ptr().cast(), &raw mut ear.id);
             if made == 0 { AudioDeviceStart(device, ear.id) } else { made }
         };
-        if status == 0 { Ok(ear) } else { Err(format!("macOS does not start it ({status}).")) }
+        if status != 0 {
+            return Err(format!("macOS does not start it ({status})."));
+        }
+        // A headset takes its lower rate only once somebody listens to it, so what counts is what the device says now.
+        ear.rate = rate_of(device).unwrap_or(format.rate);
+        Ok(ear)
     }
 }
 
@@ -265,13 +278,16 @@ impl Drop for Ear {
     }
 }
 
-/// Something that gives sound, and which device it is for. Once macOS uses another device it has to be opened again.
+/// Something that gives sound, and which device it is for. Once macOS uses another device, or that one goes over to another rate, it has to be opened again.
 pub struct Source {
     ear: Option<Ear>,
     device: Id,
     /// The tap and the device that was made for it.
     made: Option<(Id, Id, Unmake)>,
 }
+
+// SAFETY: Core Audio takes its calls from any thread. `about` belongs to the source alone, and `heard` reaches only what is made for several threads.
+unsafe impl Send for Source {}
 
 type Make = unsafe extern "C" fn(*mut AnyObject, *mut Id) -> Status;
 type Unmake = unsafe extern "C" fn(Id) -> Status;
@@ -321,11 +337,12 @@ impl Source {
         let mut this = Self { ear: None, device: output, made: Some((tap, 0, unmake)) };
         let format = value::<Format>(tap, TAP_FORMAT, GLOBAL).ok_or("The call does not say how it sounds.")?;
         let (yes, no) = (number(true), number(false));
+        // It runs at once, with silence until somebody speaks. With `tapautostart` it would wait for the first sound.
         let list = |one: Retained<NSDictionary<NSString, AnyObject>>| Retained::into_super(Retained::into_super(NSArray::from_retained_slice(&[one])));
         let device = keep(&[("uid", words(&own))]);
         let heard = keep(&[("uid", Retained::into_super(Retained::into_super(name))), ("drift", yes.clone())]);
         let about = keep(&[
-            ("name", words("Postie call")), ("uid", words(&format!("local.postie.call.{me}.{tap}"))), ("master", words(&own)), ("private", yes.clone()), ("stacked", no), ("tapautostart", yes), ("subdevices", list(device)), ("taps", list(heard)),
+            ("name", words("Postie call")), ("uid", words(&format!("local.postie.call.{me}.{tap}"))), ("master", words(&own)), ("private", yes.clone()), ("stacked", no.clone()), ("tapautostart", no), ("subdevices", list(device)), ("taps", list(heard)),
         ]);
         let mut whole = 0;
         // SAFETY: Core Audio reads the dictionary, whose keys are those of its header, and writes one number.
@@ -350,10 +367,11 @@ impl Source {
         }
     }
 
-    /// The person has put on headphones, or taken them off, so macOS uses another device.
+    /// The person has put on headphones, or taken them off, so macOS uses another device. Or a headset has gone over to calls, and gives fewer samples from now on.
     pub fn is_old(&self) -> bool {
         let now = value::<Id>(SYSTEM, if self.made.is_some() { DEFAULT_OUTPUT } else { DEFAULT_INPUT }, GLOBAL);
-        now.is_some_and(|now| now != 0 && now != self.device)
+        let is_other = |ear: &Ear| rate_of(ear.device).is_some_and(|rate| (rate - ear.rate).abs() > 1.0);
+        now.is_some_and(|now| now != 0 && now != self.device) || self.ear.as_ref().is_some_and(is_other)
     }
 }
 

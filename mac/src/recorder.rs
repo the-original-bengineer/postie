@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use agenda::Event;
-use agent::calls::hear::{self, Cut, Piece, RATE, Rate, Tape};
+use agent::calls::hear::{self, Cut, Echo, Levels, Pace, Piece, RATE, Rate, Tape};
 use agent::calls::names::{self, Who};
 use agent::calls::watch::{self, Do, Starts, Used, Watch};
 use agent::calls::{self, Call, Line, Voice};
@@ -22,6 +22,8 @@ use agent::claude::{Question, Said, Stop};
 use agent::{Helper, Reach};
 use dispatch2::DispatchQueue;
 use engine::{firms, when};
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
 use serde_json::Value;
 
 use crate::brief::dir;
@@ -37,6 +39,10 @@ const TAKES: Duration = Duration::from_millis(100);
 const AGAIN: Duration = Duration::from_secs(3);
 /// When the others are not heard at all for so many seconds, although their app plays something, macOS keeps them back.
 const DEAF: f32 = 30.0;
+/// And the tap is made anew when it gave only zeros for so long.
+const STILL: Duration = Duration::from_secs(15);
+/// What the person reads then. It goes once the others are heard.
+pub const ONE_SIDED: &str = "Mailwoot hears only you, not the others. Turn it on in System Settings under Screen & System Audio Recording.";
 /// What was said so far is written down after so many seconds.
 const KEEPS: f32 = 10.0;
 /// A recording that is shorter and has no words was none.
@@ -71,6 +77,8 @@ pub struct Now {
     worker: Option<JoinHandle<()>>,
     kept: f32,
     heard: [bool; 2],
+    /// How loud it was from the beginning.
+    levels: Levels,
     /// Words may still come.
     reads: bool,
     /// Who speaks, as Meet shows it, and whoever looks at that.
@@ -103,7 +111,7 @@ thread_local! {
     /// Which apps were at it when it was looked last.
     static USED: RefCell<Vec<Used>> = const { RefCell::new(vec![]) };
     /// The call that a helper writes up now, and those that wait for it.
-    static SUMS: RefCell<(Option<u32>, VecDeque<u32>)> = RefCell::default();
+    static SUMS: RefCell<(Option<(u32, Helper)>, VecDeque<(u32, Helper)>)> = RefCell::default();
     /// Calls whose words are read once more from their sound.
     static READS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
 }
@@ -162,7 +170,7 @@ pub fn doing(id: u32) -> Option<&'static str> {
     if READS.with_borrow(|all| all.contains(&id)) {
         return Some("Reading the transcript\u{2026}");
     }
-    SUMS.with_borrow(|(now, next)| (*now == Some(id) || next.contains(&id)).then_some("Writing your summary\u{2026}"))
+    sums(id).map(|_| "Writing your summary\u{2026}")
 }
 
 /// Begins to look for calls, once, and goes on with what was cut short when the app ended.
@@ -211,6 +219,13 @@ fn looked(used: Vec<Used>) {
     }
 }
 
+/// Opens the page of System Settings on which the person lets the others be heard.
+pub fn allow() {
+    if let Some(page) = NSURL::URLWithString(&NSString::from_str("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")) {
+        NSWorkspace::sharedWorkspace().openURL(&page);
+    }
+}
+
 /// The person does not want this call.
 pub fn decline() {
     ASKS.set(None);
@@ -251,7 +266,7 @@ pub fn begin() {
     } else { None };
     NOW.with_borrow_mut(|all| {
         all.retain(|now| now.stage == Stage::Reads);
-        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], reads, who, eyes, clock });
+        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], levels: Levels::default(), reads, who, eyes, clock });
     });
     crate::meeting::rest();
     hover::begin();
@@ -263,8 +278,11 @@ fn call_of(id: u32, event: Option<&Event>) -> Call {
     let Some(event) = event else { return Call { id, title: format!("Call at {}", when::at(id)), ..Call::default() } };
     let meeting = crate::brief::meeting_of(event);
     let own = firms::place(&event.account);
-    let client = meeting.guests.iter().filter_map(|guest| firms::place(&guest.1)).find(|place| Some(place) != own.as_ref()).unwrap_or_default();
-    Call { id, title: if event.title.trim().is_empty() { "Call".into() } else { event.title.clone() }, event: meeting.key, account: event.account.clone(), guests: meeting.guests, client, ..Call::default() }
+    let mut addresses = vec![];
+    with_mails(|mails| addresses.extend(mails.accounts.borrow().iter().map(|one| one.address.clone())));
+    let guests = calls::others(meeting.guests, &addresses, &crate::brief::own_names());
+    let client = guests.iter().filter_map(|guest| firms::place(&guest.1)).find(|place| Some(place) != own.as_ref()).unwrap_or_default();
+    Call { id, title: if event.title.trim().is_empty() { "Call".into() } else { event.title.clone() }, event: meeting.key, account: event.account.clone(), guests, client, ..Call::default() }
 }
 
 pub fn rest() {
@@ -326,7 +344,7 @@ pub fn noted(id: u32, words: String) {
 
 /// Some more sound was recorded.
 fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
-    let mut keeps = None;
+    let (mut keeps, mut is_well_again) = (None, false);
     let is_it = change(id, |now| {
         now.seconds = seconds;
         now.clock.store(seconds.to_bits(), Ordering::Relaxed);
@@ -340,20 +358,25 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
         if let Some(trouble) = trouble {
             now.trouble = trouble;
         }
+        now.levels.add(levels[0].max(levels[1]));
         let plays = USED.with_borrow(|used| used.iter().any(|one| one.plays));
         if now.trouble.is_empty() && seconds > DEAF && !now.heard[1] && plays {
-            now.trouble = "Mailwoot hears only you. Allow it in System Settings, Privacy & Security, Screen & System Audio Recording.".into();
+            now.trouble = ONE_SIDED.into();
+        } else if now.heard[1] && now.trouble == ONE_SIDED {
+            now.trouble.clear();
+            is_well_again = true;
         }
         if seconds - now.kept > KEEPS {
             now.kept = seconds;
             now.call.long = seconds;
+            now.call.levels = now.levels.told();
             now.seen();
             keeps = Some(now.call.clone());
         }
     });
     if is_it {
         hover::note();
-        hover::tick();
+        if is_well_again { hover::renew() } else { hover::tick() }
     }
     if let Some(call) = keeps && let Err(trouble) = keep(&call) {
         change(id, |now| now.trouble = format!("The call cannot be saved. {trouble}"));
@@ -364,7 +387,7 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
 fn keep(call: &Call) -> std::io::Result<()> {
     calls::change(&dir(), call.id, |old| {
         (old.lines, old.notes, old.long, old.end) = (call.lines.clone(), call.notes.clone(), call.long, call.end);
-        (old.turns, old.people) = (call.turns.clone(), call.people.clone());
+        (old.turns, old.people, old.levels) = (call.turns.clone(), call.people.clone(), call.levels.clone());
     }).map(|_| ())
 }
 
@@ -401,6 +424,7 @@ fn taped(id: u32, end: Result<f32, String>) {
             Err(why) => now.trouble = format!("The sound could not be saved. {why}"),
         }
         now.call.end = when::now();
+        now.call.levels = now.levels.told();
         has_words = now.reads;
         now.orders = None;
     });
@@ -526,12 +550,24 @@ pub fn writer() -> Option<Helper> {
     settings::with(|settings| settings.agents.then(|| if settings.chatgpt && settings.shows_chatgpt { Helper::ChatGpt } else { Helper::Claude }))
 }
 
+/// Who writes the summary of this call right now, or will as soon as another one is done.
+pub fn sums(id: u32) -> Option<Helper> {
+    SUMS.with_borrow(|(now, next)| now.iter().chain(next).find(|one| one.0 == id).map(|one| one.1))
+}
+
 /// Has the helper write the summary of a call. Says whether it will.
 pub fn sum(id: u32) -> bool {
+    writer().is_some_and(|helper| sum_by(id, helper))
+}
+
+/// The same with the one that the person has picked for this call.
+pub fn sum_by(id: u32, helper: Helper) -> bool {
     if writer().is_none() || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty() && call.notes.trim().is_empty()) {
         return false;
     }
-    SUMS.with_borrow_mut(|(now, next)| if *now != Some(id) && !next.contains(&id) { next.push_back(id) });
+    if sums(id).is_none() {
+        SUMS.with_borrow_mut(|(_, next)| next.push_back((id, helper)));
+    }
     next();
     crate::calls::renew();
     true
@@ -539,8 +575,13 @@ pub fn sum(id: u32) -> bool {
 
 /// One after the other, because the tools give the one call that is written up now.
 fn next() {
-    let id = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
-    let Some((id, helper)) = id.zip(writer()) else { return };
+    let one = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
+    let Some((id, helper)) = one else { return };
+    // The person has shut the helpers out since.
+    if writer().is_none() {
+        SUMS.take();
+        return;
+    }
     let (dir, app, taste, stop) = (dir(), agents::way(), claude::taste(helper), Stop::default());
     agents::sums(Some(id));
     let late = stop.clone();
@@ -608,7 +649,10 @@ pub fn read_again(id: u32) {
         let sides = match open(&file) { Ok(sides) => sides, Err(why) => return fail(why) };
         let (tell, told) = channel();
         let words = match listen(move |told| _ = tell.send(told)) { Ok(words) => words, Err(why) => return fail(why) };
-        for (voice, side) in [Voice::Me, Voice::Other(0)].into_iter().zip(&sides) {
+        let levels = Levels::of(&sides).told();
+        let mut echo = Echo::default();
+        let own = [echo.take(&sides[0], &sides[1]), echo.end()].concat();
+        for (voice, side) in [(Voice::Me, &own), (Voice::Other(0), &sides[1])] {
             let mut cut = Cut::default();
             cut.take(side, |piece| _ = words.send((voice, piece)));
             cut.end(|piece| _ = words.send((voice, piece)));
@@ -625,7 +669,7 @@ pub fn read_again(id: u32) {
         if let Some(why) = wrong {
             return fail(why);
         }
-        if let Err(trouble) = calls::change(&dir, id, |call| (call.lines, call.names) = (lines, Default::default())) {
+        if let Err(trouble) = calls::change(&dir, id, |call| (call.lines, call.names, call.levels) = (lines, Default::default(), levels)) {
             return fail(trouble.to_string());
         }
         DispatchQueue::main().exec_async(move || after(id));
@@ -658,36 +702,57 @@ fn open(file: &Path) -> Result<[Vec<f32>; 2], String> {
 struct Side {
     voice: Voice,
     source: Option<Source>,
+    /// One that is just being opened. macOS lets that wait for as long as it asks the person, and the other side goes on meanwhile.
+    opens: Option<Receiver<Result<Source, String>>>,
     tried: Option<Instant>,
     rate: Rate,
+    pace: Pace,
+    asked: Instant,
     cut: Cut,
     count: usize,
+    /// Nothing has come from this source yet.
+    is_fresh: bool,
+    /// Since when there is nothing but zeros, and whether there ever was anything else.
+    still: Instant,
+    was_heard: bool,
 }
 
 impl Side {
     fn new(voice: Voice) -> Self {
-        Self { voice, source: None, tried: None, rate: Rate::new(48_000.0), cut: Cut::default(), count: 0 }
+        let (rate, now) = (48_000.0, Instant::now());
+        Self { voice, source: None, opens: None, tried: None, rate: Rate::new(rate), pace: Pace::new(rate), asked: now, cut: Cut::default(), count: 0, is_fresh: true, still: now, was_heard: false }
     }
 
     /// Sees to it that there is sound, also after the person has put on headphones. Says why there is none.
     fn wake(&mut self) -> Option<String> {
-        if self.source.as_ref().is_some_and(Source::is_old) {
+        // Zeros can be silence. But a tap can also go deaf, and one from before the person allowed it stays deaf. Both hear again when they are made anew.
+        let is_deaf = self.voice != Voice::Me && self.still.elapsed() > if self.was_heard { 4 * STILL } else { STILL };
+        if self.source.as_ref().is_some_and(|source| is_deaf || source.is_old()) {
             // The old one has to go before there can be a new one.
             self.source = None;
             self.tried = None;
+        }
+        if let Some(opens) = &self.opens {
+            let Ok(opened) = opens.try_recv() else { return None };
+            self.opens = None;
+            return Some(match opened {
+                Ok(source) => {
+                    let rate = source.rate();
+                    (self.rate, self.pace, self.asked, self.still, self.is_fresh) = (Rate::new(rate), Pace::new(rate), Instant::now(), Instant::now(), true);
+                    self.source = Some(source);
+                    String::new()
+                }
+                Err(why) => why,
+            });
         }
         if self.source.is_some() || self.tried.is_some_and(|tried| tried.elapsed() < AGAIN) {
             return None;
         }
         self.tried = Some(Instant::now());
-        match if self.voice == Voice::Me { Source::microphone() } else { Source::others() } {
-            Ok(source) => {
-                self.rate = Rate::new(source.rate());
-                self.source = Some(source);
-                Some(String::new())
-            }
-            Err(why) => Some(why),
-        }
+        let ((tell, told), is_mine) = (channel(), self.voice == Voice::Me);
+        let begun = std::thread::Builder::new().name("listen".into()).spawn(move || _ = tell.send(if is_mine { Source::microphone() } else { Source::others() }));
+        self.opens = begun.is_ok().then_some(told);
+        None
     }
 
     /// What came since the last time, at the rate for speech. Where nothing came the time goes on with silence, so that both sides stay beside each other.
@@ -695,14 +760,23 @@ impl Side {
         let (mut raw, mut new) = (vec![], vec![]);
         if let Some(source) = &self.source {
             source.take(&mut raw);
+            // The first ones say when it began, and not how many there are in a second.
+            let since = std::mem::replace(&mut self.asked, Instant::now()).elapsed().as_secs_f64();
+            if !self.is_fresh && let Some(rate) = self.pace.take(raw.len(), since) {
+                self.rate = Rate::new(rate);
+            }
+        }
+        if raw.iter().any(|sample| *sample != 0.0) {
+            (self.still, self.was_heard) = (Instant::now(), true);
         }
         self.rate.take(&raw, &mut new);
         let there = self.count + new.len();
-        if there + RATE / 2 < due {
+        if there + if self.is_fresh && !new.is_empty() { 0 } else { RATE / 2 } < due {
             let mut whole = vec![0.0; due - there];
             whole.append(&mut new);
             new = whole;
         }
+        self.is_fresh &= raw.is_empty();
         self.count += new.len();
         new
     }
@@ -711,7 +785,7 @@ impl Side {
 /// Records until it is told to end. Gives how many seconds there are.
 fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Piece)>>, tell: impl Fn(f32, [f32; 2], Option<String>)) -> Result<f32, String> {
     let mut tape = Tape::new(file).map_err(|trouble| trouble.to_string())?;
-    let mut sides = [Side::new(Voice::Me), Side::new(Voice::Other(0))];
+    let (mut sides, mut echo) = ([Side::new(Voice::Me), Side::new(Voice::Other(0))], Echo::default());
     let give = |voice: Voice, piece: Piece| if let Some(words) = &words { _ = words.send((voice, piece)) };
     // How long it has been recording, without the times in which it rested.
     let (mut before, mut since) = (Duration::ZERO, Some(Instant::now()));
@@ -725,7 +799,7 @@ fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Pi
             Err(RecvTimeoutError::Timeout) => {}
         }
         let mut news = None;
-        if looked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+        if looked.is_none_or(|at| at.elapsed() > Duration::from_millis(300)) {
             looked = Some(Instant::now());
             for (side, trouble) in sides.iter_mut().zip(&mut troubles) {
                 if let Some(why) = side.wake() && *trouble != why {
@@ -737,7 +811,9 @@ fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Pi
         let news = news.map(|()| troubles.iter().find(|one| !one.is_empty()).cloned().unwrap_or_default());
         let Some(at) = since else {
             // What is said now is for nobody.
+            sides[0].cut.take(&echo.rest(), |piece| give(Voice::Me, piece));
             for side in &mut sides {
+                (side.asked, side.still) = (Instant::now(), Instant::now());
                 side.source.as_ref().inspect(|source| source.take(&mut vec![]));
                 side.cut.end(|piece| give(side.voice, piece));
             }
@@ -747,12 +823,14 @@ fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Pi
         let due = (long.as_secs_f64() * RATE as f64) as usize;
         let new = [sides[0].take(due), sides[1].take(due)];
         tape.take(&new[0], &new[1]).map_err(|trouble| trouble.to_string())?;
-        for (side, new) in sides.iter_mut().zip(&new) {
+        // The file has the microphone as it was, and only the words are read without the others in it.
+        for (side, new) in sides.iter_mut().zip([&echo.take(&new[0], &new[1]), &new[1]]) {
             let voice = side.voice;
             side.cut.take(new, |piece| give(voice, piece));
         }
         tell(long.as_secs_f32(), [hear::level(&new[0]), hear::level(&new[1])], news);
     }
+    sides[0].cut.take(&echo.end(), |piece| give(Voice::Me, piece));
     for side in &mut sides {
         let voice = side.voice;
         side.source = None;
@@ -844,7 +922,7 @@ fn voices(file: &Path) -> Vec<(f32, f32, u16)> {
 pub fn pretend(now: Option<(Call, Stage, f32)>) {
     ASKS.set(None);
     NOW.set(now.into_iter().map(|(call, stage, seconds)| Now {
-        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
+        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], levels: Levels::default(), reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
     }).collect());
     if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
 }

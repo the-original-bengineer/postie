@@ -10,7 +10,7 @@ entity: agent/src/lib.rs
 
 # The assistant’s access to Postie
 
-Reviewed: 7b37b5b8b1fc45cf
+Reviewed: 324e58605175ca9e
 Sources: `agent/src/lib.rs`, `agent/src/tools.rs`, `agent/src/desk.rs`
 
 The `App` trait describes the operations Postie offers. `Reach` narrows the tools available in an individual session.

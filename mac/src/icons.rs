@@ -126,6 +126,6 @@ icons! {
     blocked "preference-blockedsenders" "hand.raised"  rules "preference-customizeactions" "line.3.horizontal.decrease.circle"  inboxes "inbox" "tray.2"  lists "email" "newspaper"  person "preference-accounts" "person.crop.circle"  people "preference-accounts" "person.2"  call "attachment-other" "video.fill"  place "preference-general" "mappin.and.ellipse"
     clients "preference-accounts" "building.2"  calls "attachment-other" "waveform"  record "attachment-other" "record.circle"  play "attachment-other" "play.fill"  pause "attachment-other" "pause.fill"  sooner "attachment-other" "gobackward.15"  papers "drafts" "doc.on.doc"  star "flag" "star"  star_full "flag" "star.fill"  needs "reply" "checklist"  waits "snoozed" "hourglass"  spark "emoji" "sparkles"
     sun "today" "sun.max"  moon "snoozed" "moon.stars"  fair "today" "cloud.sun"  fair_night "snoozed" "cloud.moon"  cloud "today" "cloud"
-    wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"
+    wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"  share "popout" "square.and.arrow.up"
     ring "ring" "circle"  ring_full "ring-full" "checkmark.circle.fill"  ring_some "ring-some" "minus.circle.fill"
 }

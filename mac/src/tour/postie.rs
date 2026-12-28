@@ -181,6 +181,8 @@ pub fn steps() -> Vec<Step> {
         ("files with one client", || { theme("light"); stead::choose("All"); papers::open("chenandmoss.example"); }, Late(|| stead::is(stead::What::Files) && client::chosen().is_some()), Main),
         ("all calls", || { theme("light"); stead::choose("All"); with_window(|w| w.header.search("")); calls::pretend(); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Calls })); }, Late(|| stead::is(stead::What::Calls) && calls::told().0 > 2), Main),
         ("a call that is written up", || calls::open(calls::told().1), Late(|| stead::is(stead::What::Calls)), Main),
+        ("the words behind a line of it", || stead::choose("ask the workshop"), Late(|| stead::is(stead::What::Calls)), Main),
+        ("ways to share it", || stead::choose("Share"), Here(calls::is_shared), Cards),
         ("what was said in it", || calls::turn_to(1), Late(|| stead::is(stead::What::Calls)), Main),
         ("the call in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("my notes of a call", || { theme("light"); calls::turn_to(2); }, Late(|| stead::is(stead::What::Calls)), Main),

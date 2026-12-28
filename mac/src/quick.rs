@@ -39,20 +39,20 @@ define_class!(
     unsafe impl NSObjectProtocol for Hand {}
 );
 
-struct Menu {
-    menu: Retained<NSMenu>,
+pub struct Menu {
+    pub menu: Retained<NSMenu>,
     /// A line comes before what is added next, if there is something on both sides of it.
     lined: Cell<bool>,
 }
 
 impl Menu {
-    fn new(mtm: MainThreadMarker) -> Self {
+    pub fn new(mtm: MainThreadMarker) -> Self {
         let menu = NSMenu::new(mtm);
         menu.setAutoenablesItems(false);
         Self { menu, lined: Cell::new(false) }
     }
 
-    fn add(&self, words: &str, symbol: &str, act: impl Fn() + 'static) -> Retained<NSMenuItem> {
+    pub fn add(&self, words: &str, symbol: &str, act: impl Fn() + 'static) -> Retained<NSMenuItem> {
         let mtm = self.menu.mtm();
         if self.lined.take() && self.menu.numberOfItems() > 0 {
             self.menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -70,7 +70,7 @@ impl Menu {
         item
     }
 
-    fn line(&self) {
+    pub fn line(&self) {
         self.lined.set(true);
     }
 }

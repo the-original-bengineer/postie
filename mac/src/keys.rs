@@ -353,7 +353,7 @@ pub fn run(what: What) {
             }
             w.window.makeFirstResponder(Some(&w.list));
         }),
-        What::Step(by) => with_window(|w| w.list.step(by)),
+        What::Step(by) => if !crate::calls::step(by) { with_window(|w| w.list.step(by)) },
         What::Place(by) => with_window(|w| w.places.step(by)),
         What::Page(by) if crate::subs::is_shown() && crate::reader::front().is_none() => crate::subs::turn(by),
         What::Page(by) => crate::reader::with_front(|reader| turn(&reader.paper, by)),

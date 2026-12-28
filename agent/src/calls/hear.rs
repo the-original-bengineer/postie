@@ -59,9 +59,174 @@ impl Rate {
     }
 }
 
+/// Rates that devices have. What is counted comes close to one of them, or it says nothing.
+const RATES: [f64; 13] = [8_000.0, 11_025.0, 12_000.0, 16_000.0, 22_050.0, 24_000.0, 32_000.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0];
+
+/// Counts whether a device gives as many samples in a second as it says. A headset gives fewer once it also has to listen, and macOS may go on to name the old number. Speech then comes out too fast, and as
+/// other words.
+pub struct Pace {
+    says: f64,
+    count: usize,
+    seconds: f64,
+    /// What the last few seconds came to, if that was another rate.
+    seen: Option<f64>,
+}
+
+impl Pace {
+    /// It counts for so long before it says anything, and has to come to the same twice.
+    const LONG: f64 = 3.0;
+
+    pub fn new(says: f64) -> Self {
+        Self { says, count: 0, seconds: 0.0, seen: None }
+    }
+
+    /// So many samples came in so many seconds. Gives the true rate once it is clear that it is another one.
+    pub fn take(&mut self, count: usize, seconds: f64) -> Option<f64> {
+        (self.count, self.seconds) = (self.count + count, self.seconds + seconds);
+        if self.seconds < Self::LONG {
+            return None;
+        }
+        let (rate, is_whole) = (self.count as f64 / self.seconds, self.seconds < 2.0 * Self::LONG);
+        (self.count, self.seconds) = (0, 0.0);
+        let is_near = |one: f64| (rate / one - 1.0).abs() < 0.035;
+        let found = RATES.into_iter().filter(|one| is_near(*one)).min_by(|one, two| (rate - one).abs().total_cmp(&(rate - two).abs()));
+        let found = found.filter(|one| is_whole && !is_near(self.says) && *one != self.says);
+        let is_sure = found.is_some() && self.seen == found;
+        self.seen = found;
+        if is_sure { *self = Self::new(found?); Some(self.says) } else { None }
+    }
+}
+
+/// Without headphones the microphone hears the others from the loudspeakers. This leaves that out of what goes to the model for speech, which would read it as words of the person, and often as wrong ones.
+///
+/// It learns how loud the others arrive in the microphone. While they speak, what is not clearly louder than that is them.
+#[derive(Default)]
+pub struct Echo {
+    mine: VecDeque<f32>,
+    theirs: Vec<f32>,
+    /// How loud the others were in each step from the beginning, and how loud the microphone was lately.
+    far: Vec<f32>,
+    near: VecDeque<f32>,
+    /// How many steps of the microphone are through.
+    done: usize,
+    /// How loud the others arrive, as a part of how loud they are.
+    share: f32,
+    /// So many steps the person speaks for sure.
+    speaks: usize,
+}
+
+impl Echo {
+    /// A sound arrives up to so many steps later, and both sides are not laid beside each other more exactly than this.
+    const LATE: usize = 20;
+    const EARLY: usize = 6;
+    /// Loudness is taken over so many steps, because single sounds go up and down.
+    const OVER: usize = 10;
+    const LOUD: f32 = 4.0 * FLOOR;
+    const MORE: f32 = 4.0;
+
+    /// Takes what is new on both sides. Gives as much of the microphone as can be judged, in the same order and with nothing missing, so that times stay true.
+    pub fn take(&mut self, mine: &[f32], theirs: &[f32]) -> Vec<f32> {
+        self.mine.extend(mine);
+        self.theirs.extend_from_slice(theirs);
+        let whole = self.theirs.len() / STEP * STEP;
+        self.far.extend(self.theirs[..whole].chunks(STEP).map(level));
+        self.theirs.drain(..whole);
+        self.give(true)
+    }
+
+    /// The call rests, so nothing more of the others comes for what is still here.
+    pub fn rest(&mut self) -> Vec<f32> {
+        self.give(false)
+    }
+
+    /// The call is over.
+    pub fn end(&mut self) -> Vec<f32> {
+        let mut all = self.give(false);
+        all.extend(self.mine.drain(..));
+        all
+    }
+
+    fn give(&mut self, waits: bool) -> Vec<f32> {
+        let mut all = vec![];
+        while self.mine.len() >= STEP && (!waits || self.far.len() > self.done + Self::EARLY) {
+            let mut step: Vec<f32> = self.mine.drain(..STEP).collect();
+            if self.is_echo(level(&step)) {
+                step.fill(0.0);
+            }
+            all.append(&mut step);
+            self.done += 1;
+        }
+        all
+    }
+
+    fn is_echo(&mut self, level: f32) -> bool {
+        let mean = |all: &mut dyn Iterator<Item = &f32>, count: usize| (all.map(|one| one * one).sum::<f32>() / count.max(1) as f32).sqrt();
+        self.near.push_back(level);
+        if self.near.len() > Self::OVER {
+            self.near.pop_front();
+        }
+        let near = mean(&mut self.near.iter(), self.near.len());
+        let (from, till) = (self.done.saturating_sub(Self::LATE).min(self.far.len()), (self.done + Self::EARLY).min(self.far.len()));
+        let far = self.far[from..till].windows(Self::OVER.min(till - from).max(1)).map(|some| mean(&mut some.iter(), some.len())).fold(0.0, f32::max);
+        self.speaks = self.speaks.saturating_sub(1);
+        if far < Self::LOUD {
+            return false;
+        }
+        // Most of the time in which the others speak the person does not. So it settles where a third of it is quieter, which is them alone.
+        let share = if self.share == 0.0 { 0.1 } else { self.share };
+        let rises = near > share * far;
+        self.share = (share * if rises { 1.02 } else { 1.0 / 1.04 }).clamp(0.001, 0.25);
+        if level > Self::MORE * self.share * far {
+            self.speaks = Self::OVER;
+        }
+        self.speaks == 0
+    }
+}
+
 /// How loud this is.
 pub fn level(sound: &[f32]) -> f32 {
     if sound.is_empty() { 0.0 } else { (sound.iter().map(|one| one * one).sum::<f32>() / sound.len() as f32).sqrt() }
+}
+
+/// How loud a call was, for a picture of it. However long it gets, it has no more than `MOST` steps: when there are too many, two become one.
+#[derive(Default)]
+pub struct Levels {
+    all: Vec<f32>,
+    /// The step that is being filled, and how many of the levels that come are in it.
+    now: (f32, u32),
+    /// So many times two have become one.
+    halved: u32,
+}
+
+impl Levels {
+    const MOST: usize = 240;
+
+    pub fn add(&mut self, level: f32) {
+        self.now = (self.now.0.max(level), self.now.1 + 1);
+        if self.now.1 < 1 << self.halved {
+            return;
+        }
+        self.all.push(std::mem::take(&mut self.now).0);
+        if self.all.len() == Self::MOST {
+            self.all = self.all.chunks(2).map(|two| two.iter().copied().fold(0.0, f32::max)).collect();
+            self.halved += 1;
+        }
+    }
+
+    /// The same for both sides of a call that is over.
+    pub fn of(sides: &[Vec<f32>; 2]) -> Self {
+        let (mut this, long) = (Self::default(), sides[0].len().max(sides[1].len()));
+        for from in (0..long).step_by(RATE / 10) {
+            let part = |side: &Vec<f32>| level(&side[from.min(side.len())..(from + RATE / 10).min(side.len())]);
+            this.add(part(&sides[0]).max(part(&sides[1])));
+        }
+        this
+    }
+
+    /// Each as a part of 255. The ear hears quiet things louder than they are.
+    pub fn told(&self) -> Vec<u8> {
+        self.all.iter().map(|level| ((level.max(0.0).sqrt() * 2.2).min(1.0) * 255.0).round() as u8).collect()
+    }
 }
 
 /// A piece in which somebody speaks, and with which sample it begins.
@@ -318,6 +483,86 @@ mod tests {
         assert!(all.iter().all(|piece| piece.sound.len() <= 14 * RATE) && all.len() >= 3);
         assert!((12 * RATE..12 * RATE + 3_200).contains(&all[1].at), "{}", all[1].at);
         assert!(all.windows(2).all(|two| two[0].at + two[0].sound.len() == two[1].at), "nothing is lost");
+    }
+
+    #[test]
+    fn hears_that_a_headset_gives_fewer_samples() {
+        let run = |says: f64, real: f64, seconds: usize| {
+            let mut pace = Pace::new(says);
+            // The device hands over 512 at once, and nobody looks at the same distance twice.
+            let (mut given, mut last) = (0, 0.0);
+            (0..seconds * 10).find_map(|n| {
+                let at = n as f64 * 0.1 + (n * 7 % 5) as f64 * 0.004;
+                let there = (at * real / 512.0) as usize * 512;
+                let found = pace.take(there - given, at - last);
+                (given, last) = (there, at);
+                found
+            })
+        };
+        assert_eq!((run(48_000.0, 24_000.0, 9), run(48_000.0, 16_000.0, 9), run(44_100.0, 48_000.0, 9), run(48_000.0, 44_100.0, 9)), (Some(24_000.0), Some(16_000.0), Some(48_000.0), Some(44_100.0)));
+        assert!([44_100.0, 48_000.0, 24_000.0].iter().all(|rate| run(*rate, *rate, 60).is_none()));
+        // A Mac that slept, or a device that gives nothing, says nothing about the rate.
+        let mut pace = Pace::new(48_000.0);
+        assert!((0..20).all(|_| pace.take(0, 1.0).is_none() && pace.take(480_000, 20.0).is_none()));
+    }
+
+    /// Something like speech: syllables that swell and sink, with pauses between them.
+    fn speech(from: f64, till: f64, seconds: f64, pitch: f64, loud: f32) -> Vec<f32> {
+        (0..(seconds * RATE as f64) as usize).map(|n| {
+            let at = n as f64 / RATE as f64;
+            let swells = ((at * 3.1 * std::f64::consts::PI).sin().abs() * (0.6 + 0.4 * (at * 1.3).sin())) as f32;
+            if (from..till).contains(&at) { (at * pitch * std::f64::consts::TAU).sin() as f32 * loud * swells } else { 0.0 }
+        }).collect()
+    }
+
+    #[test]
+    fn leaves_out_the_others_from_the_loudspeakers() {
+        let mix = |all: &[Vec<f32>]| -> Vec<f32> { (0..all[0].len()).map(|n| all.iter().map(|one| one[n]).sum()).collect() };
+        let theirs = mix(&[speech(1.0, 20.0, 40.0, 310.0, 0.2), speech(28.0, 36.0, 40.0, 310.0, 0.2)]);
+        let noise = tone(40 * RATE, 16_000.0, 90.0, 0.0008);
+        // The person answers, and later says something while the others go on.
+        let own = mix(&[speech(21.0, 27.0, 40.0, 200.0, 0.15), speech(31.0, 33.0, 40.0, 200.0, 0.25)]);
+        for (share, late) in [(0.3, 0.06), (0.1, 0.25), (0.0, 0.0)] {
+            let late = (late * RATE as f64) as usize;
+            let echo: Vec<f32> = (0..theirs.len()).map(|n| if n < late { 0.0 } else { theirs[n - late] * share }).collect();
+            let heard = mix(&[noise.clone(), own.clone(), echo]);
+            let (mut echo, mut clean) = (Echo::default(), vec![]);
+            // Both sides never have the same number of new samples.
+            let (mut at, mut there) = (0, 0);
+            while at < heard.len() {
+                let (next, beside) = ((at + 1_600).min(heard.len()), (at + 1_600 + at / 1_600 % 3 * 500).min(theirs.len()));
+                clean.extend(echo.take(&heard[at..next], &theirs[there..beside.max(there)]));
+                (at, there) = (next, beside.max(there));
+            }
+            clean.extend(echo.end());
+            assert_eq!(clean.len(), heard.len(), "times stay true");
+            let part = |from: f64, till: f64| (from * RATE as f64) as usize..(till * RATE as f64) as usize;
+            assert!(level(&clean[part(4.0, 20.0)]) < 0.002, "{share}: {}", level(&clean[part(4.0, 20.0)]));
+            assert_eq!(clean[part(21.0, 27.5)], heard[part(21.0, 27.5)], "their answer is whole");
+            assert!(level(&clean[part(31.0, 33.0)]) > 0.8 * level(&own[part(31.0, 33.0)]), "{share}: what they say over the others stays");
+            let mut lines = vec![];
+            cut(&clean).into_iter().for_each(|piece| lines.push((piece.at / RATE, piece.sound.len() / RATE)));
+            assert!(lines.iter().filter(|line| line.0 > 3).all(|line| line.0 >= 20 && line.0 < 34), "{share}: {lines:?}");
+        }
+        // A call in which nothing is heard of the others stays as it is.
+        let (mut echo, silent) = (Echo::default(), vec![0.0; own.len()]);
+        let clean = [echo.take(&own, &silent), echo.end()].concat();
+        assert_eq!(clean, own);
+    }
+
+    #[test]
+    fn a_long_call_has_no_more_steps_than_a_short_one() {
+        let mut levels = Levels::default();
+        (0..100).for_each(|_| levels.add(0.01));
+        assert_eq!(levels.told(), [56; 100]);
+        // An hour of it, with one loud moment in the middle.
+        (100..36_000).for_each(|n| levels.add(if n == 18_000 { 0.5 } else { 0.0 }));
+        let told = levels.told();
+        assert!((Levels::MOST / 2 - 1..Levels::MOST).contains(&told.len()), "{}", told.len());
+        let loud = told.iter().position(|level| *level == 255).unwrap() as f32 / told.len() as f32;
+        assert!((0.45..0.55).contains(&loud) && told[0] == 56 && told.iter().filter(|level| **level == 255).count() == 1, "{loud}");
+        assert_eq!(Levels::of(&[vec![0.0; RATE], vec![0.1; RATE / 2]]).told(), [177, 177, 177, 177, 177, 0, 0, 0, 0, 0]);
+        assert!(Levels::default().told().is_empty());
     }
 
     #[test]

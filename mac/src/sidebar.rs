@@ -607,6 +607,7 @@ impl Places {
             (Folder::Needs, None) => Some(agent::needs::count()[0]),
             (Folder::Calendar, None) => Some(crate::planner::unanswered()),
             (Folder::Waits, None) => Some(agent::needs::count()[1]),
+            (Folder::Calls, None) => Some(crate::calls::count()),
             (Folder::Unread, None) => Some(counts.iter().sum()),
             (Folder::Unread, Some(account)) => counts.get(usize::from(account)).copied(),
             _ => None,

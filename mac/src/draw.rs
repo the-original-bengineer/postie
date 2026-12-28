@@ -361,6 +361,11 @@ impl Font {
         Self::of(&NSFont::systemFontOfSize_weight(size, weight), kern)
     }
 
+    /// The same with figures that are all as wide as each other, for a clock that runs.
+    pub fn digits(size: f64, weight: f64) -> Self {
+        Self::of(&NSFont::monospacedDigitSystemFontOfSize_weight(size, weight), 0.0)
+    }
+
     /// The words of a button that signs in at another service.
     pub fn sign_in() -> Self {
         // SAFETY: a constant that AppKit has had since macOS 10.11.

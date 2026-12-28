@@ -12,7 +12,7 @@ use kurbo::Affine;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSColor, NSEvent, NSFocusRingType, NSFont, NSPanel, NSScreen, NSTextField, NSView,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSColor, NSEvent, NSFocusRingType, NSFont, NSPanel, NSScreen, NSTextField, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGRect;
@@ -294,7 +294,7 @@ pub fn show(event: &Event) {
     let screen = NSScreen::mainScreen(mtm).map_or(rect(0.0, 0.0, 1440.0, 900.0), |screen| screen.visibleFrame());
     let high = 460.0;
     let area = rect(screen.origin.x + screen.size.width - WIDE - EDGE, screen.origin.y + screen.size.height - high - EDGE, WIDE, high);
-    let (panel, blur) = window(mtm, area, &event.title);
+    let (panel, blur) = window(mtm, area, &event.title, true);
     let top = rect(0.0, high - SKY, WIDE, SKY);
     // SAFETY: the usual way to make a view, four times.
     let (dawn, sun, head, pill): (Retained<Dawn>, Retained<Sun>, Retained<Head>, Retained<Pill>) = unsafe {
@@ -347,8 +347,8 @@ pub fn show(event: &Event) {
     glide(0.3, move || panel.animator().setAlphaValue(1.0), || {});
 }
 
-/// A dark window without a frame that floats over every other app, and what lies in it. It takes the keyboard only when somebody types in it.
-pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str) -> (Retained<Panel>, Retained<NSVisualEffectView>) {
+/// A window without a frame that floats over every other app, dark or light, and what lies in it. It takes the keyboard only when somebody types in it.
+pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str, dark: bool) -> (Retained<Panel>, Retained<NSVisualEffectView>) {
     // SAFETY: the usual way to make a window, and this program keeps it for as long as it needs it, so AppKit may not release it.
     let panel: Retained<Panel> = unsafe {
         let panel: Retained<Panel> = msg_send![
@@ -367,12 +367,12 @@ pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str) -> (Retained<Pan
     panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary);
     // What is on it is for the person, and not for whoever sees their shared screen. Not every app that records a screen keeps to that.
     panel.setSharingType(NSWindowSharingType::None);
-    // SAFETY: a name that AppKit has had since macOS 10.14.
-    panel.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
+    // SAFETY: names that AppKit has had since macOS 10.14.
+    panel.setAppearance(NSAppearance::appearanceNamed(unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
     panel.setTitle(&NSString::from_str(title));
 
     let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), rect(0.0, 0.0, area.size.width, area.size.height));
-    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    blur.setMaterial(if dark { NSVisualEffectMaterial::HUDWindow } else { NSVisualEffectMaterial::Popover });
     blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
     blur.setState(NSVisualEffectState::Active);
     blur.setWantsLayer(true);
@@ -380,7 +380,7 @@ pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str) -> (Retained<Pan
         layer.setCornerRadius(PILL / 2.0);
         layer.setMasksToBounds(true);
         layer.setBorderWidth(1.0);
-        layer.setBorderColor(Some(&rgba(0xffffff, 0.18)));
+        layer.setBorderColor(Some(&rgba(0xffffff, if dark { 0.18 } else { 0.8 })));
     }
     (panel, blur)
 }
