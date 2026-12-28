@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFont, NSMenuItem, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextFieldDelegate, NSView,
+    NSAccessibility, NSButton, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSMenuItem, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextFieldDelegate, NSView,
 };
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSPointInRect, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
@@ -87,6 +87,8 @@ const COMES: (f64, f64) = (0.2, 0.2);
 const NEXT: f64 = 0.055;
 const BELOW: f64 = 16.0;
 const RISES: f64 = 0.46;
+/// Nobody waits for the last of a hundred: from this one on they come together.
+const TOGETHER: usize = 12;
 
 impl Glide {
     fn age(&self) -> f64 {
@@ -94,7 +96,7 @@ impl Glide {
     }
 
     fn is_over(&self) -> bool {
-        self.age() > (WAITS + MOVES).max(if self.rises.is_empty() { 0.0 } else { RISES + NEXT * self.rises.len() as f64 })
+        self.age() > (WAITS + MOVES).max(if self.rises.is_empty() { 0.0 } else { RISES + NEXT * self.rises.len().min(TOGETHER) as f64 })
     }
 
     /// How much of the way is still to go: it starts gently and lands softly.
@@ -110,7 +112,7 @@ impl Glide {
         }
         if let Some(n) = self.rises.get(&part) {
             // A little too far, and back.
-            let p = ((self.age() - NEXT * *n as f64) / RISES).clamp(0.0, 1.0);
+            let p = ((self.age() - NEXT * (*n).min(TOGETHER) as f64) / RISES).clamp(0.0, 1.0);
             let much = 1.0 + 2.2 * (p - 1.0).powi(3) + 1.2 * (p - 1.0).powi(2);
             return (BELOW * (1.0 - much), (p * 2.2).min(1.0));
         }
@@ -134,6 +136,8 @@ pub struct State {
     /// Those of them that lie on a ground of the page, which would hide how they answer the pointer.
     raised: RefCell<Vec<usize>>,
     ears: RefCell<Vec<Retained<Ear>>>,
+    /// The line that finds something on this page, and whether it was put there again since the page was cleared. It is never taken out, or whoever types in it would lose it.
+    finds: RefCell<Option<(Retained<NSTextField>, bool)>>,
     /// The words on the page, for the search.
     words: RefCell<Vec<(String, CGRect)>>,
     sought: RefCell<String>,
@@ -477,7 +481,8 @@ impl Page {
     pub fn clear(&self) {
         let state = self.ivars();
         state.part.set(0);
-        self.subviews().to_vec().iter().for_each(|view| view.removeFromSuperview());
+        let stays = state.finds.borrow_mut().as_mut().map(|(field, is_there)| { *is_there = false; Retained::as_ptr(field).cast::<NSView>() });
+        self.subviews().to_vec().iter().filter(|view| stays != Some(Retained::as_ptr(view))).for_each(|view| view.removeFromSuperview());
         state.touch.over(self, None);
         state.paints.borrow_mut().clear();
         state.hits.borrow_mut().clear();
@@ -511,6 +516,8 @@ impl Page {
 
     /// The page is as long as what stands on it, and at least fills the window.
     pub fn end(&self, y: f64) {
+        let gone = self.ivars().finds.borrow_mut().take_if(|(_, is_there)| !*is_there);
+        gone.inspect(|(field, _)| field.removeFromSuperview());
         self.ivars().ends.set(y.max(self.ivars().ends.get()));
         let glide = self.ivars().glide.borrow();
         let high = self.own_height().max(if glide.is_over() { 0.0 } else { glide.high });
@@ -748,6 +755,30 @@ impl<'a> Form<'a> {
         field
     }
 
+    /// A line to type in on a ground that the page has drawn. It stays while the page is laid out again for each letter. There is one on a page.
+    pub fn search(&self, area: CGRect, value: &str, hint: &str, then: impl Fn(String) + 'static) {
+        let old = self.page.ivars().finds.take().map(|(field, _)| field);
+        let field = old.unwrap_or_else(|| {
+            let field = NSTextField::initWithFrame(NSTextField::alloc(self.mtm()), area);
+            field.setBordered(false);
+            field.setDrawsBackground(false);
+            field.setFocusRingType(NSFocusRingType::None);
+            field.setPlaceholderString(Some(&NSString::from_str(hint)));
+            field.setAccessibilityLabel(Some(&NSString::from_str(hint)));
+            field.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+            field.cell().inspect(|cell| cell.setScrollable(true));
+            self.add(&field);
+            field
+        });
+        field.setFrame(area);
+        // What somebody types right now is newer than what the page knows.
+        if field.currentEditor().is_none() && field.stringValue().to_string() != value {
+            field.setStringValue(&NSString::from_str(value));
+        }
+        self.hear_typing(&field, then);
+        self.page.ivars().finds.replace(Some((field, true)));
+    }
+
     fn type_in(&self, field: &NSTextField, words: &str, value: &str, hint: &str, then: impl Fn(String) + 'static) {
         field.setFont(Some(&NSFont::systemFontOfSize(13.0)));
         field.setStringValue(&NSString::from_str(value));
@@ -756,12 +787,16 @@ impl<'a> Form<'a> {
         if let Some(cell) = field.cell() {
             cell.setScrollable(true);
         }
+        self.hear_typing(field, then);
+        self.add(field);
+    }
+
+    fn hear_typing(&self, field: &NSTextField, then: impl Fn(String) + 'static) {
         // SAFETY: the usual way to make an object. The page keeps the ear for as long as the field.
         let ear: Retained<Ear> = unsafe { msg_send![super(Ear::alloc(self.mtm()).set_ivars(Rc::new(move |from: Retained<NSControl>| then(from.stringValue().to_string())))), init] };
         // SAFETY: see above.
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(&*ear))) };
         self.page.ivars().ears.borrow_mut().push(ear);
-        self.add(field);
     }
 
     pub fn done(&mut self) {

@@ -42,6 +42,7 @@ mod keys;
 mod leaving;
 mod list;
 mod login;
+mod look;
 mod measure;
 mod meet;
 mod meeting;
@@ -178,6 +179,14 @@ impl Window {
         }
         if self.place().folder == Folder::Calls {
             return self.header.tell(&calls::tell());
+        }
+        let told = match self.place().folder {
+            Folder::Clients if !week::is_shown() => client::tell(),
+            Folder::Files if !week::is_shown() => papers::tell(),
+            _ => String::new(),
+        };
+        if !told.is_empty() {
+            return self.header.tell(&told);
         }
         if !self.header.typed().trim().is_empty() {
             return self.header.tell(&if doing.offline {
@@ -340,7 +349,8 @@ impl Window {
             if place.folder == Folder::Calls {
                 scope = place.folder.name().into();
             }
-            self.header.name(&format!("Results in {scope}"));
+            let is_client = place.folder == Folder::Clients && client::chosen().is_some();
+            self.header.name(&if is_client { place.folder.name().into() } else { format!("Results in {scope}") });
         }
         if place.folder == Folder::Calls {
             // They are all on this Mac, and nobody has to be asked for more of them.
@@ -376,6 +386,7 @@ impl Window {
     fn uncover(&self) {
         brief::hide(self);
         week::hide(self);
+        stead::narrow(self);
         if panes::kind() == panes::Kind::Off && self.reader.opened().is_some() {
             self.reader.close(None);
         }
@@ -1082,9 +1093,9 @@ pub fn relist() {
     with_mails(Mails::counts);
 }
 
-/// The calendar or the brief lies over the list and the mail, so nobody sees what is chosen there.
+/// The calendar, the brief or a page with all clients or files lies over the list and the mail, so nobody sees what is chosen there.
 pub fn is_covered() -> bool {
-    week::is_shown() || brief::is_shown()
+    week::is_shown() || brief::is_shown() || stead::is_wide()
 }
 
 /// The list shows whom the person waits for.

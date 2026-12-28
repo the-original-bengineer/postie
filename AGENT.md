@@ -81,20 +81,28 @@ When you press **Send**, the app looks at your own words, on your Mac and withou
 
 `G` then `L`, or **Clients** in the sidebar. It lists the companies that you write with by itself: everybody at one place whom you have written to at least twice in the last two years and who wrote back. Your own company, addresses at Gmail and the like, and machines are not among them. It is worked out on your Mac, without an agent.
 
-Choose one, and the page shows:
+There are four ways to see them, and the app keeps the one that you chose:
 
+- **Turns**: who waits for you, for whom you wait, who has gone quiet, and with whom all is well.
+- **Cards**: one for each client, with what is open and what comes next.
+- **List**: a line for each. A press on the name of a column sorts by it.
+- **Weeks**: twelve weeks of mail and calls as bars, then what is in your calendar.
+
+Clients stand from A to Z everywhere, and those with a star come first. Choose one, and the others stay at the left. Its page has three tabs. **Overview** shows only what there is:
+
+- **Where things stand**: press **Ask Claude**, and a few lines say what they want, what you wait for and what comes next. The mail with this one client goes to Anthropic for that, and nothing is read before you press. **Look again** has it written anew.
 - **Open between you**: what waits for you from Needs You, and what you wait for from Follow Up.
 - **What you agreed**: prices, dates and scope, the newest first, each with the mail that settles it. See below.
-- **Meetings**: the next three and the last one, from the calendars that you see here.
-- **People**: who is there, the closest first. A click starts a mail to them.
 - **Calls**: the ones that you [recorded](#calls) with them.
-- **Files**: what went back and forth lately, without pictures from signatures. All of it is on the page [Files](#files).
+- **Next**, **People** and **Latest files**: the next meeting, who is there, the closest first, and what went back and forth lately.
 
-**What you agreed.** Press **Find What You Agreed**, and Claude goes through your mail with this one client and notes the prices, dates and scope that both of you settled, not what was only offered or asked. Nothing is read before you press it, and then that mail goes to Anthropic. It takes a few minutes, and **Stop** ends it. A press on an entry opens the mail that says so, and the cross takes one off the list, where it stays off. **Look Again** reads only mail that is newer. Files that say in their name that they are signed stand there as well, without an agent. An entry with a figure that stands nowhere in that conversation up to its mail, or in the files there, is left out. Claude can still misread what a figure is for, so look at the mail before you rely on an entry. The list is in `agreed.json` in the folder with the mail.
+**Timeline** has all of it by time, from what comes to what was long ago: mail, calls, meetings, what you agreed and files. **Files** has the files with this client.
+
+**What you agreed.** Press **Find it in your mail**, and Claude goes through your mail with this one client and notes the prices, dates and scope that both of you settled, not what was only offered or asked. Nothing is read before you press it, and then that mail goes to Anthropic. It takes a few minutes, and **Stop** ends it. A press on an entry opens the mail that says so, and the cross takes one off the list, where it stays off. **Look again** reads only mail that is newer. Files that say in their name that they are signed stand there as well, without an agent. An entry with a figure that stands nowhere in that conversation up to its mail, or in the files there, is left out. Claude can still misread what a figure is for, so look at the mail before you rely on an entry. The list is in `agreed.json` in the folder with the mail.
 
 **Gone quiet.** The app learns how often each client writes, on your Mac and without an agent. When somebody is silent for much longer than they usually are, the brief says so, such as *Nothing from them in 3 weeks. You normally talk weekly.*, and so does their page. **Write** opens a mail to them, and **Not now** keeps it quiet for a month. It says nothing about a client with whom you had a meeting in the last days or have one soon, about one who writes too seldom to be missed, and it does not count the days around New Year.
 
-The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off, and **Rename** gives it the name that you use. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
+The star keeps a client at the top. **…** has the rest: **Rename** gives it the name that you use, **Show All Mail with Them** puts your mail with them in the place of the other clients, and **This Is Not a Client** takes a company off. `with:chenandmoss.example` in the search finds the same mail anywhere.
 
 ## Calls
 
@@ -112,7 +120,7 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 **On the page of a call** three tabs show what was written up, the transcript and your notes. In the summary your own words are dark and what was added is grey. Press a line for the words behind it, and the bar at the foot jumps there to play them. Beside that are the promises to tick off, what the call is linked to, and the recap mail or when you sent it. With both Claude and ChatGPT on, press the other name in the summary to have that one write it. **…** has the rest: rename, write it again, keep the sound, delete.
 
-**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**.
+**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**. The clients to choose from stand in the order of the alphabet, and typing the first letters goes to one.
 
 **Share** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
 
@@ -125,12 +133,13 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 ## Files
 
-`G` then `P`, or **Files** in the sidebar. Every contract, deck, PDF, document and spreadsheet that went back and forth, by client, with the closest client first. It is put together on your Mac from the names of the files, without an agent, and nothing is fetched before you open it.
+`G` then `P`, or **Files** in the sidebar. Every contract, quote, order, deck, sheet and document that went back and forth. It is put together on your Mac from the names of the files, without an agent, and nothing is fetched before you open it. So the cover of a file is drawn by its kind, and is no picture of what is in it.
 
-- **Versions.** *Print agreement v1*, *Print agreement v2* and *Print agreement signed* are one document, with the newest on top. **3 versions** unfolds the older ones. A file that somebody only passed on once more is no new version. Invoices, receipts, minutes and the like stand each for itself.
-- **Look.** Press a file to see it at once. The envelope beside it shows the mail that it came with.
-- **Kinds.** The buttons at the top show only contracts, decks, PDFs, documents or sheets.
-- **Find.** Words in the search look through names, senders and clients on the page, and the list beside it looks inside the files as well. `with:chenandmoss.example` shows one client, and so does **Show all files, by version** on their page.
+- **By client** has a shelf for each client from A to Z, those with a star first. **By date** has the newest first. **List** has a line for each, and a press on the name of a column sorts by it.
+- **Versions.** *Print agreement v1*, *Print agreement v2* and *Print agreement signed* are one document, with the newest on top. A file that somebody only passed on once more is no new version. Invoices, receipts, minutes and the like stand each for itself, and orders that come one after the other lie in one pile.
+- **Look.** Press a file, and beside the others stands more about it: who sent it, its older versions, **Open** and **Show the mail**.
+- **Kinds.** The buttons at the top show only contracts, quotes and invoices, orders, decks, sheets or documents, and only what came from them or from you.
+- **Find.** The field on the page looks through names, senders and clients. The search in the toolbar finds mail, and looks inside the files as well.
 - Whoever is no client stands under **Everyone else**. What came with newsletters is left out, and so are files between you and your own colleagues, unless a client was on the mail.
 
 After you add an account, the names of files in old mail come last, so the page fills up while the app gets your mail.

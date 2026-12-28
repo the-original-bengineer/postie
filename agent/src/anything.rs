@@ -361,7 +361,7 @@ mod tests {
     }
 
     fn work(mail: u32, name: &str, from: &str) -> Work {
-        Work { kind: Paper::Pdf, papers: vec![Sheet { mail, n: 0, date: NOW - mail * DAY, name: name.into(), from: from.into() }] }
+        Work { kind: Paper::Document, papers: vec![Sheet { mail, n: 0, date: NOW - mail * DAY, name: name.into(), from: from.into() }] }
     }
 
     fn event(title: &str, start: u32, about: &str) -> Event {

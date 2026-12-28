@@ -321,7 +321,7 @@ pub fn turn(view: &NSView, by: isize) {
 }
 
 pub fn run(what: What) {
-    if crate::brief::takes(what) || crate::week::takes(what) {
+    if crate::brief::takes(what) || crate::week::takes(what) || crate::stead::takes(what) {
         return;
     }
     match what {

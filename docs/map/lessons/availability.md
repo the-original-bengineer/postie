@@ -12,7 +12,7 @@ test: knows_when_the_person_is_free
 
 # Keep unknown guest availability visible
 
-Reviewed: 6fc362cb46a8907d
+Reviewed: 14d5a4e68cd9f17c
 Sources: `agent/src/free.rs`, `mac/src/diary.rs`, `agent/tests/whole.rs`, `agenda/src/work.rs`, `agenda/src/book.rs`, `agenda/tests/whole.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ The [calendar reader](../../../mac/src/diary.rs#L52-L65) distinguishes known int
 
 ## Verification
 
-Run `cargo test --locked -p agent knows_when_the_person_is_free`. The [regression](../../../agent/tests/whole.rs#L935-L947) checks time ranges, a hidden guest and an unavailable calendar. Run `cargo test --locked -p agenda --test whole` for offline restarts, incomplete responses and recovery.
+Run `cargo test --locked -p agent knows_when_the_person_is_free`. The [regression](../../../agent/tests/whole.rs#L942-L954) checks time ranges, a hidden guest and an unavailable calendar. Run `cargo test --locked -p agenda --test whole` for offline restarts, incomplete responses and recovery.

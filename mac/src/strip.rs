@@ -680,7 +680,7 @@ impl Strip {
             crate::with_window(|w| list = list.max(w.panes.side_edge()));
         }
         self.button(BRIEF).inspect(|button| button.is_on(brief));
-        let beside = panes::kind() == panes::Kind::Right && !calendar && !brief;
+        let beside = panes::kind() == panes::Kind::Right && !calendar && !brief && !crate::stead::is_wide();
         let mail = there.get(2).filter(|_| beside).map_or(list.max(begins) + if over { HIGH + 12.0 } else { 0.0 } + TITLE + wide_list, |mail| mail.frame().origin.x);
         let y = (size.height - HIGH) / 2.0;
         // `x` is where the capsule starts to be seen.
@@ -738,7 +738,7 @@ impl Strip {
         self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
         put(&state.brief, right - field - before);
         // Whoever types in a narrow window sees the words, not the buttons.
-        state.mail.iter().zip(ends).for_each(|(cup, end)| cup.hide(calendar || end > right - field - before + 1.0));
+        state.mail.iter().zip(ends).for_each(|(cup, end)| cup.hide(calendar || crate::stead::is_wide() || end > right - field - before + 1.0));
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         state.line.setFrame(rect(mail - 1.0, 0.0, 1.0, size.height));

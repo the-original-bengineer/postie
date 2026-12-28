@@ -660,7 +660,14 @@ fn notes_what_was_agreed_with_one_client() {
     assert_eq!(kept["left_out"], json!(["The print costs 5,200."]));
     assert_eq!(agreed::of(&trial.app.dir, chen).entries.iter().map(|one| (&*one.words, one.mail)).collect::<Vec<_>>(), [("The print costs 4,800.", yes)]);
     *trial.app.client.lock().unwrap() = Some(agreed::Client { place: place.clone(), name: "Their Name".into() });
+    // Where things stand is written with the figures of its mails alone, for this client alone, and what was agreed stays.
+    let stand = |of: &str, words: &str, mail: u32| ("note_stand", json!({ "client": of, "words": words, "mails": [mail] }));
+    let done = say(&[stand(&place, "They want 98,765,431 by Friday.", theirs), stand("other.example", "They wait for you.", theirs), stand(&place, "They wait for you.", other), stand(&place, " ", theirs), stand(&place, "They wait for your answer.", theirs)]);
+    assert_eq!(done.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, false, true]);
+    let page = agreed::of(&trial.app.dir, &place);
+    assert!(page.stand == "They wait for your answer." && page.stood > 0 && page.entries.len() == 2);
     // In the panel, where the person talks, there is no such thing.
+    assert!(trial.call("note_stand", json!({ "client": place, "words": "x", "mails": [theirs] })).is_err());
     assert!(trial.call("read_client", json!({})).is_err() && trial.call("note_agreed", json!({ "client": place, "entries": entry(theirs) })).is_err());
 }
 

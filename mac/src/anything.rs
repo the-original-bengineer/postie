@@ -330,8 +330,12 @@ fn states(needs: Vec<Row>, waits: Vec<Row>) -> HashMap<String, String> {
     states
 }
 
+/// The clients whom the person keeps at the top come first, and then the closest ones, as the engine has them.
 fn in_order(all: &[Firm], states: &HashMap<String, String>) -> Vec<(Firm, String)> {
-    client::in_order(all).into_iter().map(|firm| {
+    let first = settings::with(|settings| settings.clients_first.clone());
+    let mut all: Vec<Firm> = all.iter().map(client::named).collect();
+    all.sort_by_key(|firm| !first.contains(&firm.place));
+    all.into_iter().map(|firm| {
         let quiet = || missed::of(&firm.place).map(|silence| format!("Gone quiet. Nothing for {}", silence.long()));
         let state = states.get(&firm.place).cloned().or_else(quiet).unwrap_or_else(|| "All good. Nobody waits for an answer".into());
         (firm, state)

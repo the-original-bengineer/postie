@@ -34,7 +34,7 @@ use engine::pace::{self, Pace};
 use engine::people::{People, addresses, groups};
 use engine::place::{Folder, first as put_first};
 use engine::query::{self, Context, Hits, Sure, search};
-use engine::firms::{self, Clients, Firm};
+use engine::firms::{self, Clients, Firm, Talks};
 use engine::store::{Account, Head, PATIENCE, Store};
 use engine::{Haste, haste, text, when};
 use engine::words::Words;
@@ -93,6 +93,8 @@ pub enum Ask {
     Chases(u32, Box<dyn FnOnce(Vec<chase::News>) + Send>),
     /// The companies that the person works with.
     Clients(Box<dyn FnOnce(Arc<Vec<Firm>>) + Send>),
+    /// How much was written with each of them in the last weeks.
+    Talks(Box<dyn FnOnce(Arc<Talks>) + Send>),
     /// Those of them who write far less than they usually do.
     Quiet(Box<dyn FnOnce(Vec<(Firm, Silence)>) + Send>),
     /// Every document that went back and forth, by the company that it is with.
@@ -817,6 +819,11 @@ impl Mails {
         self.send(Ask::Clients(Box::new(give)));
     }
 
+    /// How many mails went either way with each of them, in as many pieces of the last weeks.
+    pub fn talks(&self, give: impl FnOnce(Arc<Talks>) + Send + 'static) {
+        self.send(Ask::Talks(Box::new(give)));
+    }
+
     pub fn quiet(&self, give: impl FnOnce(Vec<(Firm, Silence)>) + Send + 'static) {
         self.send(Ask::Quiet(Box::new(give)));
     }
@@ -1429,6 +1436,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Offers(give) => give(holds::look(&store, &index, dir, when::now()).unwrap_or_default()),
                 Ask::Chases(minutes, give) => give(chase::look(&store, &index, dir, when::now(), minutes).unwrap_or_default()),
                 Ask::Clients(give) => give(clients.all(&store, &index, when::now())?),
+                Ask::Talks(give) => give(clients.talks(&store, &index, when::now())?),
                 Ask::Quiet(give) => give(clients.quiet(&store, &index, when::now())?),
                 Ask::Papers(give) => {
                     let firms = clients.all(&store, &index, when::now())?;

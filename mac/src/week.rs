@@ -461,6 +461,7 @@ pub fn show(w: &Window) {
             (keeper, board)
         }).0.clone()
     });
+    crate::stead::narrow(w);
     if !SHOWN.replace(true) {
         crate::side::make_room(w, true);
         w.panes.cover(Some(keeper), &[]);
