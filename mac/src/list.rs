@@ -1129,6 +1129,11 @@ impl List {
         label.setHidden(false);
     }
 
+    /// What the list shows now.
+    pub fn found(&self) -> std::cell::Ref<'_, Found> {
+        self.ivars().found.borrow()
+    }
+
     /// How many of the mails do not have the words that were typed, but what they mean.
     pub fn alike(&self) -> usize {
         let found = self.ivars().found.borrow();

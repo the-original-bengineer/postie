@@ -135,7 +135,7 @@ pub fn want() {
 }
 
 /// The clients whom the person wants to see first come first, each with the name that the person has for it.
-fn in_order(all: &[Firm]) -> Vec<Firm> {
+pub fn in_order(all: &[Firm]) -> Vec<Firm> {
     let first = settings::with(|settings| settings.clients_first.clone());
     let mut all: Vec<Firm> = all.iter().map(named).collect();
     all.sort_by_key(|firm| !first.contains(&firm.place));

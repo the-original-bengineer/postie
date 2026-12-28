@@ -99,6 +99,8 @@ pub enum Ask {
     Papers(Box<dyn FnOnce(Arc<Vec<Shelf>>) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
+    /// What the newest mail with one of these words says around it, in the conversations of these mails.
+    Quote(Vec<String>, Vec<u32>, Box<dyn FnOnce(Vec<(u32, String)>) + Send>),
     /// Everything unread in a place was read.
     Read(Place),
     /// The program is up. Before that nothing may take time from it.
@@ -894,6 +896,16 @@ impl Mails {
         self.send(Ask::Cited(marks, mails));
     }
 
+    /// Why a search has found these mails, for those that do not show it by themselves.
+    pub fn quote(&self, marks: Vec<String>, mails: Vec<u32>, give: impl FnOnce(Vec<(u32, String)>) + Send + 'static) {
+        self.send(Ask::Quote(marks, mails, Box::new(give)));
+    }
+
+    /// Whether this list is the answer to what was asked for last.
+    pub fn is_last(&self, found: &Found) -> bool {
+        found.number == self.number.get()
+    }
+
     pub fn counts(&self) {
         self.send(Ask::Counts);
     }
@@ -1435,6 +1447,18 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                         citing = (marks, VecDeque::new());
                     }
                     citing.1.extend(mails);
+                }
+                Ask::Quote(marks, mails, give) => {
+                    let (since, mut all) = (Instant::now(), vec![]);
+                    for mail in mails {
+                        // The next letter that the person types matters more than the last of these.
+                        if since.elapsed() > FILES_LOOK {
+                            break;
+                        }
+                        // One without them, such as a file that is not read any more, is not asked for again.
+                        all.push((mail, store.quote(mail, apart, &marks)?.unwrap_or_default()));
+                    }
+                    give(all);
                 }
                 Ask::Gmail => up = true,
                 Ask::Tell(Tell::News(news)) => {

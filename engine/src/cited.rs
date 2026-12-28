@@ -52,7 +52,7 @@ pub fn cited(mails: Vec<Filed>, marks: &[String]) -> Vec<Cited> {
 }
 
 /// The words around the place `from`, counted in the UTF-16 units that a mark has, in one line, and where that place is in them.
-fn around(text: &str, from: usize) -> (String, usize) {
+pub fn around(text: &str, from: usize) -> (String, usize) {
     let mut units = 0;
     let at = text.char_indices().find(|(_, c)| { units += c.len_utf16(); units > from }).map_or(text.len(), |(at, _)| at);
     let mut start = text[..at].char_indices().rev().take(BEFORE).last().map_or(at, |(start, _)| start);

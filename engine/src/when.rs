@@ -55,17 +55,17 @@ pub fn in_list(time: u32, now: u32) -> String {
     if (t.tm_year, t.tm_yday) == (today.tm_year, today.tm_yday) {
         clock(t.tm_hour, t.tm_min, HOW.load(Relaxed))
     } else if t.tm_year == today.tm_year {
-        let month = &MONTHS[t.tm_mon as usize][..3];
-        if (midnight(now, 1)..midnight(now, 0)).contains(&time) {
-            "Yesterday".into()
-        } else if HOW.load(Relaxed) & 3 == 0 {
-            format!("{} {month}", t.tm_mday)
-        } else {
-            format!("{month} {}", t.tm_mday)
-        }
+        if (midnight(now, 1)..midnight(now, 0)).contains(&time) { "Yesterday".into() } else { short(time) }
     } else {
         numbers(t.tm_mday, t.tm_mon + 1, t.tm_year % 100, HOW.load(Relaxed))
     }
+}
+
+/// "3 Mar", or "Mar 3" for whoever writes dates like that.
+pub fn short(time: u32) -> String {
+    let t = local(time);
+    let month = &MONTHS[t.tm_mon as usize][..3];
+    if HOW.load(Relaxed) & 3 == 0 { format!("{} {month}", t.tm_mday) } else { format!("{month} {}", t.tm_mday) }
 }
 
 /// "Today, 10:50", "Yesterday, 10:50", "3 Mar, 10:50" or "28 December 2025, 10:50", with the month first for whoever writes dates like that.

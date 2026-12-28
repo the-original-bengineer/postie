@@ -107,6 +107,8 @@ pub struct Settings {
     pub muted: Vec<String>,
     /// Addresses whose mail from a list comes in as read.
     pub quiet: Vec<String>,
+    /// What the person has searched for last, each with the kind that they looked among, or nothing for all.
+    pub looked_for: Vec<(String, String)>,
     /// Clients that stand before the others, and companies that are none, by their place.
     pub clients_first: Vec<String>,
     pub no_clients: Vec<String>,
@@ -277,6 +279,7 @@ impl Default for Settings {
             blocked: vec![],
             muted: vec![],
             quiet: vec![],
+            looked_for: vec![],
             clients_first: vec![],
             no_clients: vec![],
             client_names: BTreeMap::new(),

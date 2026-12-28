@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 758423f3d9ab8001
+Reviewed: 58bf19dd84ed886a
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L105-L124) aligned with [Line::may](../../../agent/src/talk.rs#L84-L108). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting. Call can read one recorded call and the notes on how the person writes. Strangers speak in a call and get the mail after it, so samples of other mails are refused there.
+Keep [Reach::has](../../../agent/src/lib.rs#L106-L125) aligned with [Line::may](../../../agent/src/talk.rs#L84-L108). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting. Call can read one recorded call and the notes on how the person writes. Strangers speak in a call and get the mail after it, so samples of other mails are refused there.
 
 ## Verification
 
