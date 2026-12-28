@@ -451,6 +451,20 @@ fn one(form: &Form, call: &Call, x: f64, room: f64) -> f64 {
         });
         y += 54.0;
     }
+    if !is_on && call.is_one_sided() {
+        page.part("one side");
+        let words = "Only your side was heard in this call. To hear the others next time, turn Mailwoot on in System Settings, under Screen & System Audio Recording.";
+        let (wide, about) = (room - 150.0, themed(|t| Pen::lines(&t.side, words, room - 150.0)) as f64 * 19.0 + 24.0);
+        let area = rect(x, y, room, about.max(BUTTON + 20.0));
+        form.paint(area, |pen, t, area| {
+            pen.round(area, 14.0, &t.band);
+            pen.icon(&t.icons.warning, area.origin.x + 14.0, area.origin.y + (area.size.height - 16.0) / 2.0, 16.0, &t.draft);
+        });
+        text(form, rect(x + 42.0, y + 12.0, wide, about - 24.0), words, |pen, t, area, words| pen.paragraph(&t.side, &t.text, words, area.origin.x, area.origin.y, 19.0, area.size.width, 9));
+        let wide = themed(|t| t.side.width("Allow\u{2026}")).ceil() + 52.0;
+        button(form, x + room - wide - 10.0, y + (area.size.height - BUTTON) / 2.0, |i| &i.calls, "Allow\u{2026}", recorder::allow);
+        y += area.size.height + 16.0;
+    }
     if !is_on {
         y = player(form, call, x, y, room);
     }
@@ -616,18 +630,17 @@ fn summary(form: &Form, call: &Call, doing: Option<&str>, x: f64, y: f64, room: 
         page.part("short");
         y = paragraph(form, x, y, room, &own.short) + 22.0;
     }
-    let points = |title: &'static str, all: &[Point], mut y: f64| {
-        if all.is_empty() {
-            return y;
-        }
-        page.part(title);
+    let points = |title: &str, all: &[Point], mut y: f64| {
+        page.part("points");
         y = heading(form, x, y, room, title);
         for point in all {
-            y = item(form, id, x, y, room, &point.words, "", point.at);
+            y = item(form, id, x, y, room, &point.words, &point.note, point.at);
         }
         y + 18.0
     };
-    y = points("Decided", &own.decided, y);
+    for (title, all) in own.parts() {
+        y = points(title, all, y);
+    }
     if !own.tasks.is_empty() {
         page.part("tasks");
         y = heading(form, x, y, room, "Who does what");
@@ -638,7 +651,6 @@ fn summary(form: &Form, call: &Call, doing: Option<&str>, x: f64, y: f64, room: 
         }
         y += 18.0;
     }
-    y = points("What was said", &own.points, y);
     page.part("written by");
     let words = format!("{} wrote this {} and can be wrong.", if own.by.is_empty() { "A helper" } else { &own.by }, when::in_mail(own.made, when::now()));
     grey(form, rect(x, y, room, 18.0), &words);
@@ -975,9 +987,11 @@ fn pdf(call: &Call, part: Share, path: &Path) -> bool {
 /// Which lines are printed bold and how large: the title, the headings, and who speaks. Places are counted as macOS does, in units of UTF-16.
 fn heads(words: &str) -> Vec<(NSRange, f64)> {
     let (mut all, mut at, mut before, mut talks) = (vec![], 0, "", false);
-    for (n, line) in words.split('\n').enumerate() {
+    let lines: Vec<&str> = words.split('\n').collect();
+    for (n, line) in lines.iter().copied().enumerate() {
         let long = line.encode_utf16().count();
-        let is_head = n > 0 && before.is_empty() && ["Decided", "What was said", "Who does what", "Transcript"].contains(&line);
+        // Headings differ from call to call. Each stands alone, with its points right under it.
+        let is_head = n > 0 && !talks && before.is_empty() && (line == "Transcript" || lines.get(n + 1).is_some_and(|next| next.starts_with("- ")) && !line.starts_with("- "));
         let speaks = talks && before.is_empty() && line.rsplit_once("  ").is_some_and(|(_, clock)| clock.contains(':') && clock.chars().all(|c| c.is_ascii_digit() || c == ':'));
         if long > 0 && (n == 0 || is_head || speaks) {
             all.push((NSRange::new(at, long), if n == 0 { 18.0 } else if is_head { 13.0 } else { 11.0 }));
@@ -1066,7 +1080,7 @@ fn fit(menu: Retained<objc2_app_kit::NSPopUpButton>, most: f64) {
 
 /// Trial only: three calls that nobody had, one of them with everything on it.
 pub fn pretend() {
-    use agent::calls::{Line, Summary, Task};
+    use agent::calls::{Line, Summary, Task, Topic};
     let (now, dir) = (when::now(), dir());
     let guests = |all: &[(&str, &str)]| all.iter().map(|(name, address)| (name.to_string(), address.to_string())).collect::<Vec<_>>();
     let line = |from: f32, till: f32, voice: Voice, words: &str| Line { from, till, voice, words: words.into(), times: vec![] };
@@ -1074,8 +1088,8 @@ pub fn pretend() {
     let mut mail = None;
     with_mails(|mails| if let Some(last) = mails.latest(&crate::tour::mails(), 200).into_iter().find(|one| mails.sender(one.mail).is_some_and(|who| who.1.ends_with(place))) { mail = Some((last.mail, last.date)) });
     let people = guests(&[("Laura Chen", "laura@chenandmoss.example"), ("Owen Moss", "owen@chenandmoss.example")]);
-    let point = |words: &str, at: f32| Point { words: words.into(), at: Some(at) };
-    let task = |who: &str, words: &str, by: &str, at: f32, is_mine: bool| Task { who: who.into(), words: words.into(), by: by.into(), at: Some(at), is_mine };
+    let point = |words: &str, note: &str, at: f32| Point { words: words.into(), note: note.into(), at: Some(at) };
+    let task = |who: &str, words: &str, by: &str, at: f32, is_mine: bool| Task { who: who.into(), words: words.into(), by: by.into(), at: Some(at), is_mine, is_done: false };
     let first = Call {
         id: now - 5_400, end: now - 3_500, title: "The winter panels".into(), guests: people.clone(), client: place.into(), mail, long: 1_884.0, names: HashMap::from([(1, "Laura Chen".to_string())]).into_iter().collect(),
         lines: vec![
@@ -1088,10 +1102,12 @@ pub fn pretend() {
         notes: "wall 3.40 m\nask the workshop about oak".into(),
         summary: Summary {
             short: "The big panel gets wider because the wall is 3.40 m, and its frame is oak. The panels arrive on 12 January, and a new price comes first.".into(),
-            decided: vec![point("The big panel is as wide as the wall allows, 3.40 m.", 10.0), point("The frame is oak, as long as the price stays under 6,000.", 26.0)],
-            points: vec![point("The delivery is on 12 January, before ten in the morning.", 54.0)],
+            topics: vec![
+                Topic { name: "The big panel".into(), points: vec![point("It is as wide as the wall allows, which is 3.40 m now.", "wall 3.40 m", 10.0), point("Owen would rather have an oak frame than a painted one, as long as the price stays under 6,000.", "ask the workshop about oak", 26.0)] },
+                Topic { name: "Delivery".into(), points: vec![point("The panels come on 12 January, before ten in the morning.", "", 54.0)] },
+            ],
             tasks: vec![task("", "Send the new price", "tomorrow", 40.0, true), task("Owen Moss", "Confirm the oak frame", "", 26.0, false)],
-            by: "Claude".into(), made: now - 3_400,
+            by: "Claude".into(), made: now - 3_400, ..Summary::default()
         },
         ..Call::default()
     };
@@ -1128,10 +1144,10 @@ mod tests {
 
     #[test]
     fn a_pdf_has_its_headings_where_macos_counts_them() {
-        let words = "Caf\u{e9} \u{1f642}\n14:00, 3 minutes\n\nDecided\n- Transcript\n\nTranscript\n\nLaura  0:12\nDecided\n\nYou  1:02:03\nA time  soon";
+        let words = "Caf\u{e9} \u{1f642}\n14:00, 3 minutes\n\nThey met.\n\nPaper\n- Transcript\n\nTranscript\n\nLaura  0:12\nDecided\n\nYou  1:02:03\nA time  soon";
         let units: Vec<u16> = words.encode_utf16().collect();
         let all: Vec<(String, f64)> = heads(words).into_iter().map(|(range, size)| (String::from_utf16(&units[range.location..range.location + range.length]).unwrap(), size)).collect();
         let all: Vec<(&str, f64)> = all.iter().map(|(words, size)| (words.as_str(), *size)).collect();
-        assert_eq!(all, [("Caf\u{e9} \u{1f642}", 18.0), ("Decided", 13.0), ("Transcript", 13.0), ("Laura  0:12", 11.0), ("You  1:02:03", 11.0)]);
+        assert_eq!(all, [("Caf\u{e9} \u{1f642}", 18.0), ("Paper", 13.0), ("Transcript", 13.0), ("Laura  0:12", 11.0), ("You  1:02:03", 11.0)]);
     }
 }

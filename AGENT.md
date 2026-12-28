@@ -104,7 +104,7 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 **While you talk** two small windows float over the call. The bar shows that it records, with pause, stop and a bin. The notes have room for your own words and show what is being said. Both can be hidden, and the recording goes on. The menu bar shows that it does and brings the bar back.
 
-**When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what was decided, who does what until when, and what else is worth knowing. That is whichever of the two your panel uses, and only if you have turned agents on. Without it you still have the transcript.
+**When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what is worth knowing under headings that fit the call, and who does what until when. A line that you wrote during the call comes back filled out with what was said about it. That is whichever of the two your panel uses, and only if you have turned agents on. Without it you still have the transcript.
 
 **Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart. In a Google Meet call in Chrome or a browser like it, Postie sees whose tile is marked as speaking and names the voices by that. Where that gives no clear answer you choose once whose a voice is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
 
@@ -115,8 +115,9 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 - The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
 - The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI. That helper sees this one call, and no mail and no calendar.
 - For the names from Google Meet turn Postie on in System Settings, Privacy & Security, **Accessibility**; **Settings, General, Calls** has a button that leads there. While a call is recorded Postie reads the page of that call and no other one, and only as long as its tab is in front in its window. Beside the call it keeps `meet.txt`, which says how the page was made, with every word on it blanked out. That helps to repair this when Google changes the page. The same place has the switch to turn it off.
+- You need no headphones. What the microphone hears of the others from the loudspeakers is left out of your words. While both of you talk at once, some of your words can go with it. The recording itself has everything.
 - The first call fetches the speech model, about 630 MB, from huggingface.co. Until it is there the call is recorded, and the words follow.
-- macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, allow it in System Settings, Privacy & Security, **Screen & System Audio Recording**. After a new build or an update macOS may ask again. An update waits until a call is recorded and written up.
+- macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, the bar and the page of the call say so, and **Allow…** opens the right place: System Settings, Privacy & Security, **Screen & System Audio Recording**. Of such a call the summary has only your side, and it says so instead of guessing the rest. After a new build or an update macOS may ask again. An update waits until a call is recorded and written up.
 
 ## Files
 

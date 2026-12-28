@@ -12,7 +12,7 @@ test: knows_when_the_person_is_free
 
 # Keep unknown guest availability visible
 
-Reviewed: 1d3e39ea5377251b
+Reviewed: e18201046970fbeb
 Sources: `agent/src/free.rs`, `mac/src/diary.rs`, `agent/tests/whole.rs`, `agenda/src/work.rs`, `agenda/src/book.rs`, `agenda/tests/whole.rs`
 
 ## Mistake

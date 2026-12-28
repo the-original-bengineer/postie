@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 5cb15a87737f9391
+Reviewed: 8f022841732663e0
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake

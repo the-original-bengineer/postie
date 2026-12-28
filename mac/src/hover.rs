@@ -200,7 +200,12 @@ fn fill(page: &Page) -> f64 {
             x = icon(&lines, x, "Hide this bar", |i| &i.close, || hide(true));
         }
     }
-    if !trouble.is_empty() {
+    if trouble == recorder::ONE_SIDED {
+        lines.form.known(&trouble, rect(x, 0.0, 1.0, HIGH));
+        lines.form.paint(rect(x + 2.0, 15.0, 15.0, 15.0), |pen, t, area| pen.icon(&t.icons.warning, area.origin.x, area.origin.y, 15.0, &rgb(0xffc46b)));
+        x = words(x + 24.0, "Hears only you");
+        x = press(x, "Allow\u{2026}", true, recorder::allow);
+    } else if !trouble.is_empty() {
         let short: String = trouble.chars().take(70).collect();
         let area = rect(x + 4.0, 0.0, with_fonts(|f| f.plain.width(&short)).ceil().min(430.0) + 24.0, HIGH);
         lines.form.known(&trouble, area);

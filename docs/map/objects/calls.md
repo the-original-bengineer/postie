@@ -10,7 +10,7 @@ entity: agent/src/calls/mod.rs
 
 # Recorded calls
 
-Reviewed: b0ac886e59f3f31d
+Reviewed: 8fdd733cb83e8148
 Sources: `agent/src/calls/mod.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `agent/src/calls/names.rs`, `mac/src/recorder.rs`, `mac/src/meet.rs`, `mac/listen/Sources/listen/main.swift`
 
 A `Call` is one recording with its lines, notes, summary and links. It lives in `calls/<id>/call.json` in the folder with the mail, beside its sound.
@@ -19,9 +19,11 @@ A `Call` is one recording with its lines, notes, summary and links. It lives in 
 
 The app can end in the middle of a call, so the sound is written as it comes and the words can be read from it again. The speech model is Swift and large, so it runs in a helper program. A build without that helper still records.
 
+The others come from a tap on what the Mac plays. macOS gives silence instead of an error when the person has not allowed it, so [is_one_sided](../../../agent/src/calls/mod.rs#L181) tells the page and the assistant that half of the call is missing. [Echo](../../../agent/src/calls/hear.rs#L104) keeps the loudspeakers out of the person's words, while the file has the microphone as it was.
+
 ## Shape
 
-[Call](../../../agent/src/calls/mod.rs#L96) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L451). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L222) starts the recording, and [listen](../../../mac/src/recorder.rs#L778) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L530) has the assistant write the summary, one call after the other. [Eyes](../../../mac/src/meet.rs#L77) read the page of Google Meet through Accessibility, and [settle](../../../agent/src/calls/names.rs#L275) names the voices from it. The class names of that page are Google's and can change on any day, so a name needs seconds of proof, and `meet.txt` beside the call shows how the page was made.
+[Call](../../../agent/src/calls/mod.rs#L117) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L529). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L237) starts the recording, and [listen](../../../mac/src/recorder.rs#L839) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L554) has the assistant write the summary, one call after the other. [Eyes](../../../mac/src/meet.rs#L77) read the page of Google Meet through Accessibility, and [settle](../../../agent/src/calls/names.rs#L275) names the voices from it. The class names of that page are Google's and can change on any day, so a name needs seconds of proof, and `meet.txt` beside the call shows how the page was made.
 
 ## Connected to
 
@@ -35,11 +37,11 @@ The app can end in the middle of a call, so the sound is written as it comes and
 
 ## Surfaces
 
-The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L364) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
+The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L387) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
 
 ## See
 
-[What the assistant gets](../../../agent/src/calls/mod.rs#L280) and [what it may write](../../../agent/src/calls/mod.rs#L299). [Old sound is cleared](../../../agent/src/calls/mod.rs#L474) after 30 days.
+[What the assistant gets](../../../agent/src/calls/mod.rs#L349) and [what it may write](../../../agent/src/calls/mod.rs#L371). [Old sound is cleared](../../../agent/src/calls/mod.rs#L552) after 30 days.
 
 ## Verification
 

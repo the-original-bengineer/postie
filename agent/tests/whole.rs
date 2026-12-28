@@ -660,12 +660,12 @@ fn writes_the_summary_of_one_call() {
     assert!(read["call"] == 700 && read["said"] == "[4] The others: We take 150 copies.\n" && read["next"].is_null());
     let done = say(&[
         ("save_call_summary", json!({ "call": 900, "short": "x" })), ("save_call_summary", json!({ "call": 700 })), ("search_mail", json!({ "query": "a" })), ("list_accounts", json!({})), ("write_draft", json!({ "body": "x" })),
-        ("save_call_summary", json!({ "call": 700, "short": "They take 150 copies.", "decided": [{ "words": "150 copies", "at": 4 }] })),
+        ("save_call_summary", json!({ "call": 700, "short": "They take 150 copies.", "topics": [{ "name": "Copies", "points": [{ "words": "150 copies", "at": 4 }] }] })),
     ]);
     assert_eq!(done.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, false, false, true]);
     assert_eq!(trial.app.sorted.load(Ordering::Relaxed), 10_000);
     let kept = calls::of(&trial.app.dir, 700).unwrap();
-    assert!(kept.summary.decided[0].at == Some(4.0) && kept.lines == [line] && calls::of(&trial.app.dir, 900).unwrap().summary.is_empty());
+    assert!(kept.summary.topics[0].points[0].at == Some(4.0) && kept.lines == [line] && calls::of(&trial.app.dir, 900).unwrap().summary.is_empty());
     // In the panel, where the person talks, there is no such thing.
     assert!(trial.call("read_call", json!({})).is_err() && trial.call("save_call_summary", json!({ "call": 700, "short": "x" })).is_err());
 }
