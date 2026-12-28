@@ -219,7 +219,8 @@ fn text_of(item: &Item) -> String {
     own_text(mail, item.told.date).unwrap_or_else(|| draft_text(item.told.draft))
 }
 
-fn own_text(mail: u32, date: u32) -> Option<String> {
+/// What the person has begun to write to this mail, on this page or in Follow Up, and has not sent.
+pub fn own_text(mail: u32, date: u32) -> Option<String> {
     STATE.with_borrow_mut(|state| state.texts.get_or_insert_with(|| begun::read(&brief::dir())).get(&mail).filter(|one| one.0 == date).map(|one| one.1.clone()))
 }
 
@@ -320,28 +321,10 @@ fn placed(mail: u32, area: CGRect) {
 
 /// The sheet on which the person writes the answer to this mail.
 fn write_box(form: &Form, mail: u32, words: &str, area: CGRect) {
-    let mtm = form.page.mtm();
     let old = STATE.with_borrow(|state| state.writes.as_ref().filter(|writes| writes.0 == mail).map(|writes| writes.1.clone()));
-    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), area);
-    scroll.setHasVerticalScroller(true);
-    scroll.setScrollerStyle(NSScrollerStyle::Overlay);
-    scroll.setAutohidesScrollers(true);
-    scroll.setDrawsBackground(false);
     let is_same = old.as_ref().is_some_and(|view| view.string().to_string() == words);
     let is_new = old.is_none();
-    let view = old.unwrap_or_else(|| {
-        let view = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0.0, 0.0, area.size.width, area.size.height));
-        view.setAccessibilityLabel(Some(&NSString::from_str("Your answer")));
-        view
-    });
-    if !is_same {
-        write_in(&view, words, 15.0, 4.5, &NSColor::textColor());
-    }
-    let mut frame = view.frame();
-    frame.size.width = area.size.width;
-    view.setFrame(frame);
-    scroll.setDocumentView(Some(&view));
-    form.add(&scroll);
+    let view = sheet(form, old, words, area, "Your answer");
     if is_new || !is_same {
         // What is there from the draft is no work of the person.
         let base = item(mail).map_or_else(String::new, |item| draft_text(item.told.draft));
@@ -355,6 +338,31 @@ fn write_box(form: &Form, mail: u32, words: &str, area: CGRect) {
         form.page.window().inspect(|window| _ = window.makeFirstResponder(Some(&view)));
         view.scrollRangeToVisible(view.selectedRange());
     }
+}
+
+/// Puts a sheet to write on into this area, with these words on it. The `old` one goes on, with the cursor where it was.
+pub fn sheet(form: &Form, old: Option<Retained<NSTextView>>, words: &str, area: CGRect, name: &str) -> Retained<NSTextView> {
+    let mtm = form.page.mtm();
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), area);
+    scroll.setHasVerticalScroller(true);
+    scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+    scroll.setAutohidesScrollers(true);
+    scroll.setDrawsBackground(false);
+    let is_same = old.as_ref().is_some_and(|view| view.string().to_string() == words);
+    let view = old.unwrap_or_else(|| {
+        let view = NSTextView::initWithFrame(NSTextView::alloc(mtm), rect(0.0, 0.0, area.size.width, area.size.height));
+        view.setAccessibilityLabel(Some(&NSString::from_str(name)));
+        view
+    });
+    if !is_same {
+        write_in(&view, words, 15.0, 4.5, &NSColor::textColor());
+    }
+    let mut frame = view.frame();
+    frame.size.width = area.size.width;
+    view.setFrame(frame);
+    scroll.setDocumentView(Some(&view));
+    form.add(&scroll);
+    view
 }
 
 /// It may be the one that has the keyboard right now.
@@ -409,7 +417,7 @@ fn take_down() -> bool {
     set_text(mail, date, (words != base).then_some(words))
 }
 
-fn set_text(mail: u32, date: u32, words: Option<String>) -> bool {
+pub fn set_text(mail: u32, date: u32, words: Option<String>) -> bool {
     if own_text(mail, date) == words {
         return false;
     }

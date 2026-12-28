@@ -20,7 +20,7 @@
 | **Needs You** | Everybody who waits for your answer, laid between today's meetings or side by side with the mail, and answered right there. Cancelled invitations, receipts and thank-yous stay out, and one line at the foot clears the rest out of your Inbox. |
 | **Clients** | One page for each company that you work with: what is open, what you agreed, the next meeting, the people and the files. |
 | **Calls** | Postie records your calls by itself, turns them into words on your Mac and writes a summary when they end. Each one stands with its client and in the conversation that it belongs to. |
-| **Follow Up** | A list of whom you asked something and who has not answered for three days. |
+| **Follow Up** | Whom you asked something and who has not answered for three days. Press a name and a nudge stands there, to change and send. |
 | **Nudges** | Choose *After 3 days, then 7* when you send something. If nobody answers, the nudge is written and waits for you to send it. The first answer ends it. |
 | **Check before you send** | A mail with a gap such as *[Thursday or Friday?]*, with a file that is only spoken of, or with a time at which you are not free, does not leave without a question. |
 | **How you write** | Notes that Claude makes from your sent mail, so that drafts sound like you. You can read and change them. |

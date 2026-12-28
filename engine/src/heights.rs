@@ -12,7 +12,7 @@ pub struct Sizes {
 }
 
 /// Rows with lines between them.
-pub const LINED: Sizes = Sizes { bare: 72.0, wide: 55.0, cards: 36.0 };
+pub const LINED: Sizes = Sizes { bare: 64.0, wide: 55.0, cards: 36.0 };
 /// Rows without lines, which stand closer.
 pub const PLAIN: Sizes = Sizes { bare: 60.0, wide: 46.0, cards: 30.0 };
 
@@ -22,8 +22,8 @@ pub struct Heights {
     before: Vec<u32>,
     row: f64,
     cards: f64,
-    /// Before this row there is room for a heading.
-    parted: usize,
+    /// Before each of these rows there is room for a heading. There are only a few.
+    parted: Vec<usize>,
 }
 
 /// The room for a heading between two groups of rows.
@@ -39,21 +39,26 @@ impl Heights {
             cards += u32::from(row.flags & FILES != 0);
             cards
         }));
-        Self { before, row: lines.map_or(sizes.wide, |lines| sizes.bare + LINE * f64::from(lines)), cards: if with_cards { sizes.cards } else { 0.0 }, parted: usize::MAX }
+        Self { before, row: lines.map_or(sizes.wide, |lines| sizes.bare + LINE * f64::from(lines)), cards: if with_cards { sizes.cards } else { 0.0 }, parted: vec![] }
     }
 
-    /// With a heading before row `n`.
-    pub fn parted(self, n: Option<usize>) -> Self {
-        Self { parted: n.unwrap_or(usize::MAX), ..self }
+    /// With a heading before each of these rows.
+    pub fn parted(self, before: impl IntoIterator<Item = usize>) -> Self {
+        Self { parted: before.into_iter().collect(), ..self }
     }
 
-    /// Where the heading begins.
-    pub fn heading(&self) -> Option<f64> {
-        (self.parted < self.before.len()).then(|| self.top(self.parted) - HEADING)
+    /// Where the headings begin.
+    pub fn headings(&self) -> impl Iterator<Item = f64> {
+        self.parted.iter().map(|n| self.top(*n) - HEADING)
     }
 
     pub fn top(&self, n: usize) -> f64 {
-        self.bare(n) + if n >= self.parted { HEADING } else { 0.0 }
+        self.bare(n) + HEADING * self.parted.iter().filter(|from| **from <= n).count() as f64
+    }
+
+    /// The same with the heading over it, if it is the first one under that.
+    pub fn over(&self, n: usize) -> f64 {
+        self.top(n) - if self.parted.contains(&n) { HEADING } else { 0.0 }
     }
 
     /// Where row `n` ends. The next one begins there, unless a heading stands between them.
@@ -88,24 +93,28 @@ mod tests {
         for (n, row) in rows.iter().enumerate() {
             assert_eq!(heights.top(n), top);
             assert_eq!(heights.at(top), n);
-            top += if row.flags & FILES != 0 { 162.0 } else { 126.0 };
+            top += if row.flags & FILES != 0 { 154.0 } else { 118.0 };
             assert_eq!(heights.at(top - 0.5), n);
         }
         assert_eq!(heights.top(rows.len()), top);
         assert_eq!((heights.at(-50.0), heights.at(top + 500.0)), (0, rows.len() - 1));
         let low = Heights::new(&rows, Some(0), false, &LINED);
-        assert_eq!((low.top(100), low.at(7_199.0)), (7_200.0, 99));
+        assert_eq!((low.top(100), low.at(6_399.0)), (6_400.0, 99));
         let plain = Heights::new(&rows, Some(1), true, &PLAIN);
         // The first one has files.
         assert_eq!((plain.top(1), plain.top(2), plain.at(107.5), plain.at(108.0)), (108.0, 186.0, 0, 1));
         let wide = Heights::new(&rows, None, true, &LINED);
         // The first one has files.
         assert_eq!((wide.top(1), wide.top(2)), (91.0, 146.0));
-        let parted = Heights::new(&rows, Some(3), true, &LINED).parted(Some(1));
-        assert_eq!([parted.top(0), parted.end(0), parted.heading().unwrap(), parted.top(1)], [0.0, heights.top(1), heights.top(1), heights.top(1) + HEADING]);
+        let parted = Heights::new(&rows, Some(3), true, &LINED).parted([1]);
+        assert_eq!([parted.top(0), parted.end(0), parted.headings().next().unwrap(), parted.top(1)], [0.0, heights.top(1), heights.top(1), heights.top(1) + HEADING]);
         assert_eq!([parted.end(1), parted.top(3)], [parted.top(2), heights.top(3) + HEADING]);
         assert_eq!([parted.at(heights.top(1) + 5.0), parted.at(heights.top(1) + HEADING)], [0, 1]);
-        assert_eq!(heights.heading(), None);
+        assert_eq!(heights.headings().count(), 0);
+        let days = Heights::new(&rows, Some(3), true, &LINED).parted([0, 2]);
+        assert_eq!(days.headings().collect::<Vec<_>>(), [0.0, heights.top(2) + HEADING]);
+        assert_eq!([days.top(0), days.over(0), days.top(1), days.over(1), days.top(2), days.over(2)], [HEADING, 0.0, heights.top(1) + HEADING, heights.top(1) + HEADING, heights.top(2) + 2.0 * HEADING, heights.top(2) + HEADING]);
+        assert_eq!([days.at(5.0), days.at(days.over(2) + 5.0), days.at(days.top(2))], [0, 1, 2]);
         let empty = Heights::new(&[], Some(3), true, &LINED);
         assert_eq!((empty.at(300.0), empty.top(0)), (0, 0.0));
     }

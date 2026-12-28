@@ -242,6 +242,7 @@ pub fn sent(marker: &str) {
 pub fn unsent(marker: &str, why: &str) -> bool {
     crate::calls::leaves(marker, 0);
     crate::needs::came_back(marker);
+    crate::waits::came_back(marker);
     let Some(sheet) = find(marker) else { return false };
     sheet.appear();
     let (title, why) = reason(false, why);
@@ -256,6 +257,7 @@ pub fn take_back(marker: &str) {
         chase::leaves(&marker, 0, "", None, "");
         crate::calls::leaves(&marker, 0);
         crate::needs::came_back(&marker);
+        crate::waits::came_back(&marker);
         with_mails(|mails| mails.tell(Event::Hold(account, marker)));
         sheet.come_back();
     }
@@ -655,7 +657,7 @@ pub fn answer_for(mail: u32, to: &str, text: &str) -> Option<String> {
     opened(Start::Answer(mail, false)).map(|sheet| sheet.has_come(to, text))
 }
 
-/// The same for the page of Needs You, where the person has written this answer or read it: a new one to `mail`, or the `draft` that is there already with these words in it. It stays out of sight unless
+/// The same for the pages of Needs You and Follow Up, where the person has written this answer or read it: a new one to `mail`, or the `draft` that is there already with these words in it. It stays out of sight unless
 /// it is to be `seen`, and comes into sight by itself when there is something to ask. Nothing leaves before `send_now`.
 pub fn from_page(mail: u32, draft: Option<u32>, text: Option<&str>, seen: bool) -> Option<String> {
     let sheet = opened_as(draft.map_or(Start::Answer(mail, false), Start::Draft), seen)?;
@@ -1793,6 +1795,7 @@ impl Sheet {
         if !self.window.isVisible() {
             self.window.makeKeyAndOrderFront(None);
             crate::needs::taken(&self.marker.borrow());
+            crate::waits::taken(&self.marker.borrow());
         }
     }
 
@@ -1893,6 +1896,7 @@ impl Sheet {
         chase::leaves(&self.marker.borrow(), at, &self.account().2, to, &self.subject.stringValue().to_string());
         crate::calls::leaves(&self.marker.borrow(), at);
         crate::needs::left(&self.marker.borrow());
+        crate::waits::left(&self.marker.borrow());
         self.away.set(true);
         self.window.orderOut(None);
         // By then it has left, or the person has to see that it has not.

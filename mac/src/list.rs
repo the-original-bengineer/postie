@@ -12,6 +12,7 @@ use engine::changes::Action;
 use engine::heights::{HEADING, Heights, LINE};
 use engine::index::{DRAFT, FLAGGED, INBOX, Row as RowOf, TRASH, UNREAD, place_of};
 use engine::line::{self, Card, Line};
+use engine::place::Day;
 use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -44,7 +45,7 @@ const LOWER: f64 = 7.0;
 const NAMES: f64 = 200.0;
 const GAP: f64 = 16.0;
 /// A row until it is laid out.
-const ROW: f64 = 126.0;
+const ROW: f64 = 82.0;
 /// Rows kept ready above and below the part that is visible.
 const AHEAD: f64 = 260.0;
 
@@ -58,6 +59,8 @@ pub struct RowState {
     ready: RefCell<Option<(Look, Band)>>,
     /// The colour of its account, where mail of several accounts is together.
     bar: Cell<Option<u32>>,
+    /// It stands under its day, so the time says less.
+    dated: Cell<bool>,
     marks: RefCell<Vec<String>>,
     selected: Cell<bool>,
     /// It is one of several that the person has picked.
@@ -187,7 +190,7 @@ define_class!(
 
 impl Row {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(RowState { n: Cell::new(usize::MAX), thread: Cell::new(u32::MAX), line: RefCell::default(), waits: Cell::new(false), ready: RefCell::default(), bar: Cell::new(None), marks: RefCell::default(), selected: Cell::new(false), picked: Cell::new(false), over: Cell::new(None), down: Cell::new(false), bare: Cell::new(false) });
+        let this = Self::alloc(mtm).set_ivars(RowState { n: Cell::new(usize::MAX), thread: Cell::new(u32::MAX), line: RefCell::default(), waits: Cell::new(false), ready: RefCell::default(), dated: Cell::new(false), bar: Cell::new(None), marks: RefCell::default(), selected: Cell::new(false), picked: Cell::new(false), over: Cell::new(None), down: Cell::new(false), bare: Cell::new(false) });
         // SAFETY: the usual way to make a view.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, WIDTH, ROW)] };
         this.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::OnSetNeedsDisplay);
@@ -231,6 +234,11 @@ fn words(mail: &Line) -> String {
     state.chain([mail.names.clone(), mail.subject.clone(), date]).chain(count).chain(files).chain([mail.preview.clone()]).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
+/// There is no room under the picture of the sender.
+fn is_low(wide: bool, height: f64) -> bool {
+    wide || height < 80.0
+}
+
 /// All that a row looks like, so that any thread can draw it.
 #[derive(Clone, PartialEq)]
 struct Look {
@@ -239,6 +247,7 @@ struct Look {
     marks: Vec<String>,
     /// The colour of its account, and the quick buttons with their middles.
     bar: Option<u32>,
+    dated: bool,
     quick: Vec<(Deed, f64)>,
     /// How far the files on its cards are.
     stages: Vec<Stage>,
@@ -274,6 +283,7 @@ impl Row {
             theme: Worn::now(),
             marks: state.marks.borrow().clone(),
             bar: state.bar.get().filter(|color| bars && *color != settings::NO_COLOR),
+            dated: state.dated.get(),
             quick,
             selected: state.selected.get(),
             picked: state.picked.get(),
@@ -305,6 +315,12 @@ impl Row {
 }
 
 impl Look {
+    /// When it came.
+    fn time(&self) -> String {
+        let (date, now) = (self.line.date, when::now());
+        if self.dated { when::under_day(date, now) } else { when::in_list(date, now) }
+    }
+
     /// Where the words begin.
     fn start(&self) -> f64 {
         if self.pictures { TEXT } else { 28.0 }
@@ -323,7 +339,7 @@ impl Look {
         // Measured only where a line can be left over.
         let short = most > 1 && words.len() < 400 && t.preview.width(words) <= room * (most - 1) as f64;
         let used = if words.is_empty() { 0 } else if short { Pen::lines(&t.preview, words, room).min(most) } else { most };
-        let top = if self.wide { 50.0 } else { 65.0 + LINE * used as f64 } - if t.paper { if self.wide { 8.0 } else { 12.0 } } else { 0.0 };
+        let top = if self.wide { 50.0 } else { 58.0 + LINE * used as f64 } - if t.paper { if self.wide { 8.0 } else { 5.0 } } else { 0.0 };
         // How high a card is, the letters on it, what it needs beside its name, and the room between two.
         let (high, font, beside, gap) = if t.paper { (24.0, &t.time, 36.0, 6.0) } else { (28.0, &t.preview, 42.0, 8.0) };
         if self.wide {
@@ -388,7 +404,8 @@ impl Look {
         }
         let ringed = over.is_some() || self.picked;
         // In a low row the ring takes the place of the picture.
-        if self.pictures && !(self.wide && ringed) {
+        let low = is_low(self.wide, height);
+        if self.pictures && !(low && ringed) {
             let disc = if self.wide { rect(24.0, 10.0, 34.0, 34.0) } else { rect(22.0, 12.0, 38.0, 38.0) };
             if let Some(face) = &self.face {
                 pen.face(face, disc, &t.line);
@@ -398,7 +415,7 @@ impl Look {
             }
         }
         if ringed {
-            let top = if self.wide { 18.0 } else if self.pictures && height >= 80.0 { 58.0 } else if self.pictures { 52.0 } else { 36.0 };
+            let top = if self.wide { 18.0 } else if !self.pictures { 36.0 } else if low { 22.0 } else { 56.0 };
             let ring = rect(if self.pictures { 32.0 } else { 10.0 }, top, 18.0, 18.0);
             if self.picked {
                 pen.disc(ring, accent);
@@ -435,7 +452,7 @@ impl Look {
                 right = right.min(x - 20.0);
             }
         } else {
-            right -= pen.text_right(&t.time, grey, &when::in_list(mail.date, when::now()), right, 13.0 + down, 14.0) + 12.0;
+            right -= pen.text_right(&t.time, grey, &self.time(), right, 13.0 + down, 14.0) + 12.0;
         }
         let head = if mail.unread { &t.strong } else { &t.plain };
         let (mut x, end) = (text, right);
@@ -455,7 +472,7 @@ impl Look {
         }
 
         // The subject has a line of its own, or it stands beside the names with the mail after it.
-        let (clip, text, y, right) = (!mail.files.is_empty(), if self.wide { text + NAMES + GAP } else { text }, if self.wide { 18.5 } else { 35.5 }, if self.wide { end } else { wide - 2.0 * EDGE });
+        let (clip, text, y, right) = (!mail.files.is_empty(), if self.wide { text + NAMES + GAP } else { text }, if self.wide { 18.5 } else { 31.5 }, if self.wide { end } else { wide - 2.0 * EDGE });
         // The marks of a search are made for dark words.
         if !bright {
             pen.1.clone_from(&self.marks);
@@ -480,7 +497,7 @@ impl Look {
                 pen.text(&t.preview, grey, &mail.preview, x, y, 18.0, end - x);
             }
         } else if self.lines > 0 {
-            pen.paragraph(&t.preview, grey, &mail.preview, text, 57.5, LINE, right - text, self.lines.into());
+            pen.paragraph(&t.preview, grey, &mail.preview, text, 50.0, LINE, right - text, self.lines.into());
         }
         let marks = std::mem::take(&mut pen.1);
         let files = self.files(t);
@@ -622,8 +639,8 @@ pub struct ListState {
     held: Cell<Option<(usize, usize, NSPoint)>>,
     /// Counts the scrolls, so that only the last one looks for the pointer again.
     turn: Cell<u32>,
-    /// The line over the mails that fit what a sentence means.
-    heading: OnceCell<Retained<NSTextField>>,
+    /// The lines over the days, or over the mails that fit what a sentence means. The ones that are not needed now are hidden.
+    headings: RefCell<Vec<Retained<NSTextField>>>,
 }
 
 define_class!(
@@ -864,9 +881,9 @@ impl List {
         let part = if (4.0 + down..36.0 + down).contains(&y) { quick(meant_by(row), self.wide()).iter().position(|(_, x)| (at.x - x).abs() <= 17.0) } else { None };
         let ring = if paper {
             crate::paper::crosses(card::ring(wide, pictures, found.heights.end(n) - found.heights.top(n)), rect(at.x, y, 0.1, 0.1))
-        } else if wide { (if pictures { 22.0..60.0 } else { 4.0..26.0 }).contains(&at.x) && (8.0..46.0).contains(&y) } else if pictures { (22.0..60.0).contains(&at.x) && (50.0..80.0).contains(&y) } else { (4.0..26.0).contains(&at.x) && (30.0..60.0).contains(&y) };
+        } else if wide { (if pictures { 22.0..60.0 } else { 4.0..26.0 }).contains(&at.x) && (8.0..46.0).contains(&y) } else if pictures { (22.0..60.0).contains(&at.x) && (if is_low(wide, found.heights.end(n) - found.heights.top(n)) { 12.0..50.0 } else { 50.0..78.0 }).contains(&y) } else { (4.0..26.0).contains(&at.x) && (30.0..60.0).contains(&y) };
         let part = part.or(ring.then_some(RING)).or_else(|| {
-            let look = self.row(n).filter(|_| y >= if wide { 50.0 } else { 57.0 } - if paper { 8.0 } else { 0.0 })?.look();
+            let look = self.row(n).filter(|_| y >= if wide { 50.0 } else { 54.0 } - if paper { if wide { 8.0 } else { 5.0 } } else { 0.0 })?.look();
             themed(|t| look.files(t)).iter().position(|(area, _)| (area.origin.x..area.origin.x + area.size.width).contains(&at.x) && (area.origin.y..area.origin.y + area.size.height).contains(&y)).map(|n| FILE + n)
         });
         Some((n, part.unwrap_or(REST)))
@@ -1102,31 +1119,32 @@ impl List {
         self.beginDraggingSessionWithItems_event_source(&NSArray::from_retained_slice(&[item]), event, ProtocolObject::from_ref(self));
     }
 
-    /// Puts the heading over the mails that do not have the words that were typed, or takes it away.
+    /// Puts a heading over each day, or over the mails that do not have the words that were typed.
     fn head(&self) {
-        let (state, found) = (self.ivars(), self.ivars().found.borrow());
-        let Some((top, (_, said))) = found.heights.heading().zip(found.alike.as_ref()) else {
-            if let Some(label) = state.heading.get() {
-                label.setHidden(true);
+        let found = self.ivars().found.borrow();
+        let said = found.alike.iter().map(|(_, said)| &**said).chain(found.days.iter().map(|(_, day)| day.name()));
+        let mut labels = self.ivars().headings.borrow_mut();
+        let mut used = 0;
+        for (top, said) in found.heights.headings().zip(said) {
+            if labels.len() == used {
+                let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
+                // SAFETY: the system gives this number.
+                label.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightSemibold })));
+                label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+                label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+                label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                self.addSubview(&label);
+                labels.push(label);
             }
-            return;
-        };
-        let label = state.heading.get_or_init(|| {
-            let label = NSTextField::labelWithString(&NSString::new(), self.mtm());
-            // SAFETY: the system gives this number.
-            label.setFont(Some(&NSFont::systemFontOfSize_weight(12.0, unsafe { NSFontWeightSemibold })));
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
-            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            label.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-            self.addSubview(&label);
-            label
-        });
-        let said = NSString::from_str(said);
-        label.setStringValue(&said);
-        // What does not fit into the line can still be read.
-        label.setToolTip(Some(&said));
-        label.setFrame(rect(2.0 * EDGE, top + HEADING - 22.0, self.wide() - 4.0 * EDGE, 16.0));
-        label.setHidden(false);
+            let (label, said) = (&labels[used], NSString::from_str(said));
+            label.setStringValue(&said);
+            // What does not fit into the line can still be read.
+            label.setToolTip(Some(&said));
+            label.setFrame(rect(2.0 * EDGE, top + HEADING - 22.0, self.wide() - 4.0 * EDGE, 16.0));
+            label.setHidden(false);
+            used += 1;
+        }
+        labels.iter().skip(used).for_each(|label| label.setHidden(true));
     }
 
     /// What the list shows now.
@@ -1145,7 +1163,7 @@ impl List {
         {
             let mut found = self.ivars().found.borrow_mut();
             let (lines, cards) = settings::looks();
-            found.heights = Heights::new(&found.rows, lines, cards, crate::mails::sizes()).parted(found.alike.as_ref().map(|(from, _)| *from));
+            found.heights = Heights::new(&found.rows, lines, cards, crate::mails::sizes()).parted(found.alike.iter().map(|(from, _)| *from).chain(found.days.iter().map(|day| day.0)));
         }
         let end = self.ivars().found.borrow().heights.top(self.len()).max(1.0);
         self.setFrameSize(NSSize::new(self.wide(), end));
@@ -1420,6 +1438,7 @@ impl List {
                 if files::cite(&mut line, found.rows[n].mail) {
                     uncited.push(found.rows[n].mail);
                 }
+                shown.dated.set(found.days.iter().rfind(|(from, _)| *from <= n).is_some_and(|(_, day)| *day != Day::Pinned));
                 shown.bar.set(found.place.account.is_none().then(|| mails.color(line.account)));
                 *shown.line.borrow_mut() = Arc::new(line);
                 shown.waits.set(true);
@@ -1592,13 +1611,13 @@ impl List {
     pub fn reveal(&self, n: usize) {
         let (top, bottom) = {
             let found = self.ivars().found.borrow();
-            (found.heights.top(n), found.heights.end(n))
+            (found.heights.over(n), found.heights.end(n))
         };
         self.scrollRectToVisible(rect(0.0, top, 1.0, bottom - top));
     }
 
     pub fn show_from(&self, n: usize) {
-        let top = self.ivars().found.borrow().heights.top(n);
+        let top = self.ivars().found.borrow().heights.over(n);
         self.scroll_to(top);
     }
 

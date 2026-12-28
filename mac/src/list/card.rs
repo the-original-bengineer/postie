@@ -1,6 +1,6 @@
 //! A row in the look of paper: no lines between the rows, and the chosen one is a card of the same paper as the mail beside it.
 use engine::heights::LINE;
-use engine::{line, when};
+use engine::line;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::NSPoint;
 
@@ -97,7 +97,7 @@ impl Look {
                 right = right.min(x - 20.0);
             }
         } else {
-            right -= pen.text_right(&t.time, &t.grey, &when::in_list(mail.date, when::now()), right, 12.0 + down, 14.0) + 12.0;
+            right -= pen.text_right(&t.time, &t.grey, &self.time(), right, 12.0 + down, 14.0) + 12.0;
         }
         let (mut x, end) = (text, right);
         if self.wide {

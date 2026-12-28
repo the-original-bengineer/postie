@@ -244,6 +244,10 @@ pub struct Settings {
     pub look: String,
     /// The person had the look of the sky once, so whatever they have now is what they chose.
     pub knows_sky: bool,
+    /// The headings of the sidebar whose places are put away.
+    pub folded: Vec<String>,
+    /// The rows of the list are shorter since they stand under their day.
+    pub knows_days: bool,
     /// Archive has taken the place of Spam on the rows.
     pub knows_archive: bool,
     pub preview_lines: u8,
@@ -362,7 +366,9 @@ impl Default for Settings {
             attachment_cards: true,
             look: "classic".into(),
             knows_sky: false,
-            preview_lines: 3,
+            folded: vec![],
+            knows_days: false,
+            preview_lines: 1,
             paper_lines: 1,
             reading_pane: "right".into(),
             conversations: true,
@@ -481,6 +487,10 @@ pub fn open(dir: &Path) {
         if settings.look == "classic" {
             settings.look = "sky".into();
         }
+    }
+    // A row had three lines of the mail before, which was the default and hardly ever a choice. Settings brings them back.
+    if !std::mem::replace(&mut settings.knows_days, true) && settings.preview_lines == 3 {
+        settings.preview_lines = 1;
     }
     // Spam was the first button on a row before, where a press that is meant for the row hits it easily.
     if !std::mem::replace(&mut settings.knows_archive, true) && settings.quick == ["spam", "none", "read", "trash"] {

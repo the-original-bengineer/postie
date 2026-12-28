@@ -25,11 +25,14 @@ use crate::touch::{Behind, Touch, at_once, fade, is_still};
 
 pub const WIDTH: f64 = 232.0;
 const ROW: f64 = 32.0;
-/// Where the rows start, and where the heading over the accounts stands.
+/// Where the rows start.
 const ALL: f64 = 4.0;
+/// A heading over some of them, and the room over it.
+const HEADING: f64 = 26.0;
+const OVER: f64 = 10.0;
+const ACCOUNTS: &str = "Accounts";
 /// So wide at the right edge of an account is what only opens and closes it.
 const ARROW: f64 = 40.0;
-const HEADING: f64 = ALL + ROW * (1 + Folder::GATHERED.len()) as f64 + 14.0;
 
 #[derive(Default)]
 pub struct PlacesState {
@@ -101,7 +104,7 @@ define_class!(
             let Some((item, _)) = at.and_then(|n| self.rows().into_iter().nth(n)) else { return };
             match item {
                 Item::Account(account) if self.convertPoint_fromView(event.locationInWindow(), None).x > self.bounds().size.width - ARROW => self.unfold(account),
-                _ => self.choose(item.place()),
+                _ => self.press(item),
             }
         }
 
@@ -118,17 +121,17 @@ define_class!(
 
         #[unsafe(method(readPlace:))]
         fn read_place(&self, item: &NSMenuItem) {
-            if let Some((item, _)) = self.rows().into_iter().nth(item.tag() as usize) {
-                crate::read_all(item.place());
+            if let Some(place) = self.rows().get(item.tag() as usize).and_then(|(item, _)| item.place()) {
+                crate::read_all(place);
             }
         }
 
         #[unsafe(method(openAtGmail:))]
         fn open_at_gmail(&self, item: &NSMenuItem) {
-            let (Some((account, _)), Some((row, _))) = (named(item), self.rows().into_iter().nth(item.tag() as usize)) else { return };
+            let (Some((account, _)), Some(place)) = (named(item), self.rows().get(item.tag() as usize).and_then(|(item, _)| item.place())) else { return };
             let mut address = String::new();
             crate::with_mails(|mails| address = mails.accounts.borrow().iter().find(|own| own.id == account).map(|own| own.address.clone()).unwrap_or_default());
-            let folder = if row.place().folder == Folder::Spam { "spam" } else { "trash" };
+            let folder = if place.folder == Folder::Spam { "spam" } else { "trash" };
             let page = NSString::from_str(&format!("https://mail.google.com/mail/?authuser={address}#{folder}"));
             if let Some(page) = objc2_foundation::NSURL::URLWithString(&page) {
                 objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&page);
@@ -260,16 +263,29 @@ enum Item {
     All,
     Account(u16),
     Folder(Option<u16>, Folder),
+    /// A heading, which puts away what stands under it and brings it back.
+    Group(&'static str),
 }
 
 impl Item {
-    fn place(&self) -> Place {
+    /// Where it leads. A heading leads nowhere.
+    fn place(&self) -> Option<Place> {
         match *self {
-            Self::All => START,
-            Self::Account(n) => Place { account: Some(n), folder: Folder::Inbox },
-            Self::Folder(account, folder) => Place { account, folder },
+            Self::All => Some(START),
+            Self::Account(n) => Some(Place { account: Some(n), folder: Folder::Inbox }),
+            Self::Folder(account, folder) => Some(Place { account, folder }),
+            Self::Group(_) => None,
         }
     }
+
+    fn high(&self) -> f64 {
+        if matches!(self, Self::Group(_)) { HEADING } else { ROW }
+    }
+}
+
+/// What stands under a heading is in sight.
+fn is_open(group: &str) -> bool {
+    settings::with(|settings| !settings.folded.iter().any(|one| one == group))
 }
 
 /// A line of the sidebar for VoiceOver.
@@ -300,14 +316,14 @@ define_class!(
         #[unsafe(method(isAccessibilitySelected))]
         fn is_selected(&self) -> bool {
             let state = self.ivars();
-            state.places.rows().get(state.n).is_some_and(|(item, _)| Some(item.place()) == state.places.ivars().chosen.get())
+            state.places.rows().get(state.n).is_some_and(|(item, _)| item.place().is_some_and(|place| Some(place) == state.places.ivars().chosen.get()))
         }
 
         #[unsafe(method(accessibilityFrame))]
         fn frame(&self) -> NSRect {
             let state = self.ivars();
-            let y = state.places.rows().get(state.n).map_or(0.0, |(_, y)| *y);
-            let area = state.places.convertRect_toView(rect(0.0, y, state.places.bounds().size.width, ROW), None);
+            let (y, high) = state.places.rows().get(state.n).map_or((0.0, ROW), |(item, y)| (*y, item.high()));
+            let area = state.places.convertRect_toView(rect(0.0, y, state.places.bounds().size.width, high), None);
             state.places.window().map_or(area, |window| window.convertRectToScreen(area))
         }
 
@@ -320,7 +336,7 @@ define_class!(
         fn press(&self) -> bool {
             let state = self.ivars();
             let item = state.places.rows().into_iter().nth(state.n);
-            item.inspect(|(item, _)| state.places.choose(item.place())).is_some()
+            item.inspect(|(item, _)| state.places.press(*item)).is_some()
         }
     }
 );
@@ -329,12 +345,15 @@ impl Mark {
     fn words(&self) -> Option<String> {
         let state = self.ivars();
         let (item, _) = state.places.rows().into_iter().nth(state.n)?;
+        let Some(place) = item.place() else {
+            return if let Item::Group(group) = item { Some(format!("{group}, {}", if is_open(group) { "expanded" } else { "collapsed" })) } else { None };
+        };
         let mut name = String::new();
         crate::with_mails(|mails| name = match item {
             Item::Account(account) => mails.accounts.borrow().iter().find(|own| own.id == account).map(|own| own.name.clone()).unwrap_or_default(),
-            _ => mails.title(item.place()),
+            _ => mails.title(place),
         });
-        Some(match state.places.number(item.place()) {
+        Some(match state.places.number(place) {
             Some(n) if n > 0 => format!("{name}, {n}"),
             _ => name,
         })
@@ -357,7 +376,7 @@ pub fn first() -> Place {
 impl Places {
     fn at(&self, event: &NSEvent) -> Option<usize> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        self.rows().iter().position(|(_, y)| (*y..y + ROW).contains(&at.y))
+        self.rows().iter().position(|(item, y)| (*y..y + item.high()).contains(&at.y))
     }
 
     /// The places in a view that scrolls. macOS puts the material of a sidebar behind them.
@@ -382,7 +401,7 @@ impl Places {
         let n = self.at(event)?;
         let (item, _) = self.rows().into_iter().nth(n)?;
         let (mut names, label) = (vec![], if let Item::Folder(_, Folder::Label(label)) = item { Some(label) } else { None });
-        let place = item.place();
+        let place = item.place()?;
         if place.folder != Folder::Drafts {
             names.push(("Mark All as Read\u{2026}", sel!(readPlace:)));
         }
@@ -426,14 +445,14 @@ impl Places {
         let named = info.draggingPasteboard().stringForType(&NSString::from_str(crate::list::DRAG))?.to_string();
         let mails: Vec<u32> = named.split(',').filter_map(|mail| mail.parse().ok()).collect();
         let at = self.convertPoint_fromView(info.draggingLocation(), None);
-        let (n, (item, _)) = self.rows().into_iter().enumerate().find(|(_, (_, y))| (*y..y + ROW).contains(&at.y))?;
+        let (n, (item, _)) = self.rows().into_iter().enumerate().find(|(_, (item, y))| (*y..y + item.high()).contains(&at.y))?;
         let mut account = None;
         let mut drafts = false;
         crate::with_mails(|all| {
             let (_, flags, own) = all.flags(&mails);
             (account, drafts) = (own, flags & DRAFT != 0);
         });
-        let place = item.place();
+        let place = item.place()?;
         if drafts && place.folder != Folder::Trash {
             return None;
         }
@@ -469,12 +488,12 @@ impl Places {
 
     /// Goes to the place above or below.
     pub fn step(&self, by: isize) {
-        let places: Vec<Place> = self.rows().iter().filter(|(item, _)| !matches!(item, Item::Folder(Some(_), Folder::Inbox))).map(|(item, _)| item.place()).collect();
+        let places: Vec<Place> = self.rows().iter().filter(|(item, _)| !matches!(item, Item::Folder(Some(_), Folder::Inbox))).filter_map(|(item, _)| item.place()).collect();
         let now = self.ivars().chosen.get().and_then(|now| places.iter().position(|place| *place == now)).unwrap_or(0);
         let next = now.saturating_add_signed(by).min(places.len() - 1);
         if next != now {
             self.choose(places[next]);
-            if let Some((_, y)) = self.rows().iter().find(|(item, _)| item.place() == places[next]) {
+            if let Some((_, y)) = self.rows().iter().find(|(item, _)| item.place() == Some(places[next])) {
                 self.scrollRectToVisible(rect(0.0, *y, 1.0, ROW));
             }
         }
@@ -482,14 +501,30 @@ impl Places {
 
     /// Every line and where it starts.
     fn rows(&self) -> Vec<(Item, f64)> {
-        let mut rows = vec![(Item::All, ALL)];
-        rows.extend((1..).zip(Folder::GATHERED).map(|(n, folder)| (Item::Folder(None, folder), ALL + ROW * f64::from(n))));
-        let mut y = HEADING + 20.0;
-        let mut add = |item| {
+        let mut rows = vec![];
+        let mut y = ALL;
+        let mut add = |item: Item| {
+            y += if matches!(item, Item::Group(_)) { OVER } else { 0.0 };
             rows.push((item, y));
-            y += ROW;
+            y += item.high();
         };
+        add(Item::All);
+        let gathered = |from: usize, till: usize| Folder::GATHERED[from..till].iter().map(|folder| Item::Folder(None, *folder));
+        gathered(0, Folder::GROUPS[0].1).for_each(&mut add);
+        for (group, from, till) in Folder::GROUPS {
+            add(Item::Group(group));
+            if is_open(group) {
+                gathered(from, till).for_each(&mut add);
+            }
+        }
         crate::with_mails(|mails| {
+            if mails.accounts.borrow().is_empty() {
+                return;
+            }
+            add(Item::Group(ACCOUNTS));
+            if !is_open(ACCOUNTS) {
+                return;
+            }
             for account in mails.accounts.borrow().iter() {
                 add(Item::Account(account.id));
                 if self.ivars().open.get() == Some(account.id) {
@@ -510,7 +545,7 @@ impl Places {
     }
 
     pub fn fit(&self) {
-        let end = self.rows().last().map_or(0.0, |(_, y)| y + ROW + 10.0);
+        let end = self.rows().last().map_or(0.0, |(item, y)| y + item.high() + 10.0);
         self.setFrameSize(NSSize::new(self.frame().size.width, end));
         self.setNeedsDisplay(true);
     }
@@ -526,6 +561,21 @@ impl Places {
         let painter: Painter = Arc::new(move |pen: &mut Pen, dirty| other.draw(pen, dirty));
         tiles::show(self, self.bounds(), &again, &[(0.0..f64::INFINITY, painter)], &|_| None, &|pen, dirty| look.draw(pen, dirty));
         self.ivars().lines.drawn(self);
+    }
+
+    /// Goes to the place of a line. A heading puts away what stands under it, or brings it back, and next time it is as the person left it.
+    fn press(&self, item: Item) {
+        match (item.place(), item) {
+            (Some(place), _) => self.choose(place),
+            (None, Item::Group(group)) => {
+                let open = is_open(group);
+                settings::change(|settings| if open { settings.folded.push(group.into()) } else { settings.folded.retain(|one| one != group) });
+                self.ivars().lines.stop(self);
+                fade(self);
+                self.fit();
+            }
+            _ => {}
+        }
     }
 
     /// Shows the folders of an account or puts them away. What is open beside the sidebar stays.
@@ -589,7 +639,7 @@ impl Places {
         crate::with_window(|w| {
             if !again || crate::brief::is_shown() || !w.header.typed().is_empty() {
                 w.go(place);
-            } else if matches!(place.folder, Folder::Clients | Folder::Files | Folder::Needs) && w.reader.opened().is_some() {
+            } else if matches!(place.folder, Folder::Clients | Folder::Files | Folder::Needs | Folder::Waits) && w.reader.opened().is_some() {
                 // The page comes back that the mail was opened from.
                 w.reader.close(None);
                 crate::stead::renew();
@@ -630,7 +680,7 @@ impl Places {
             // An open account shows its folders as lines of their own, and one of those is marked. A closed one stands for all of them.
             let mine = match item {
                 Item::Account(id) => open != Some(id) && chosen.is_some_and(|place| place.account == Some(id)),
-                _ => chosen == Some(item.place()),
+                _ => item.place().is_some_and(|place| chosen == Some(place)),
             };
             Line {
                 y,
@@ -640,11 +690,16 @@ impl Places {
                     (Item::Account(_), account) => account.map(|account| account.name.clone()).unwrap_or_default(),
                     (Item::Folder(Some(account), Folder::Label(number)), _) => label(account, number).map(|label| label.1).unwrap_or_default(),
                     (Item::Folder(_, folder), _) => folder.name().into(),
+                    (Item::Group(group), _) => group.into(),
                 },
-                count: self.number(item.place()).filter(|n| *n > 0),
+                count: item.place().and_then(|place| self.number(place)).filter(|n| *n > 0),
                 color: account.map(|account| account.color).filter(|color| *color != settings::NO_COLOR),
                 face: account.and_then(|account| crate::faces::face(&account.address, true)),
-                open: if let Item::Account(id) = item { Some(open == Some(id)) } else { None },
+                open: match item {
+                    Item::Account(id) => Some(open == Some(id)),
+                    Item::Group(group) => Some(is_open(group)),
+                    _ => None,
+                },
                 item,
             }
         };
@@ -653,7 +708,6 @@ impl Places {
             icons: settings::with(|settings| settings.sidebar_icons),
             size: self.bounds().size,
             scale: tiles::dots(self),
-            any: !accounts.is_empty(),
             lines: self.rows().into_iter().enumerate().map(line).collect(),
         }
     }
@@ -667,7 +721,7 @@ struct Line {
     behind: Behind,
     name: String,
     count: Option<u32>,
-    /// Only for an account: whether its folders are in sight.
+    /// Only for an account and a heading: whether what belongs to it is in sight.
     open: Option<bool>,
     color: Option<u32>,
     face: Option<Face>,
@@ -680,27 +734,28 @@ struct Look {
     icons: bool,
     size: NSSize,
     scale: f64,
-    /// There are accounts, which have a heading.
-    any: bool,
     lines: Vec<Line>,
 }
 
 impl Look {
     /// Whether something between two heights is not as it was.
     fn differs(&self, was: &Self, area: &Range<f64>) -> bool {
-        (&self.theme, self.icons, self.size, self.scale, self.any, self.lines.len()) != (&was.theme, was.icons, was.size, was.scale, was.any, was.lines.len())
+        (&self.theme, self.icons, self.size, self.scale, self.lines.len()) != (&was.theme, was.icons, was.size, was.scale, was.lines.len())
             || self.lines.iter().zip(&was.lines).any(|(now, was)| now != was && [now, was].iter().any(|line| line.y < area.end && line.y + ROW > area.start))
     }
 
     /// Nothing is drawn behind the rows, so that the material of the sidebar shows.
     fn draw(&self, pen: &Pen, dirty: NSRect) {
         let (t, wide) = (self.theme.wear(), self.size.width);
-        if self.any {
-            pen.text(&t.tag, &t.grey, "Accounts", 20.0, HEADING, 14.0, wide - 40.0);
-        }
         for line in &self.lines {
             let y = line.y;
             if y + ROW <= dirty.origin.y || y >= dirty.origin.y + dirty.size.height {
+                continue;
+            }
+            if let Item::Group(group) = line.item {
+                line.behind.draw(pen, t, rect(10.0, y, wide - 20.0, HEADING), 8.0);
+                pen.text(&t.tag, &t.grey, group, 20.0, y, HEADING, wide - 60.0);
+                pen.icon(if line.open == Some(true) { &t.icons.below } else { &t.icons.next }, wide - 32.0, y + 7.0, 12.0, &t.grey);
                 continue;
             }
             let mine = line.behind == Behind::Chosen;
@@ -718,6 +773,7 @@ impl Look {
                         None => pen.icon(&t.icons.person, 20.0, y + 7.0, 18.0, &own),
                     }
                 }
+                Item::Group(_) => {}
                 Item::Folder(account, folder) => {
                     let i = &t.icons;
                     let icon = match folder {

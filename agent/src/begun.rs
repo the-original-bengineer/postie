@@ -1,4 +1,4 @@
-//! What the person has begun to answer on the page of Needs You and has not sent. It lies beside the mail in a file of its own, so that nothing is lost when the app ends.
+//! What the person has begun to answer on the pages of Needs You and Follow Up and has not sent. It lies beside the mail in a file of its own, so that nothing is lost when the app ends.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -356,7 +356,7 @@ pub fn act(mails: &[u32], action: Action) {
         return;
     }
     if action == Action::Archive && crate::follows_up() {
-        return put_aside(mails);
+        return put_aside(mails, || {});
     }
     let what = many(mails.len());
     let mut drafts = false;
@@ -387,7 +387,7 @@ pub fn act(mails: &[u32], action: Action) {
 }
 
 /// The person waits for nobody in these any more. What is still in the Inbox leaves that too.
-fn put_aside(mails: &[u32]) {
+pub fn put_aside(mails: &[u32], undone: impl Fn() + Send + 'static) {
     let (mut inbox, mut before) = (vec![], None);
     with_mails(|all| {
         for mail in mails.iter().filter_map(|mail| Some((all.opened(*mail)?.mail, all.opened(*mail)?.date))) {
@@ -408,6 +408,7 @@ fn put_aside(mails: &[u32]) {
         _ = needs::restore(&dir, &notes);
         name.iter().for_each(|name| with_mails(|mails| mails.tell(Event::TakeBack(*name))));
         crate::relist();
+        undone();
     }))), 5.0);
 }
 
