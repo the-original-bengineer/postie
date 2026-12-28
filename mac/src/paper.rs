@@ -15,6 +15,7 @@ use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{NSArray, NSAttributedString, NSPoint, NSRect, NSSize, NSString, NSURL, NSNotification, NSNotificationCenter};
 
 use crate::button;
+use crate::calls;
 use crate::composer::{self, Start};
 use crate::crowd;
 use crate::deed::{self, Deed};
@@ -124,8 +125,8 @@ pub enum Press {
     Unlabel(usize),
     AddLabel,
     Important,
-    /// A recorded call that belongs to this conversation, by its number.
-    Call(u32),
+    /// A recorded call that belongs to this conversation, by its number, and what is pressed on its card.
+    Call(u32, calls::Do),
     /// Deletes a draft.
     Discard(u32),
 }
@@ -501,7 +502,7 @@ fn filed(t: &Theme, part: &Part, wide: f64, y: f64) -> Filed {
 pub struct State {
     subject: RefCell<String>,
     /// The recorded calls that belong to it.
-    calls: RefCell<Vec<crate::calls::Card>>,
+    calls: RefCell<Vec<calls::Card>>,
     tags: RefCell<Tags>,
     /// Where the label pills stand.
     pills: RefCell<Vec<CGRect>>,
@@ -1212,7 +1213,7 @@ impl Paper {
         let parts: Vec<_> = talk.mails.into_iter().enumerate()
             .map(|(at, letter)| Part { open: at == newest || letter.unread, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) })
             .collect();
-        state.calls.replace(crate::calls::with(&parts.iter().map(|part| part.letter.id).collect::<Vec<_>>()));
+        state.calls.replace(calls::with(&parts.iter().map(|part| part.letter.id).collect::<Vec<_>>()));
         // Up to three closed ones stand under each other.
         state.folded.set(parts.iter().take_while(|part| !part.open).count() > 3);
         let none = parts.is_empty();
@@ -1790,7 +1791,7 @@ impl Paper {
             Press::Unlabel(n) => format!("Remove label {}", self.ivars().tags.borrow().labels.get(n).map_or(String::new(), |tag| tag.1.clone())),
             Press::AddLabel => "Add label".into(),
             Press::Important => "Important".into(),
-            Press::Call(id) => self.ivars().calls.borrow().iter().find(|one| one.id == id).map_or(String::new(), crate::calls::Card::told),
+            Press::Call(id, what) => self.ivars().calls.borrow().iter().find(|one| one.id == id).map_or(String::new(), |call| call.told(what)),
         }
     }
 
@@ -1894,7 +1895,7 @@ impl Paper {
             }
             Press::AddLabel => state.mail.get().into_iter().for_each(|mail| deed::run(Deed::Labels, &[mail])),
             Press::Important => crate::keys::run(crate::keys::What::Important(false)),
-            Press::Call(id) => dispatch2::DispatchQueue::main().exec_async(move || crate::calls::open(id)),
+            Press::Call(id, what) => dispatch2::DispatchQueue::main().exec_async(move || calls::act(id, what)),
         }
     }
 
@@ -1926,7 +1927,7 @@ impl Paper {
             for call in state.calls.borrow().iter() {
                 let (across, high) = (right - side(wide), call.high(right - side(wide)));
                 y += 12.0;
-                press.push((rect(side(wide), y, across, high), Press::Call(call.id)));
+                press.extend(call.spots(side(wide), y, across).into_iter().map(|(area, what)| (area, Press::Call(call.id, what))));
                 y += high;
             }
             y
@@ -1936,8 +1937,8 @@ impl Paper {
     /// Looks which recorded calls belong to the conversation now.
     pub fn called(&self) {
         let mails: Vec<u32> = self.ivars().parts.borrow().iter().map(|part| part.letter.id).collect();
-        let calls = crate::calls::with(&mails);
-        if self.ivars().calls.replace(calls.clone()) != calls {
+        let new = calls::with(&mails);
+        if self.ivars().calls.replace(new.clone()) != new {
             self.place(false);
             self.setNeedsDisplay(true);
         }
@@ -2047,11 +2048,13 @@ impl Paper {
                             state.touch.draw(pen, t, n, *area, 10.0);
                             pen.icon(&t.icons.close, x + 4.0, y + 4.0, 12.0, &t.grey);
                         }
-                        Press::Call(id) => {
-                            let calls = state.calls.borrow();
-                            let Some(call) = calls.iter().find(|one| one.id == *id) else { continue };
-                            call.draw(pen, t, *area);
-                            state.touch.draw(pen, t, n, *area, 18.0);
+                        Press::Call(id, what) => {
+                            let all = state.calls.borrow();
+                            let Some(call) = all.iter().find(|one| one.id == *id) else { continue };
+                            if *what == calls::Do::Open {
+                                call.draw(pen, t, *area);
+                            }
+                            state.touch.draw(pen, t, n, *area, calls::Card::round(*what));
                         }
                         _ => {}
                     }

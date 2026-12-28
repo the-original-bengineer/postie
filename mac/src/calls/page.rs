@@ -17,7 +17,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSPoint, NSRange, NSRectEdge, NSSize, NSString};
 
-use super::{STATE, Tab, change, chosen, copy, cue, firm_of, give, hide, is_playing, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, recap, save_pdf, save_text, shown, turn, typed, watch};
+use super::{STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, part_of, pick, play, played, save_pdf, save_text, shown, turn, typed, watch};
 use crate::brief::{dir, own_name};
 use crate::button::Pick;
 use crate::client::{self, face, named, text};
@@ -873,17 +873,33 @@ pub fn write_in(view: &NSTextView, words: &str, size: f64, air: f64, color: &NSC
 
 /// What hangs beside the text: who has promised what, what the call belongs to, and the mail that comes after it.
 fn rail(form: &Form, call: &Arc<Call>, is_on: bool, x: f64, y: f64, room: f64) -> f64 {
-    let (id, mut y) = (call.id, y);
+    let mut y = y;
     if !call.summary.tasks.is_empty() {
         y = promises(form, call, &call.summary.tasks, x, y, room) + 24.0;
     }
     y = linked(form, call, x, y, room) + 24.0;
     if !is_on && !call.summary.is_empty() {
-        form.page.part("recap");
-        capsule(form, rect(x, y, room, 42.0), None, "Read the recap email", true, move || give(id, recap));
-        y += 42.0;
+        y += mail_after(form, call, x, y, room);
     }
     y
+}
+
+/// The way to the mail that comes after a call, or when it left. Gives how high it is.
+fn mail_after(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
+    form.page.part("recap");
+    let id = call.id;
+    if call.recap.text.is_empty() && call.wants_recap() && recorder::sums(id).is_some() {
+        star(form, x, y + 3.0, 20.0, Play::Reads);
+        line(form, |l| &l.plain, Ink::Soft, "Writing the recap email", rect(x + 30.0, y, room - 30.0, 26.0));
+        return 26.0;
+    }
+    if is_sent(call) {
+        form.paint(rect(x, y + 5.0, 16.0, 16.0), |pen, t, area| pen.icon(&t.icons.check, area.origin.x, area.origin.y, 16.0, &t.accent));
+        line(form, |l| &l.plain, Ink::Soft, &format!("You sent the recap {}", moment(call.recap.sent, " at ")), rect(x + 26.0, y, room - 26.0, 26.0));
+        return 26.0;
+    }
+    capsule(form, rect(x, y, room, 42.0), None, "Read the recap email", true, move || follow_up(id, false));
+    42.0
 }
 
 fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
@@ -1221,14 +1237,45 @@ pub fn of_client(form: &Form, place: &str, x: f64, y: f64, room: f64) -> f64 {
     y + high + 26.0
 }
 
-/// A call as it stands in the conversation that it belongs to.
+/// What the person can press on the card of a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    Open,
+    /// Opens the mail that comes after the call, to change it.
+    Read,
+    Send,
+    Dismiss,
+}
+
+/// A call as it stands in the conversation that it belongs to, and under it the mail that comes after it.
 #[derive(Clone, PartialEq)]
 pub struct Card {
     pub id: u32,
     title: String,
     about: String,
     short: String,
+    recap: Option<Recap>,
 }
+
+/// That mail as it stands in the conversation, until the person has sent it, opened it or put it away.
+#[derive(Clone, PartialEq)]
+struct Recap {
+    to: String,
+    text: String,
+    /// It can leave from here. Without an address it cannot, so it opens in its window.
+    can_leave: bool,
+}
+
+/// Around what stands on such a card, the height of its lines and of an empty one, and what lies between its parts and between two cards.
+const PAD: (f64, f64) = (20.0, 18.0);
+const STEP: f64 = 22.0;
+const EMPTY: f64 = 10.0;
+const SPACE: f64 = 12.0;
+/// So many lines of a mail are on its card. A longer one is read in its window before it leaves.
+const LINES: usize = 40;
+const SEND: &str = "Send recap";
+const READ: &str = "Read and send";
+const HINT: &str = "Click the text to change it";
 
 impl Card {
     /// Only the newest call of a conversation says what it was about, so that the mail stays in sight.
@@ -1238,7 +1285,8 @@ impl Card {
             Some(doing) => (format!("{}. {doing}", when::in_mail(call.id, when::now())), String::new()),
             None => (sentence(call, false, &names), if is_newest { call.summary.short.trim().into() } else { String::new() }),
         };
-        Self { id: call.id, title: call.title.clone(), about, short }
+        let recap = (is_newest && recorder::doing(call.id).is_none() && call.offers_recap(when::now())).then(|| Recap::new(call));
+        Self { id: call.id, title: call.title.clone(), about, short, recap }
     }
 
     fn lines(&self, wide: f64) -> usize {
@@ -1249,8 +1297,22 @@ impl Card {
         (wide - 40.0).clamp(80.0, 600.0)
     }
 
-    pub fn high(&self, wide: f64) -> f64 {
+    fn own_high(&self, wide: f64) -> f64 {
         match self.lines(wide) { 0 => 62.0, lines => 74.0 + 12.0 + 22.0 * lines as f64 }
+    }
+
+    pub fn high(&self, wide: f64) -> f64 {
+        self.own_high(wide) + self.recap.as_ref().map_or(0.0, |recap| SPACE + recap.high(wide))
+    }
+
+    /// What can be pressed on it when it stands here. The first of them is the call itself, and with that all of the card is drawn.
+    pub fn spots(&self, x: f64, y: f64, wide: f64) -> Vec<(CGRect, Do)> {
+        let own = rect(x, y, wide, self.own_high(wide));
+        let mut all = vec![(own, Do::Open)];
+        if let Some(recap) = &self.recap {
+            all.extend(recap.spots(rect(x, y + own.size.height + SPACE, wide, recap.high(wide))));
+        }
+        all
     }
 
     pub fn draw(&self, pen: &Pen, t: &Theme, area: CGRect) {
@@ -1274,11 +1336,103 @@ impl Card {
                 pen.paragraph(&l.said, &dark, &self.short, x, y + 50.0, 22.0, Self::room(area.size.width), lines);
             }
         });
+        if let Some(recap) = &self.recap {
+            recap.draw(pen, t, rect(area.origin.x, area.origin.y + area.size.height + SPACE, area.size.width, recap.high(area.size.width)));
+        }
     }
 
     /// For VoiceOver.
-    pub fn told(&self) -> String {
-        format!("Open the call {}. {}. {}", self.title, self.about, self.short)
+    pub fn told(&self, what: Do) -> String {
+        let recap = |f: fn(&Recap) -> String| self.recap.as_ref().map_or(String::new(), f);
+        match what {
+            Do::Open => format!("Open the call {}. {}. {}", self.title, self.about, self.short),
+            Do::Read => recap(|one| format!("Change the recap{}. {}", one.to, one.text)),
+            Do::Send => recap(|one| format!("{}{}", if one.can_leave { SEND } else { READ }, one.to)),
+            Do::Dismiss => "Put the recap away".into(),
+        }
+    }
+
+    /// How round what can be pressed is.
+    pub fn round(what: Do) -> f64 {
+        if matches!(what, Do::Read) { 10.0 } else { 18.0 }
+    }
+}
+
+impl Recap {
+    fn new(call: &Call) -> Self {
+        let to: Vec<String> = call.receivers().iter().map(|guest| call.short(&called(guest))).collect();
+        let names: Vec<&str> = to.iter().map(String::as_str).collect();
+        Self { to: if names.is_empty() { String::new() } else { format!(" to {}", day::list(&names, 3)) }, text: call.recap.text.clone(), can_leave: !names.is_empty() }
+    }
+
+    fn room(wide: f64) -> f64 {
+        (wide - 2.0 * PAD.0).max(80.0)
+    }
+
+    /// Each line of the text with how many it takes here, and whether something is left out.
+    fn lines(&self, wide: f64) -> (Vec<(&str, usize)>, bool) {
+        let (mut all, mut left) = (vec![], LINES);
+        for line in self.text.lines() {
+            let count = if line.trim().is_empty() { 0 } else { looks(|l| Pen::lines(&l.said, line, Self::room(wide))) };
+            if count > left || left == 0 {
+                if left > 0 {
+                    all.push((line, left));
+                }
+                return (all, true);
+            }
+            left -= count;
+            all.push((line, count));
+        }
+        (all, false)
+    }
+
+    fn text_high(&self, wide: f64) -> f64 {
+        self.lines(wide).0.iter().map(|(_, count)| if *count == 0 { EMPTY } else { STEP * *count as f64 }).sum()
+    }
+
+    fn high(&self, wide: f64) -> f64 {
+        2.0 * PAD.1 + 20.0 + SPACE + self.text_high(wide) + SPACE + 36.0
+    }
+
+    /// Whether it can leave from here, and what the button says.
+    fn way(&self, wide: f64) -> (Do, &'static str) {
+        if self.can_leave && !self.lines(wide).1 { (Do::Send, SEND) } else { (Do::Read, READ) }
+    }
+
+    fn spots(&self, area: CGRect) -> [(CGRect, Do); 3] {
+        let (x, y, wide) = (area.origin.x, area.origin.y, area.size.width);
+        let (what, words) = self.way(wide);
+        [
+            (rect(x + wide - PAD.0 - 21.0, y + PAD.1 - 4.0, 28.0, 28.0), Do::Dismiss),
+            (rect(x + PAD.0 - 8.0, y + PAD.1 + 20.0 + SPACE - 6.0, wide - 2.0 * PAD.0 + 16.0, self.text_high(wide) + 12.0), Do::Read),
+            (rect(x + PAD.0, y + area.size.height - PAD.1 - 36.0, capsule_wide(words, 18.0, None), 36.0), what),
+        ]
+    }
+
+    fn draw(&self, pen: &Pen, t: &Theme, area: CGRect) {
+        let (wide, dark, soft) = (area.size.width, ink(t, Ink::Dark), ink(t, Ink::Grey));
+        let (x, mut y, room) = (area.origin.x + PAD.0, area.origin.y + PAD.1, Self::room(wide));
+        if t.dark { pen.round(area, 18.0, &card(t)) } else { pen.shadowed(10.0, 30.0, &rgba(0x1e325a, 0.09), || pen.round(area, 18.0, &t.white)) }
+        pen.border(area, 18.0, &ink(t, Ink::Own(0xdfe3ea, 0x3a3c40)));
+        spark::draw(pen, (x, y), 20.0, Play::Reads, 0.0);
+        let [(cross, _), _, (send, what)] = self.spots(area);
+        pen.icon(&t.icons.close, cross.origin.x + 7.0, cross.origin.y + 7.0, 14.0, &soft);
+        looks(|l| {
+            let head = "Your recap is ready";
+            pen.text(&t.strong, &dark, head, x + 30.0, y, 20.0, room - 60.0);
+            let used = 30.0 + t.strong.width(head);
+            pen.text(&l.plain, &soft, &self.to, x + used, y, 20.0, room - used - 30.0);
+            y += 20.0 + SPACE;
+            for (line, count) in self.lines(wide).0 {
+                pen.paragraph(&l.said, &dark, line, x, y, STEP, room, count);
+                y += if count == 0 { EMPTY } else { STEP * count as f64 };
+            }
+            pen.round(send, 18.0, &t.accent);
+            let words = if what == Do::Send { SEND } else { READ };
+            pen.text(&l.bold, &t.on_accent, words, send.origin.x + 18.0, send.origin.y, 36.0, send.size.width);
+            let left = send.origin.x + send.size.width + 10.0;
+            pen.text(&l.small, &soft, HINT, left, send.origin.y, 36.0, area.origin.x + wide - PAD.0 - left);
+        });
     }
 }
 
@@ -1303,6 +1457,19 @@ mod tests {
     fn a_name_and_what_was_said_share_their_first_line() {
         assert_eq!(lines(&["Laura: ", "we need the oak"], 14.0), (vec![(0, 0, 0.0, "Laura: ".into()), (1, 0, 7.0, "we need ".into()), (1, 1, 0.0, "the oak".into())], 2));
         assert_eq!(lines(&["", "oak"], 14.0), (vec![(1, 0, 0.0, "oak".into())], 1));
+    }
+
+    #[test]
+    fn a_mail_leaves_from_its_card_only_when_all_of_it_can_be_read_there() {
+        let one = |text: &str, can_leave: bool| Recap { to: String::new(), text: text.into(), can_leave };
+        assert_eq!(one("Hi Laura,\n\nYes.", true).way(600.0).0, Do::Send);
+        assert_eq!((one("Hi Laura,", false).way(600.0).0, one(&"a\n".repeat(LINES), true).way(600.0).0, one(&"a\n".repeat(LINES + 1), true).way(600.0).0), (Do::Read, Do::Send, Do::Read));
+        // Nothing that can be pressed lies on something else, or a press could send what the person wants to change.
+        let mail = one("Hi Laura,\n\nYes.", true);
+        let area = rect(10.0, 20.0, 600.0, mail.high(600.0));
+        let [(cross, _), (text, _), (send, _)] = mail.spots(area);
+        let ends = |area: CGRect| area.origin.y + area.size.height;
+        assert!(area.origin.y < cross.origin.y && ends(cross) <= text.origin.y && ends(text) <= send.origin.y && ends(send) < ends(area), "{cross:?} {text:?} {send:?}");
     }
 
     #[test]

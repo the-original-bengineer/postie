@@ -113,6 +113,11 @@ fn all() -> Value {
             }),
             &["call", "short"], false,
         ),
+        tool(
+            "save_call_recap", "Save the mail after the call", "Keeps the text of the mail that the person can send to the others after this call. It is not sent, and it is no draft in their mailbox: they see it beside the call and in the conversation.",
+            json!({ "call": { "type": "integer", "minimum": 0, "description": "The \"call\" that read_call gave" }, "body": { "type": "string", "maxLength": 6000, "description": "Plain text from the greeting to the last line, with an empty line between paragraphs. No subject and no signature." } }),
+            &["call", "body"], false,
+        ),
         tool("read_client", "Read which client this is about", "The one client whose agreements the person wants to see: their name, a query for search_mail that finds all mail with them, what is noted already, and since when mail is new.", json!({}), &[], true),
         tool(
             "note_agreed", "Note what was agreed",

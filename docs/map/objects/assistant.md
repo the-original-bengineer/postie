@@ -10,7 +10,7 @@ entity: agent/src/lib.rs
 
 # The assistant’s access to Postie
 
-Reviewed: 3ddc9c821edd8a1c
+Reviewed: 4018ea3c2523e015
 Sources: `agent/src/lib.rs`, `agent/src/tools.rs`, `agent/src/desk.rs`
 
 The `App` trait describes the operations Postie offers. `Reach` narrows the tools available in an individual session.
@@ -21,7 +21,7 @@ The interactive panel, the unattended morning sort and the preparation of a meet
 
 ## Shape
 
-[Reach::has](../../../agent/src/lib.rs#L105-L124) distinguishes All from the narrow jobs, such as Sort, Nudge, Brief and Call. [Tool discovery](../../../agent/src/tools.rs#L21) filters names. [Desk::call](../../../agent/src/desk.rs#L121-L159) rechecks access and dispatches each operation.
+[Reach::has](../../../agent/src/lib.rs#L105-L124) distinguishes All from the narrow jobs, such as Sort, Nudge, Brief and Call. [Tool discovery](../../../agent/src/tools.rs#L21) filters names. [Desk::call](../../../agent/src/desk.rs#L122-L161) rechecks access and dispatches each operation.
 
 ## Connected to
 

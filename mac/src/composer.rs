@@ -238,6 +238,7 @@ pub fn sent(marker: &str) {
 
 /// It has not. The window comes back with everything in it. Says whether there was one.
 pub fn unsent(marker: &str, why: &str) -> bool {
+    crate::calls::leaves(marker, 0);
     let Some(sheet) = find(marker) else { return false };
     sheet.appear();
     let (title, why) = reason(false, why);
@@ -250,6 +251,7 @@ pub fn take_back(marker: &str) {
     if let Some(sheet) = find(marker) {
         let (account, marker) = (sheet.account().0, sheet.marker.borrow().clone());
         chase::leaves(&marker, 0, "", None, "");
+        crate::calls::leaves(&marker, 0);
         with_mails(|mails| mails.tell(Event::Hold(account, marker)));
         sheet.come_back();
     }
@@ -631,18 +633,43 @@ pub fn write_to(link: &str) {
 
 /// Opens a window with a mail from this account that is written already. The person reads it, changes it and sends it.
 pub fn write_for(account: &str, to: &str, subject: &str, text: &str) {
-    open(Start::New);
-    let Some(sheet) = OPEN.with_borrow(|all| all.last().cloned()) else { return };
+    new_for(account, to, subject, text);
+}
+
+/// The same, and gives the marker of that mail.
+pub fn new_for(account: &str, to: &str, subject: &str, text: &str) -> Option<String> {
+    let sheet = opened(Start::New)?;
     if let Some(n) = sheet.accounts.iter().position(|own| own.2.eq_ignore_ascii_case(account)) {
         sheet.send_from(n);
     }
-    fill(&sheet.fields[TO], to);
     sheet.subject.setStringValue(&NSString::from_str(subject));
-    if !text.is_empty() {
-        sheet.text.insert(&rich::from_html(&engine::message::to_html(text)), &sheet.source());
+    Some(sheet.has_come(to, text))
+}
+
+/// The same with an answer to this mail, whose text is here already. It goes to these people, whoever else the mail was for.
+pub fn answer_for(mail: u32, to: &str, text: &str) -> Option<String> {
+    opened(Start::Answer(mail, false)).map(|sheet| sheet.has_come(to, text))
+}
+
+/// Brings the window with this mail to the front, or opens its draft. Says whether there is one of them. The outbox forgets the marker of a draft after a day.
+pub fn go_on(marker: &str) -> bool {
+    if let Some(sheet) = find(marker).filter(|sheet| !sheet.away.get()) {
+        sheet.window.makeKeyAndOrderFront(None);
+        return true;
     }
-    sheet.place();
-    sheet.touched();
+    let (mut draft, mut stuck) = (None, None);
+    with_mails(|mails| (draft, stuck) = (mails.marked(marker), mails.unsent().into_iter().find(|one| one.marker == marker)));
+    match (&stuck, draft) {
+        (Some(stuck), _) => open_unsent(stuck),
+        (None, Some(draft)) => open(Start::Draft(draft)),
+        (None, None) => return false,
+    }
+    true
+}
+
+/// The person has read this mail elsewhere in the app and sends it. What stands in the way of that is told in its window.
+pub fn send_now(marker: &str) {
+    find(marker).inspect(|sheet| sheet.send(None));
 }
 
 /// Puts the cursor into the text of the window that was opened last, for the demo.
@@ -716,32 +743,40 @@ pub fn busy_window() -> bool {
 
 /// Opens a window to write in.
 pub fn open(start: Start) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    opened(start);
+}
+
+/// The same, and gives the window where it is a new one.
+fn opened(start: Start) -> Option<Rc<Sheet>> {
+    let mtm = MainThreadMarker::new()?;
     if let Start::Draft(mail) = start {
         // A draft that is open already comes to the front instead of opening twice.
         // Its number is another one after every time that it was saved, and its marker stays.
         let mut marker = String::new();
         with_mails(|mails| marker = mails.marker_of(mail));
-        if crate::agents::wait_for_draft(Some(mail), &marker) { return; }
+        if crate::agents::wait_for_draft(Some(mail), &marker) { return None; }
         if let Some(sheet) = OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.is_about(mail, &marker)).cloned()) {
             // One that is on its way out is held back before anybody changes it.
-            return if sheet.away.get() { take_back(&sheet.marker.borrow().clone()) } else { sheet.window.makeKeyAndOrderFront(None) };
+            if sheet.away.get() { take_back(&sheet.marker.borrow().clone()) } else { sheet.window.makeKeyAndOrderFront(None) }
+            return None;
         }
     }
     if let Start::Answer(mail, _) | Start::Forward(mail) = start
         && !crate::deed::has_text(&[mail], move || open(start))
     {
-        return;
+        return None;
     }
     let own = accounts();
     if own.is_empty() {
-        return crate::say("Add an account first", "A message needs an account to be sent from.", None);
+        crate::say("Add an account first", "A message needs an account to be sent from.", None);
+        return None;
     }
     let sheet = Sheet::new(mtm, own);
     OPEN.with_borrow_mut(|all| all.push(sheet.clone()));
     sheet.begin(start);
     sheet.window.makeKeyAndOrderFront(None);
     crate::measure::log("composer open");
+    Some(sheet)
 }
 
 impl Sheet {
@@ -1469,6 +1504,17 @@ impl Sheet {
         self.show_look();
     }
 
+    /// Puts in what the app has written for the person, and whom it goes to. Gives the marker of this mail.
+    fn has_come(&self, to: &str, text: &str) -> String {
+        fill(&self.fields[TO], to);
+        if !text.is_empty() {
+            self.text.insert(&rich::from_html(&engine::message::to_html(text)), &self.source());
+        }
+        self.place();
+        self.touched();
+        self.marker.borrow().clone()
+    }
+
     /// Whether nothing in it is the person's own. An answer without a word is none, also when its recipients and subject are filled in.
     fn is_blank(&self) -> bool {
         let untouched = !self.first.borrow().is_empty() && *self.first.borrow() == self.heads_now();
@@ -1799,8 +1845,9 @@ impl Sheet {
         let wait = if ENDS.get() { 0 } else { settings::with(|settings| settings.undo_send_delay).clamp(0, 60) };
         self.leaves.set(after.unwrap_or_else(|| milliseconds() + wait * 1000));
         self.write(Some(self.leaves.get()));
-        let to = addresses(&line(&self.fields[TO])).into_iter().next();
-        chase::leaves(&self.marker.borrow(), u32::try_from(self.leaves.get() / 1000).unwrap_or(u32::MAX), &self.account().2, to, &self.subject.stringValue().to_string());
+        let (to, at) = (addresses(&line(&self.fields[TO])).into_iter().next(), u32::try_from(self.leaves.get() / 1000).unwrap_or(u32::MAX));
+        chase::leaves(&self.marker.borrow(), at, &self.account().2, to, &self.subject.stringValue().to_string());
+        crate::calls::leaves(&self.marker.borrow(), at);
         self.away.set(true);
         self.window.orderOut(None);
         // By then it has left, or the person has to see that it has not.

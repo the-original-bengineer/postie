@@ -12,7 +12,7 @@ test: changes_only_drafts_of_its_own
 
 # Respect a draft after the user takes over
 
-Reviewed: 57c3202fe51987fe
+Reviewed: ecf59648bd6f276d
 Sources: `agent/src/desk.rs`, `agent/tests/whole.rs`, `engine/src/outbox.rs`, `engine/src/store.rs`, `mac/src/agents.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ The same Message-ID can survive a user edit. Treating it as continuing permissio
 
 ## Correction
 
-[Desk::change](../../../agent/src/desk.rs#L740-L764) checks a closed draft against its recorded outbox revision. The mail worker verifies account, marker, revision and unscheduled status inside the write transaction. A human edit transfers control to the person, even if the text stays the same. The assistant can read only its own unchanged drafts.
+[Desk::change](../../../agent/src/desk.rs#L768-L792) checks a closed draft against its recorded outbox revision. The mail worker verifies account, marker, revision and unscheduled status inside the write transaction. A human edit transfers control to the person, even if the text stays the same. The assistant can read only its own unchanged drafts.
 
 ## Verification
 

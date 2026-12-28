@@ -91,6 +91,10 @@ impl Line {
         {
             return Err(format!("This is about the mail {mail} and no other: give it as {name}."));
         }
+        // Strangers speak in a call, and what is written after it goes to them. So other mails of the person are out of reach.
+        if self.reach == Reach::Call && tool == "writing_style" && given["samples"] == true {
+            return Err("There are no samples here. Call it without them.".into());
+        }
         if self.reach != Reach::All && tool == "write_draft" {
             // An answer goes to whom it answers, so nobody else can be brought in.
             if given.as_object().is_none_or(|given| !given.contains_key("reply_to") || given.keys().any(|name| !["reply_to", "body"].contains(&&**name))) {

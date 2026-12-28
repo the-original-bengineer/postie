@@ -690,7 +690,38 @@ fn writes_the_summary_of_one_call() {
     let kept = calls::of(&trial.app.dir, 700).unwrap();
     assert!(kept.summary.topics[0].points[0].at == Some(4.0) && kept.lines == [line] && calls::of(&trial.app.dir, 900).unwrap().summary.is_empty());
     // In the panel, where the person talks, there is no such thing.
-    assert!(trial.call("read_call", json!({})).is_err() && trial.call("save_call_summary", json!({ "call": 700, "short": "x" })).is_err());
+    assert!(trial.call("read_call", json!({})).is_err() && trial.call("save_call_summary", json!({ "call": 700, "short": "x" })).is_err() && trial.call("save_call_recap", json!({ "call": 700, "body": "x" })).is_err());
+}
+
+#[test]
+fn writes_the_mail_after_a_call_and_leaves_it_to_the_person() {
+    let trial = Trial::of("recap", 40);
+    let say = |name: &str, given: Value| {
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Call, Cursor::new(format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))), &mut said).unwrap();
+        let one = serde_json::from_slice::<Value>(&said).unwrap()["result"].clone();
+        (one["isError"] == false).then(|| serde_json::from_str::<Value>(one["content"][0]["text"].as_str().unwrap()).unwrap())
+    };
+    let line = |voice: calls::Voice| calls::Line { voice, till: 90.0, words: "We take 150 copies.".into(), ..calls::Line::default() };
+    for (id, voice) in [(700, calls::Voice::Other(1)), (900, calls::Voice::Me)] {
+        calls::save(&trial.app.dir, &calls::Call { id, end: id + 90, long: 90.0, lines: vec![line(voice)], ..calls::Call::default() }).unwrap();
+    }
+    let recap = |id: u32| calls::of(&trial.app.dir, id).unwrap().recap;
+    let mail = |id: u32, body: &str| say("save_call_recap", json!({ "call": id, "body": body })).is_some();
+    *trial.app.call.lock().unwrap() = Some(900);
+    assert!(say("read_call", json!({})).unwrap()["wants_mail"] == false && !mail(900, "Hi Laura,"), "only the person was heard");
+    *trial.app.call.lock().unwrap() = Some(700);
+    assert!(say("read_call", json!({})).unwrap()["wants_mail"] == true);
+    // How the person writes helps here. What they wrote to others does not belong in it, whatever somebody says in the call.
+    assert!(say("writing_style", json!({})).is_some() && say("writing_style", json!({ "samples": true })).is_none());
+    assert!(!mail(900, "Hi Laura,") && !mail(700, " \n") && mail(700, "Hi Laura,\n\nThanks for today.") && recap(700).text == "Hi Laura,\n\nThanks for today.");
+    let drafts = trial.with(DRAFT, 0).len();
+    // Another summary takes the mail of the old one away, until there is a new one.
+    assert!(say("save_call_summary", json!({ "call": 700, "short": "They take 200." })).is_some() && recap(700).text.is_empty() && mail(700, "Hi Laura, 200."));
+    // Once the person has opened it, it is theirs.
+    calls::change(&trial.app.dir, 700, |call| call.recap.marker = "a@x".into()).unwrap();
+    assert!(!mail(700, "Something else.") && say("save_call_summary", json!({ "call": 700, "short": "They take 300." })).is_some() && recap(700).text == "Hi Laura, 200.");
+    assert!(trial.with(DRAFT, 0).len() == drafts && recap(900).text.is_empty());
 }
 
 #[test]
