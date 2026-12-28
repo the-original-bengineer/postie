@@ -48,9 +48,9 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `c85ae9e0d9b1`
 - [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `fd821dfa73c3`
 - [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `01b65dbfe072`
-- [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `83a3be76695c`
+- [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `1b40540fd618`
 - [docs/map/objects/mail.md](../../../docs/map/objects/mail.md) `a222b41b0f2b`
-- [docs/map/objects/window.md](../../../docs/map/objects/window.md) `52f0147f7f9d`
+- [docs/map/objects/window.md](../../../docs/map/objects/window.md) `1735ccf426a2`
 - [docs/map/processes/CONTEXT.md](../../../docs/map/processes/CONTEXT.md) `46c1a7e5f600`
 - [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `1c434cb55c2d`
 - [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `b209514ba553`
@@ -60,7 +60,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 
 - [.gitattributes](../../../.gitattributes) `8189bc01eeb7`
 - [.gitignore](../../../.gitignore) `fc1b07f98cc6`
-- [AGENT.md](../../../AGENT.md) `07ef23d1b4b8`
+- [AGENT.md](../../../AGENT.md) `e19f919c9c98`
 - [AGENTS.md](../../../AGENTS.md) `5795d7471e27`
 - [CLAUDE.md](../../../CLAUDE.md) `336cc4fbf19b`
 - [CODE_OF_CONDUCT.md](../../../CODE_OF_CONDUCT.md) `c967f5a62201`
@@ -71,7 +71,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [GEMINI.md](../../../GEMINI.md) `42fbbc9d55ee`
 - [LICENSE](../../../LICENSE) `3972dc9744f6`
 - [NOTICE](../../../NOTICE) `765b210cedbd`
-- [README.md](../../../README.md) `b5fd9efa3906`
+- [README.md](../../../README.md) `4827d412fc8d`
 - [SECURITY.md](../../../SECURITY.md) `cdd15bc9440e`
 
 ## Repository tooling
@@ -86,6 +86,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [_tools/postie.py](../../../_tools/postie.py) `69f6cd5d40d6`
 - [_tools/repository.py](../../../_tools/repository.py) `64bcf4f0b90c`
 - [_tools/system_map.py](../../../_tools/system_map.py) `163b587cf6e0`
+- [_tools/tests/test_renew.py](../../../_tools/tests/test_renew.py) `1af9cd67e380`
 - [_tools/tests/test_workflow.py](../../../_tools/tests/test_workflow.py) `781555ecbe82`
 - [postie](../../../postie) `89cf19a03543`
 
@@ -216,7 +217,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [engine/src/store.rs](../../../engine/src/store.rs) `5495249b9f27` · Account, Head, New, Sender, Sheet, Store, add(), bytes(), fill(), numbers(), pack(), stays(), stop_after()
 - [engine/src/sync.rs](../../../engine/src/sync.rs) `22abea8c78a3` · Call, Method, News, Reply, Sync, fetch(), gone()
 - [engine/src/text.rs](../../../engine/src/text.rs) `ea68074dbdc8` · from_html()
-- [engine/src/update.rs](../../../engine/src/update.rs) `14d9ec8445e9` · Offer, is_it(), is_newer(), offer()
+- [engine/src/update.rs](../../../engine/src/update.rs) `c8a138c98978` · Offer, is_it(), is_newer(), offer(), renewed()
 - [engine/src/when.rs](../../../engine/src/when.rs) `7f52e9753f31` · at(), by_clock(), choices(), in_full(), in_list(), in_mail(), leaf(), midnight(), minute(), month(), now(), offset(), on_which_day(), span(), waits(), weekday(), write_as(), zone()
 - [engine/src/words.rs](../../../engine/src/words.rs) `aa0e45139c8a` · Words, marked(), seek(), split()
 - [engine/src/worker.rs](../../../engine/src/worker.rs) `9c8ea8ac95fb` · Around, Assistant, Doing, Done, Event, GiveBytes, GiveMail, Keys, Paper, Receipt, Request, Tell, Worker, fits(), why()
@@ -273,7 +274,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/list/card.rs](../../../mac/src/list/card.rs) `cd43eed0023c` · ring()
 - [mac/src/login.rs](../../../mac/src/login.rs) `25bab339a56b` · State, open_system_settings(), set(), started(), state()
 - [mac/src/mails.rs](../../../mac/src/mails.rs) `55ef05c9bdf0` · Answer, Ask, Found, Last, Leaving, Letter, Mails, Meeting, Missing, Opened, Place, Tags, Talk, Told, Unread, Warning, is_damaged(), sizes(), unlock()
-- [mac/src/main.rs](../../../mac/src/main.rs) `12e6cb1b0a06` · Root, Window, add_account(), ask(), clean(), dress(), ending(), faced(), follows_up(), forward(), ground(), has_accounts(), in_sight(), is_at_rest(), is_covered(), is_default(), is_gmail(), is_looked_at(), is_lost(), is_offline(), later(), library(), make_default(), menu(), name_update(), offer(), option(), pane(), prompt(), prompt_with(), read_all(), recall(), redraw(), relist(), restart(), root(), seek(), service(), settle(), settle_soon(), sign_in_to(), take_answers(), unreadable(), with_front_window(), with_mails(), with_window()
+- [mac/src/main.rs](../../../mac/src/main.rs) `19611519877c` · Root, Window, add_account(), ask(), clean(), dress(), ending(), faced(), follows_up(), forward(), ground(), has_accounts(), in_sight(), is_at_rest(), is_covered(), is_default(), is_gmail(), is_looked_at(), is_lost(), is_offline(), later(), library(), make_default(), menu(), name_update(), offer(), option(), pane(), prompt(), prompt_with(), read_all(), recall(), redraw(), relist(), restart(), root(), seek(), service(), settle(), settle_soon(), sign_in_to(), take_answers(), unreadable(), with_front_window(), with_mails(), with_window()
 - [mac/src/marks.rs](../../../mac/src/marks.rs) `0fde46b724ee` · About, Is, State, all()
 - [mac/src/mates.rs](../../../mac/src/mates.rs) `2988873c0429` · Mates, State, arrived(), close(), dress(), faced(), open(), renew(), told()
 - [mac/src/measure.rs](../../../mac/src/measure.rs) `41b80b47602a` · lap(), listed(), log(), mark(), on(), painted(), part(), proof(), shoot(), shoot_all(), start()
@@ -295,7 +296,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/place.rs](../../../mac/src/place.rs) `c038d4e43de7` · clean(), clean_next(), hold(), mend(), move_in(), room(), stumbled()
 - [mac/src/plan.rs](../../../mac/src/plan.rs) `c662e8971c83` · begin(), begin_at(), blank(), housed(), invite(), is_it(), of_mails(), on_day(), open(), open_again(), propose(), refreshed(), shut(), type_in()
 - [mac/src/planner.rs](../../../mac/src/planner.rs) `a24c693dcad3` · accounts(), ask(), book(), busy(), connect(), disconnect(), end(), everyone(), free(), is_busy(), is_connected(), is_fixed(), join(), mailed(), name(), named(), note(), others(), people(), pretend(), review_queue(), save(), shift(), staff(), start(), unanswered(), undo(), zone()
-- [mac/src/prefs.rs](../../../mac/src/prefs.rs) `a2dfa758394d` · Tab, choose(), closed(), faced(), found(), is_it(), last(), left(), model_comes(), new_rule(), open(), pictured(), press_on_page(), renew(), seen_pictures(), updated()
+- [mac/src/prefs.rs](../../../mac/src/prefs.rs) `aee117edbee4` · Tab, choose(), closed(), faced(), found(), is_it(), last(), left(), model_comes(), new_rule(), open(), pictured(), press_on_page(), renew(), seen_pictures(), updated()
 - [mac/src/preview.rs](../../../mac/src/preview.rs) `b193e146f85d` · Changed, Code, Preview, State
 - [mac/src/print.rs](../../../mac/src/print.rs) `26810f0f014b` · State, paper(), pdf()
 - [mac/src/quick.rs](../../../mac/src/quick.rs) `c49947d11e63` · dropped(), event(), hour()
@@ -325,7 +326,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/tour/album.rs](../../../mac/src/tour/album.rs) `a6ff6859494a` · steps()
 - [mac/src/tour/postie.rs](../../../mac/src/tour/postie.rs) `86b994192066` · steps()
 - [mac/src/tray.rs](../../../mac/src/tray.rs) `66f264521844` · count(), renew()
-- [mac/src/update.rs](../../../mac/src/update.rs) `b8a98710f8d3` · State, after(), along(), bundle(), check(), get(), install(), is_deciding(), is_elsewhere(), is_signed(), menu_name(), obstacle(), opened(), opening(), restart(), say_comes(), say_here(), say_ready(), state(), swap(), watch()
+- [mac/src/update.rs](../../../mac/src/update.rs) `52ec79dd11d9` · State, after(), along(), bundle(), check(), get(), install(), is_built_here(), is_deciding(), is_elsewhere(), is_signed(), log_of_build(), menu_name(), news(), obstacle(), opened(), opening(), own_version(), restart(), say_comes(), say_here(), say_ready(), state(), swap(), watch()
 - [mac/src/visit.rs](../../../mac/src/visit.rs) `7fc93d727642` · start()
 - [mac/src/weather.rs](../../../mac/src/weather.rs) `8c906143c34f` · city(), icon(), look(), now(), pretend(), renew(), tint(), typed()
 - [mac/src/web.rs](../../../mac/src/web.rs) `c32676af71b5` · Web
@@ -366,7 +367,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 
 ## tools
 
-- [tools/CONTEXT.md](../../../tools/CONTEXT.md) `ab5401741a68`
+- [tools/CONTEXT.md](../../../tools/CONTEXT.md) `f6ab576d1c09`
 - [tools/mac/build.sh](../../../tools/mac/build.sh) `0fd2087771ec`
 - [tools/mac/demo.sh](../../../tools/mac/demo.sh) `222c91047d60`
 - [tools/mac/disk/draw.sh](../../../tools/mac/disk/draw.sh) `7dc158eaf1e0`
@@ -375,7 +376,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [tools/mac/icon.py](../../../tools/mac/icon.py) `937e825ab5de`
 - [tools/mac/install.sh](../../../tools/mac/install.sh) `0f9d36255888`
 - [tools/mac/licences.py](../../../tools/mac/licences.py) `21d81ecb795a`
-- [tools/mac/local.sh](../../../tools/mac/local.sh) `75f947808922`
+- [tools/mac/local.sh](../../../tools/mac/local.sh) `428a7c6ba460`
 - [tools/mac/look.sh](../../../tools/mac/look.sh) `e2e8af621392`
 - [tools/mac/measure.sh](../../../tools/mac/measure.sh) `a901689ca714`
 - [tools/mac/memory.sh](../../../tools/mac/memory.sh) `89c8acbde401`
@@ -383,6 +384,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [tools/mac/own-icon.py](../../../tools/mac/own-icon.py) `8ffe3bbf5954`
 - [tools/mac/pages.sh](../../../tools/mac/pages.sh) `f624afff4184`
 - [tools/mac/release.sh](../../../tools/mac/release.sh) `5cd25365f049`
+- [tools/mac/renew.sh](../../../tools/mac/renew.sh) `1a09b1c16a50`
 - [tools/mac/stubs.py](../../../tools/mac/stubs.py) `153b9388d54d`
 - [tools/mac/tour.sh](../../../tools/mac/tour.sh) `dff87835e70a`
 - [tools/mac/update.sh](../../../tools/mac/update.sh) `68966140e1d0`
