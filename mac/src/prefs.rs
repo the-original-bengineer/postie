@@ -76,7 +76,7 @@ impl Tab {
     /// The heading over the page in the sidebar.
     fn group(self) -> &'static str {
         match self {
-            Tab::General | Tab::Accounts | Tab::Appearance | Tab::Notifications | Tab::Shortcuts => "Mailwoot",
+            Tab::General | Tab::Accounts | Tab::Appearance | Tab::Notifications | Tab::Shortcuts => "Postie",
             Tab::Labels | Tab::Actions | Tab::Rules | Tab::Blocked | Tab::Signatures | Tab::Templates | Tab::Times => "Mail",
             Tab::Brief | Tab::Calendar | Tab::Calls | Tab::Agents => "Your Day",
         }

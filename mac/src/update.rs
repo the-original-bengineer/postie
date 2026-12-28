@@ -224,7 +224,7 @@ pub fn obstacle() -> Option<&'static str> {
         if is_elsewhere(&app) {
             return Some("Move Mailwoot to the Applications folder. From there it can keep itself up to date.");
         }
-        (!app.parent().is_some_and(may_change)).then_some("Mailwoot may not change the folder that it is in. New versions are at mailwoot.com.")
+        (!app.parent().is_some_and(may_change)).then_some("Mailwoot may not change the folder that it is in, so it cannot keep itself up to date.")
     })
 }
 

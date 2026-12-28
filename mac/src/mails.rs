@@ -459,7 +459,7 @@ impl Mails {
     /// What to send to the administrator of a company or a school, so that everybody there may use this app.
     pub fn request(&self) -> Option<String> {
         Some(format!(
-            "Please approve Mailwoot for our organization. It is a mail app for the Mac (https://mailwoot.com), and Microsoft lets only an administrator approve it.\n\n\
+            "Please approve Mailwoot for our organization. It is a mail app for the Mac (https://github.com/the-original-bengineer/postie), and Microsoft lets only an administrator approve it.\n\n\
              Sign in here with an administrator account and accept:\n{}\n\n\
              Mailwoot asks to read and send the mail of the person who signs in. Each person still signs in and opens only the mail that this person may open anyway. \
              After you accept, the browser goes to \"localhost\" and may say that it cannot open the page. The approval is saved by then.\n",
