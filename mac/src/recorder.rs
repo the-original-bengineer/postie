@@ -170,6 +170,11 @@ pub fn is_busy() -> bool {
     NOW.with_borrow(|all| all.iter().any(|now| now.stage != Stage::Done)) || !READS.with_borrow(Vec::is_empty) || SUMS.with_borrow(|(now, _)| now.is_some())
 }
 
+/// The app in which the person has a call now.
+pub fn app() -> Option<&'static str> {
+    USED.with_borrow(|used| used.iter().find(|one| one.hears).map(|one| one.app))
+}
+
 pub fn asks() -> Option<&'static str> {
     ASKS.get()
 }
@@ -429,6 +434,7 @@ pub fn end() {
         return;
     }
     hover::note();
+    with(|now| now.call.id).inspect(|id| crate::tray::ended(*id));
     WATCH.with_borrow_mut(Watch::ended);
     NOW.with_borrow_mut(|all| if let Some(now) = all.last_mut() {
         now.stage = Stage::Reads;

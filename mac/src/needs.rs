@@ -6,14 +6,16 @@ use std::collections::{HashMap, HashSet};
 
 use agent::begun::{self, Begun};
 use agent::free::Calendar;
+use agent::menu::Waits;
 use agent::needs::{self, Wants};
 use agent::rest::Rest;
-use agent::slots;
+use agent::slots::{self, Pace};
 use agent::style::own_words;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use engine::changes::Action;
 use engine::firms::{self, Firm};
 use engine::index::Row;
+use engine::place::Folder;
 use engine::worker::Event;
 use engine::{ready, when};
 use objc2::rc::Retained;
@@ -134,8 +136,35 @@ pub fn want() {
         });
         if is_new {
             stead::renew();
+            crate::tray::renew();
         }
     })));
+}
+
+/// Who needs an answer today, the most urgent first, and how many wait in all.
+pub fn waits(now: u32) -> (Vec<Waits>, usize) {
+    STATE.with_borrow(|state| {
+        let is_here = |mail: u32| !state.gone.contains(&mail);
+        let today = state.items.iter().filter(|one| is_here(one.told.mail) && one.job().pace(now) == Pace::Today).map(|one| Waits { mail: one.told.mail, name: one.told.name.clone(), wants: one.told.words.clone() });
+        (today.collect(), state.live.iter().filter(|row| is_here(row.mail)).count())
+    })
+}
+
+/// Opens the page, and one who waits on it.
+pub fn come_to(mail: Option<u32>) {
+    crate::bring();
+    brief::close();
+    with_window(|w| {
+        if w.place().folder != Folder::Needs || !w.header.typed().trim().is_empty() {
+            w.places.choose(mails::Place { account: None, folder: Folder::Needs });
+        }
+        w.reader.close(None);
+    });
+    STATE.with_borrow_mut(|state| state.looks = false);
+    stead::renew();
+    if mail.is_some_and(|mail| item(mail).is_some()) {
+        unfold_mail(mail);
+    }
 }
 
 /// Somebody has written again while the person answers. What they have begun is for the new mail now.
@@ -714,6 +743,7 @@ fn advance(mail: u32) {
     let next = all.iter().position(|one| *one == mail).and_then(|n| all.get(n + 1).or_else(|| all.get(n.checked_sub(1)?))).copied();
     let was_open = of.opened.is_some_and(|opened| opened.mail == mail);
     STATE.with_borrow_mut(|state| _ = state.gone.insert(mail));
+    crate::tray::renew();
     if was_open { unfold_mail(next) } else { stead::glide() }
     want();
 }
