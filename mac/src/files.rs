@@ -567,7 +567,7 @@ pub fn downloads() -> PathBuf {
 }
 
 /// "Offer.pdf", or "Offer 2.pdf" when there is one already.
-fn free(folder: &Path, name: &str) -> PathBuf {
+pub fn free(folder: &Path, name: &str) -> PathBuf {
     let (stem, end) = name.rsplit_once('.').map_or((name, String::new()), |(stem, end)| (stem, format!(".{end}")));
     (1..).map(|n| folder.join(if n == 1 { name.to_string() } else { format!("{stem} {n}{end}") })).find(|path| !path.exists()).expect("some number is free")
 }
@@ -650,7 +650,7 @@ fn reveal(paths: &[PathBuf]) {
     NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&all));
 }
 
-fn saved(paths: Vec<PathBuf>) {
+pub fn saved(paths: Vec<PathBuf>) {
     let words = if let [path] = &paths[..] { format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()) } else { format!("Saved {} files", paths.len()) };
     let show = move || reveal(&paths);
     if settings::with(|settings| settings.open_folder_after_download) {

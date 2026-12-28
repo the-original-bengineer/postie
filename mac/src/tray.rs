@@ -9,7 +9,7 @@ use objc2_app_kit::{NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableSta
 use objc2_foundation::NSString;
 
 use crate::keys::{KEYS, What};
-use crate::{header, settings, with_mails};
+use crate::{header, hover, recorder, settings, with_mails};
 
 thread_local! {
     /// Never let go of when the program ends. Its window would close then, and tell parts of the app that are gone already.
@@ -31,7 +31,9 @@ pub fn renew() {
     let (shows, counts) = settings::with(|settings| (settings.menu_bar_icon, settings.menu_bar_count));
     let mut names = vec![];
     with_mails(|mails| names.extend(mails.accounts.borrow().iter().map(|own| own.name.clone())));
-    if !shows || names.is_empty() {
+    // While a call is recorded the icon is there in any case. Without it nobody could bring the bar back.
+    let records = recorder::is_on();
+    if !(shows || records) || names.is_empty() {
         if let Some(icon) = ICON.with_borrow_mut(|icon| icon.take()) {
             NSStatusBar::systemStatusBar().removeStatusItem(&icon);
         }
@@ -41,7 +43,7 @@ pub fn renew() {
     let icon = ICON.with_borrow_mut(|icon| icon.get_or_insert_with(|| NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength)).clone());
     let unread = UNREAD.get();
     if let Some(button) = icon.button(mtm) {
-        let (name, about) = if unread > 0 { ("envelope.badge", format!("Mailwoot, {unread} unread")) } else { ("envelope", "Mailwoot, no unread mail".into()) };
+        let (name, about) = if records { ("record.circle.fill", "Mailwoot records a call".into()) } else if unread > 0 { ("envelope.badge", format!("Mailwoot, {unread} unread")) } else { ("envelope", "Mailwoot, no unread mail".into()) };
         button.setImage(header::symbol(name, &about).as_deref());
         let number = match unread {
             1..100 if counts => format!(" {unread}"),
@@ -57,6 +59,12 @@ pub fn renew() {
         item.setTag(tag as isize);
         menu.addItem(&item);
     };
+    if records {
+        add(if hover::is_away() { "Show the Recording Bar" } else { "Hide the Recording Bar" }, sel!(showCallBar:), 0);
+        add(if recorder::with(|now| now.stage) == Some(recorder::Stage::Rests) { "Go On Recording" } else { "Pause Recording" }, sel!(restCall:), 0);
+        add("Stop Recording", sel!(recordCall:), 0);
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+    }
     add("All Inboxes", sel!(goToAccount:), 0);
     names.iter().enumerate().for_each(|(n, name)| add(name, sel!(goToAccount:), n + 1));
     menu.addItem(&NSMenuItem::separatorItem(mtm));

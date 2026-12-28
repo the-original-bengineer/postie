@@ -8,6 +8,7 @@ mod brief;
 mod bulk;
 mod button;
 mod capsule;
+mod calls;
 mod card;
 mod chase;
 mod claude;
@@ -32,6 +33,7 @@ mod forms;
 mod glass;
 mod header;
 mod holds;
+mod hover;
 mod icons;
 mod import;
 mod inside;
@@ -71,12 +73,14 @@ mod quiet;
 mod scenes;
 mod web;
 mod reader;
+mod recorder;
 mod settings;
 mod shelf;
 mod side;
 mod sidebar;
 mod sky;
 mod spark;
+mod sound;
 mod source;
 mod stack;
 mod start;
@@ -254,6 +258,7 @@ impl Window {
             Folder::Needs => nothing(|i| &i.needs, "Nothing Needs You", "Conversations from the last 30 days that wait for your answer are listed here. They stay in your Inbox as well."),
             Folder::Waits => nothing(|i| &i.waits, "Nothing to Follow Up", "When you ask somebody something and hear nothing for three days, the conversation is listed here. Archive takes it off this list."),
             Folder::Files => nothing(|i| &i.papers, "No Files Yet", "Contracts, decks, PDFs and other documents that come with your mail are listed here."),
+            Folder::Calls => nothing(|i| &i.calls, "No Mail with a Call", "When a call was with somebody who writes to you, their conversation is listed here."),
             Folder::Clients => nothing(|i| &i.clients, "No Clients Yet", "Companies that you write to and that write back are listed here by themselves."),
             Folder::Calendar => nothing(|i| &i.today, "Your Calendar", ""),
             Folder::Label(_) => nothing(|i| &i.email, "No Mail with This Label", "Drag a message onto the label, or choose Labels in its menu."),
@@ -1197,6 +1202,7 @@ define_class!(
             // Windows close while the program goes away, and whatever hears of that would ask for things that are gone.
             // SAFETY: the delegate watches from its first moment on.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(self) };
+            recorder::leave();
             claude::end();
             planner::end();
             drafts::leave();
@@ -1377,6 +1383,22 @@ define_class!(
         #[unsafe(method(readAll:))]
         fn read_all(&self, _sender: Option<&NSObject>) {
             with_window(|w| if w.window.isVisible() { read_all(w.place()) });
+        }
+
+        /// Records what is said now, or ends that.
+        #[unsafe(method(recordCall:))]
+        fn record_call(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            if recorder::is_on() { recorder::end() } else { recorder::begin() }
+        }
+
+        #[unsafe(method(restCall:))]
+        fn rest_call(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            recorder::rest();
+        }
+
+        #[unsafe(method(showCallBar:))]
+        fn show_call_bar(&self, _sender: Option<&objc2::runtime::AnyObject>) {
+            hover::hide(!hover::is_away());
         }
 
         #[unsafe(method(showWeek:))]
@@ -2035,7 +2057,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Do("Your Week", sel!(showWeek:), "", none), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Do("Your Week", sel!(showWeek:), "", none), Do("Record a Call", sel!(recordCall:), "", none), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Calls", What::Go(Folder::Calls)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
@@ -2084,6 +2106,7 @@ pub fn menu() {
                             What::Go(Folder::Waits) => "hourglass",
                             What::Go(Folder::Clients) => "building.2",
                             What::Go(Folder::Files) => "doc.on.doc",
+                            What::Go(Folder::Calls) => "waveform",
                             What::Go(Folder::Calendar) => "calendar",
                             What::Event => "calendar.badge.plus",
                             What::Invite => "person.badge.plus",
@@ -2273,7 +2296,12 @@ fn main() {
     emblem::show();
     agents::settle();
     claude::mornings();
+    later(1_500, calls::want);
     later(3_000, planner::start);
+    // A trial has no calls, and never listens to this Mac.
+    if !net::is_trial() {
+        later(4_000, recorder::start);
+    }
     dress();
     measure::mark("colours");
     if quiet::on() {

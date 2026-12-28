@@ -1,5 +1,6 @@
 out/
 target/
 __pycache__/
+.build/
 # Where this machine puts its builds.
 /.cargo/

@@ -24,6 +24,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
 | See when you are free, once you allow it, and when guests are | See what is in your calendar, but for one meeting at a time while it [prepares that](#your-brief), once you allow it |
+| Write up a call that you recorded, if the app asks it to | Hear the sound of a call, or read calls at any other time |
 | Fill in an invite and open it for you | Send an invite, or put something into your calendar |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
@@ -86,6 +87,7 @@ Choose one, and the page shows:
 - **What you agreed**: prices, dates and scope, the newest first, each with the mail that settles it. See below.
 - **Meetings**: the next three and the last one, from the calendars that you see here.
 - **People**: who is there, the closest first. A click starts a mail to them.
+- **Calls**: the ones that you [recorded](#calls) with them.
 - **Files**: what went back and forth lately, without pictures from signatures. All of it is on the page [Files](#files).
 
 **What you agreed.** Press **Find What You Agreed**, and Claude goes through your mail with this one client and notes the prices, dates and scope that both of you settled, not what was only offered or asked. Nothing is read before you press it, and then that mail goes to Anthropic. It takes a few minutes, and **Stop** ends it. A press on an entry opens the mail that says so, and the cross takes one off the list, where it stays off. **Look Again** reads only mail that is newer. Files that say in their name that they are signed stand there as well, without an agent. Claude can be wrong, so look at the mail before you rely on an entry. The list is in `agreed.json` in the folder with the mail.
@@ -93,6 +95,27 @@ Choose one, and the page shows:
 **Gone quiet.** The app learns how often each client writes, on your Mac and without an agent. When somebody is silent for much longer than they usually are, the brief says so, such as *Nothing from them in 3 weeks. You normally talk weekly.*, and so does their page. **Write** opens a mail to them, and **Not now** keeps it quiet for a month. It says nothing about a client with whom you had a meeting in the last days or have one soon, about one who writes too seldom to be missed, and it does not count the days around New Year.
 
 The list beside it has all of your mail with them, and `with:chenandmoss.example` in the search finds the same anywhere. The star keeps a client at the top, and **This Is Not a Client** takes a company off, and **Rename** gives it the name that you use. **Ask Claude** opens the panel and asks where things stand; only then Claude reads your mail with them.
+
+## Calls
+
+`G` then `V`, or **Calls** in the sidebar. Postie records your calls, turns them into words on your Mac and writes them up. Nobody joins the call, and it stays in the browser or the app where it is. Postie does not tell the others that you record, so ask them yourself.
+
+**It starts by itself** when a meeting in your calendar is on and an app such as Chrome, Safari, Zoom, Teams, Slack or FaceTime uses the microphone. About any other call it asks first. **Settings, General, Calls** changes that to asking each time or to never, and **Record a Call** in the menu View and in the menu bar starts one by hand.
+
+**While you talk** two small windows float over the call. The bar shows that it records, with pause, stop and a bin. The notes have room for your own words and show what is being said. Both can be hidden, and the recording goes on. The menu bar shows that it does and brings the bar back.
+
+**When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what was decided, who does what until when, and what else is worth knowing. That is whichever of the two your panel uses, and only if you have turned agents on. Without it you still have the transcript.
+
+**Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart, and you choose once from the guest list whose each one is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
+
+**Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). You can change the client and the mail on the page of the call.
+
+**Share It** makes a mail, a PDF or a text file, or copies it, with the summary, the transcript or both. A mail opens for you to send. Your own notes are not in it.
+
+- The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
+- The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI. That helper sees this one call, and no mail and no calendar.
+- The first call fetches the speech model, about 630 MB, from huggingface.co. Until it is there the call is recorded, and the words follow.
+- macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, allow it in System Settings, Privacy & Security, **Screen & System Audio Recording**. After a new build macOS may ask again.
 
 ## Files
 
@@ -225,7 +248,9 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    The icon in the Dock is light on a light Mac and dark on a dark one while the app runs. **Settings, Appearance, App Icon** keeps it at one of them. While the app is closed macOS shows the one that fitted when you built it.
 
-   macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain and the calendars.
+   The part that turns [calls](#calls) into words is built with Swift 6 from Apple's command line tools, and fetches a package from GitHub for it. If that does not work, the script says so, and calls are only recorded as sound.
+
+   macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain, the calendars, the microphone and the sound of other apps.
 
 2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the **Gmail API** and the **Google Calendar API**, and the **People API** if you want to pick from everyone at your company. Then make an OAuth client of the type **Desktop app** under Google Auth platform, Clients. Press **Download JSON** when it is made, and put the file at
 

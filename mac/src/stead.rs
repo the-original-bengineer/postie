@@ -1,5 +1,5 @@
-//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), what can leave Needs You (`clear`) the page of a client (`client`) or all files (`papers`). The last
-//! three are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width.
+//! What stands in the place of the open mail while no mail is open: the subscriptions (`subs`), what can leave Needs You (`clear`) the page of a client (`client`), all files (`papers`) or the calls (`calls`). The last
+//! four are pages of `forms` that scroll. They are laid out again whenever there is something new or the pane has another width.
 use std::cell::{Cell, OnceCell, RefCell};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -11,13 +11,14 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::draw::{Pen, themed};
 use crate::forms::Page;
-use crate::{Window, clear, client, panes, papers, subs, with_window};
+use crate::{Window, calls, clear, client, panes, papers, subs, with_window};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum What {
     Clear,
     Client,
     Files,
+    Calls,
 }
 
 #[derive(Default)]
@@ -96,6 +97,7 @@ fn wanted(w: &Window) -> Option<What> {
         Folder::Needs => (w.header.typed().trim().is_empty() && (!over || ASKED.get()) && clear::has_words()).then_some(What::Clear),
         Folder::Clients => client::is_wanted().then_some(What::Client),
         Folder::Files => papers::is_wanted().then_some(What::Files),
+        Folder::Calls => calls::is_wanted().then_some(What::Calls),
         _ => None,
     }
 }
@@ -126,6 +128,7 @@ pub fn settle() {
             Folder::Needs => clear::want(),
             Folder::Clients => client::want(),
             Folder::Files => papers::want(),
+            Folder::Calls => calls::want(),
             _ => {}
         }
         now = Some((wanted(w), w.reader.scroll.clone()));
@@ -134,7 +137,7 @@ pub fn settle() {
     if NOW.with_borrow(|now| now.as_ref().map(|now| now.0)) == what {
         let mut typed = None;
         with_window(|w| typed = Some(w.header.typed()));
-        if what == Some(What::Client) && OF.with_borrow(|of| *of != client::chosen()) || what == Some(What::Files) && OF.with_borrow(|of| *of != typed) {
+        if what == Some(What::Client) && OF.with_borrow(|of| *of != client::chosen()) || matches!(what, Some(What::Files | What::Calls)) && OF.with_borrow(|of| *of != typed) {
             lay();
             NOW.with_borrow(Clone::clone).and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())).inspect(|page| _ = page.scrollPoint(NSPoint::new(0.0, 0.0)));
         }
@@ -166,6 +169,9 @@ fn lay() {
     let Some((scroll, page)) = stead.ivars().scroll.get() else { return };
     let (wide, at) = (panes::seen(scroll).width, page.visibleRect().origin.y);
     stead.ivars().wide.set(wide);
+    if what == What::Calls {
+        calls::before();
+    }
     page.clear();
     page.setFrameSize(NSSize::new(wide, 10.0));
     match what {
@@ -177,6 +183,10 @@ fn lay() {
         What::Files => {
             with_window(|w| OF.set(Some(w.header.typed())));
             papers::fill(page);
+        }
+        What::Calls => {
+            with_window(|w| OF.set(Some(w.header.typed())));
+            calls::fill(page);
         }
     }
     page.scrollPoint(NSPoint::new(0.0, at));
@@ -198,6 +208,21 @@ pub fn glide() {
         let page = NOW.with_borrow(|now| now.as_ref().and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())));
         page.inspect(|page| page.glide(lay));
     });
+}
+
+/// The page, if there is one.
+fn page() -> Option<Retained<Page>> {
+    NOW.with_borrow(|now| now.as_ref().and_then(|(_, stead)| stead.ivars().scroll.get().map(|(_, page)| page.clone())))
+}
+
+/// Something on the page shows another moment, and nothing else is different.
+pub fn redraw() {
+    page().inspect(|page| page.setNeedsDisplay(true));
+}
+
+/// Scrolls the page to so far from its top.
+pub fn scroll(y: f64) {
+    page().inspect(|page| _ = page.scrollPoint(NSPoint::new(0.0, y)));
 }
 
 /// The page here, if it is this one.

@@ -215,6 +215,12 @@ pub struct Settings {
     pub prepares_meetings: bool,
     /// A small card with what is to be settled floats over a meeting.
     pub meeting_card: bool,
+    /// When a call begins: `alone` records by itself, `asks` asks first, `never` does nothing.
+    pub records_calls: String,
+    /// The sound of a call stays for 30 days. Without it only the words are kept.
+    pub keeps_sound: bool,
+    /// The panel for notes comes with the bar of a call.
+    pub call_notes: bool,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -330,6 +336,9 @@ impl Default for Settings {
             city_found: Default::default(),
             prepares_meetings: false,
             meeting_card: true,
+            records_calls: "alone".into(),
+            keeps_sound: true,
+            call_notes: true,
             theme: "light".into(),
             icon: "auto".into(),
             adaptive_color: true,

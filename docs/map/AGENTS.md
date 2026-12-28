@@ -7,6 +7,7 @@ Open the matching row, then follow a source link. [Impact by change](effects/CON
 | Where do messages live and how do they reach a list? | [Mail and index](objects/mail.md) | [Sync to screen](processes/mail-sync.md) |
 | What can Claude read or change? | [Assistant access](objects/assistant.md) | [MCP call](processes/assistant-call.md) |
 | How do proposals become calendar events? | [Calendar](objects/calendar.md) | [Invitation](processes/invitation.md) |
+| How does a call become a transcript and a summary? | [Recorded calls](objects/calls.md) | [Assistant access](objects/assistant.md) |
 | Who updates the native window? | [Mac window](objects/window.md) | [AppKit checks](../../mac/CONTEXT.md) |
 | Which test uses a real engine or a fake service? | [Fixtures](objects/fixtures.md) | [Test selection](../../tools/CONTEXT.md) |
 | Which changes must survive an upstream merge? | [Fork identity](objects/fork.md) | [Upstream updates](../../tools/CONTEXT.md#upstream-updates) |

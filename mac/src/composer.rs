@@ -2196,6 +2196,11 @@ pub fn attach(paths: &[PathBuf]) {
     OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.window.isKeyWindow()).cloned()).inspect(|sheet| sheet.attach(paths));
 }
 
+/// Puts files into the mail that was just opened with `write_for`.
+pub fn attach_to_new(paths: &[PathBuf]) {
+    OPEN.with_borrow(|all| all.last().cloned()).inspect(|sheet| sheet.attach(paths));
+}
+
 pub fn photos() -> usize {
     let sheet = OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.window.isKeyWindow()).cloned());
     sheet.and_then(|sheet| sheet.buttons.get().map(|b| b.files.borrow().iter().filter(|(card, _)| card.photo().is_some()).count())).unwrap_or(0)

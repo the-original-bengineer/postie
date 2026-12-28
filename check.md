@@ -2,6 +2,6 @@ pass
 
 # Postie documentation check
 
-42 documents, 904 links and inputs, 0 errors.
+43 documents, 947 links and inputs, 0 errors.
 
 Run `python3 -I _tools/links.py` to check local navigation and contract headings again. This result covers documentation only.

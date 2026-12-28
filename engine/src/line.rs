@@ -41,6 +41,8 @@ pub struct Line {
     pub flags: u16,
     /// Gmail thinks that it matters to the person. Told by whoever knows the labels.
     pub important: bool,
+    /// A recorded call belongs to it. Told by whoever knows the calls.
+    pub called: bool,
 }
 
 /// The card of a file: its name, and which file of which mail it is.
@@ -92,6 +94,7 @@ pub fn line(row: Row, mails: &[(Mail, Head)], mine: &[Account]) -> Line {
         stuck: false,
         flags: row.flags,
         important: false,
+        called: false,
     }
 }
 

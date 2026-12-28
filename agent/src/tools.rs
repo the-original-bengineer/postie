@@ -34,6 +34,8 @@ fn all() -> Value {
         "type": "object", "required": ["words"], "additionalProperties": false, "description": what,
         "properties": { "words": { "type": "string", "maxLength": 180 }, "mail": { "type": "integer", "minimum": 0, "description": "The number of the mail that says so" } },
     });
+    let second = json!({ "type": "integer", "minimum": 0, "description": "The second in brackets where it was said" });
+    let said = |what: &str| json!({ "type": "object", "required": ["words"], "additionalProperties": false, "description": what, "properties": { "words": { "type": "string", "maxLength": 400 }, "at": second } });
     let people = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
     json!([
         tool("list_accounts", "List accounts", "The mail accounts in the app with their labels and unread conversations, and what time it is on this Mac.", json!({}), &[], true),
@@ -82,6 +84,27 @@ fn all() -> Value {
                 "settle": { "type": "array", "maxItems": 3, "items": fact("One thing to settle in the meeting, as something to do. Such as: Say yes or no to the 3.2 m panel"), "description": "What to settle before the meeting is over, the most urgent first" },
             }),
             &["meeting"], false,
+        ),
+        tool(
+            "read_call", "Read the call", "The one recorded call to write a summary of: its title, the guests, what the person noted, and what was said, each paragraph with its second in brackets and who said it. A long call comes in parts.",
+            json!({ "from": { "type": "integer", "minimum": 0, "description": "The \"next\" of the part before. 0 if left out." } }), &[], true,
+        ),
+        tool(
+            "save_call_summary", "Save the summary of the call", "Keeps the summary beside the call, where the person sees it. Nothing happens to the mail or the calendar, and nobody else gets it.",
+            json!({
+                "call": { "type": "integer", "minimum": 0, "description": "The \"call\" that read_call gave" },
+                "short": { "type": "string", "maxLength": 1200, "description": "What the call was about and how it ended, in two or three sentences" },
+                "decided": { "type": "array", "maxItems": 20, "items": said("One thing that both sides settled. Such as: 150 copies on uncoated paper") },
+                "points": { "type": "array", "maxItems": 20, "items": said("One thing worth knowing later. Such as: Hannah worries that the green looks too dark in print") },
+                "tasks": { "type": "array", "maxItems": 20, "items": {
+                    "type": "object", "required": ["who", "words"], "additionalProperties": false,
+                    "properties": {
+                        "who": { "type": "string", "maxLength": 80, "description": "\"You\" for the person, or else the name" }, "words": { "type": "string", "maxLength": 400, "description": "What they do. Such as: Send the last page" },
+                        "by": { "type": "string", "maxLength": 80, "description": "Until when, as it was said. Such as: Friday" }, "at": second,
+                    },
+                } },
+            }),
+            &["call", "short"], false,
         ),
         tool("read_client", "Read which client this is about", "The one client whose agreements the person wants to see: their name, a query for search_mail that finds all mail with them, what is noted already, and since when mail is new.", json!({}), &[], true),
         tool(

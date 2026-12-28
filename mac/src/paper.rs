@@ -124,6 +124,8 @@ pub enum Press {
     Unlabel(usize),
     AddLabel,
     Important,
+    /// A recorded call that belongs to this conversation, by its number.
+    Call(u32),
     /// Deletes a draft.
     Discard(u32),
 }
@@ -498,6 +500,8 @@ fn filed(t: &Theme, part: &Part, wide: f64, y: f64) -> Filed {
 #[derive(Default)]
 pub struct State {
     subject: RefCell<String>,
+    /// The recorded calls that belong to it: number, title and what is said under that.
+    calls: RefCell<Vec<(u32, String, String)>>,
     tags: RefCell<Tags>,
     /// Where the label pills stand.
     pills: RefCell<Vec<CGRect>>,
@@ -557,6 +561,8 @@ fn under(press: &Press) -> &'static str {
 
 /// So much of a window is kept ready above and below it.
 const AHEAD: f64 = 0.5;
+/// How high the card of a recorded call is.
+const CALL: f64 = 46.0;
 
 define_class!(
     // SAFETY: NSView may be subclassed, and only methods meant for it are overridden.
@@ -1208,6 +1214,7 @@ impl Paper {
         let parts: Vec<_> = talk.mails.into_iter().enumerate()
             .map(|(at, letter)| Part { open: at == newest || letter.unread, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) })
             .collect();
+        state.calls.replace(crate::calls::with(&parts.iter().map(|part| part.letter.id).collect::<Vec<_>>()));
         // Up to three closed ones stand under each other.
         state.folded.set(parts.iter().take_while(|part| !part.open).count() > 3);
         let none = parts.is_empty();
@@ -1785,6 +1792,7 @@ impl Paper {
             Press::Unlabel(n) => format!("Remove label {}", self.ivars().tags.borrow().labels.get(n).map_or(String::new(), |tag| tag.1.clone())),
             Press::AddLabel => "Add label".into(),
             Press::Important => "Important".into(),
+            Press::Call(id) => self.ivars().calls.borrow().iter().find(|one| one.0 == id).map_or(String::new(), |one| format!("Open the call {}, {}", one.1, one.2)),
         }
     }
 
@@ -1888,6 +1896,7 @@ impl Paper {
             }
             Press::AddLabel => state.mail.get().into_iter().for_each(|mail| deed::run(Deed::Labels, &[mail])),
             Press::Important => crate::keys::run(crate::keys::What::Important(false)),
+            Press::Call(id) => dispatch2::DispatchQueue::main().exec_async(move || crate::calls::open(id)),
         }
     }
 
@@ -1914,8 +1923,25 @@ impl Paper {
             let pills: Vec<_> = tags.labels.iter().map(|(_, name)| add(t.time.width(name).min(200.0) + 30.0)).collect();
             press.extend(pills.iter().enumerate().map(|(n, area)| (rect(area.origin.x + area.size.width - 20.0, area.origin.y, 20.0, 20.0), Press::Unlabel(n))));
             state.pills.replace(pills);
-            y + 22.0
+            y += 22.0;
+            // The calls with these people stand under all of that, the newest first.
+            for (id, ..) in state.calls.borrow().iter() {
+                y += 10.0;
+                press.push((rect(side(wide), y, right - side(wide), CALL), Press::Call(*id)));
+                y += CALL;
+            }
+            y
         })
+    }
+
+    /// Looks which recorded calls belong to the conversation now.
+    pub fn called(&self) {
+        let mails: Vec<u32> = self.ivars().parts.borrow().iter().map(|part| part.letter.id).collect();
+        let calls = crate::calls::with(&mails);
+        if self.ivars().calls.replace(calls.clone()) != calls {
+            self.place(false);
+            self.setNeedsDisplay(true);
+        }
     }
 
     /// Other labels are on the conversation now.
@@ -2021,6 +2047,16 @@ impl Paper {
                             pen.text(&t.time, &t.grey, name, pill.origin.x + 8.0, pill.origin.y, 20.0, pill.size.width - 28.0);
                             state.touch.draw(pen, t, n, *area, 10.0);
                             pen.icon(&t.icons.close, x + 4.0, y + 4.0, 12.0, &t.grey);
+                        }
+                        Press::Call(id) => {
+                            let calls = state.calls.borrow();
+                            let Some((_, title, about)) = calls.iter().find(|one| one.0 == *id) else { continue };
+                            pen.round(*area, 12.0, &t.field);
+                            state.touch.draw(pen, t, n, *area, 12.0);
+                            pen.icon(&t.icons.calls, x + 14.0, y + 14.0, 18.0, &t.accent);
+                            pen.text(&t.chosen, &t.text, title, x + 44.0, y + 5.0, 19.0, area.size.width - 80.0);
+                            pen.text(&t.note, &t.grey, about, x + 44.0, y + 23.0, 18.0, area.size.width - 80.0);
+                            pen.icon(&t.icons.next, x + area.size.width - 26.0, y + 16.0, 14.0, &t.grey);
                         }
                         _ => {}
                     }

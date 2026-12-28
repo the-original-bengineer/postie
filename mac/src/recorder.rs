@@ -1,0 +1,809 @@
+//! Records a call while it goes on: who uses the microphone says when it begins and when it is over, `sound` gives what is said, and the program `listen` beside this one turns it into words. After it the
+//! voices are told apart, the sound is made small, and the helper that the person has chosen writes the summary. `agent::calls` decides and keeps all of it. `hover` has the two windows for it.
+//!
+//! What was said stays on this Mac, except for the words, which go to that helper. It is only asked where the person lets agents in.
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use agenda::Event;
+use agent::calls::hear::{self, Cut, Piece, RATE, Rate, Tape};
+use agent::calls::watch::{self, Do, Starts, Used, Watch};
+use agent::calls::{self, Call, Line, Voice};
+use agent::claude::{Question, Said, Stop};
+use agent::{Helper, Reach};
+use dispatch2::DispatchQueue;
+use engine::{firms, when};
+use serde_json::Value;
+
+use crate::brief::dir;
+use crate::sound::{self, Source};
+use crate::{agents, claude, hover, planner, settings, toast, with_mails};
+
+/// It looks every so often who uses the microphone.
+const LOOKS: Duration = Duration::from_secs(2);
+/// And empties the sound of the call every so often.
+const TAKES: Duration = Duration::from_millis(100);
+/// Where one side does not come, it is asked for again after so long.
+const AGAIN: Duration = Duration::from_secs(3);
+/// When the others are not heard at all for so many seconds, although their app plays something, macOS keeps them back.
+const DEAF: f32 = 30.0;
+/// What was said so far is written down after so many seconds.
+const KEEPS: f32 = 10.0;
+/// A recording that is shorter and has no words was none.
+const SHORT: f32 = 20.0;
+/// A helper gets so long for a summary.
+const PATIENCE: u64 = 10 * 60_000;
+/// So many levels make the wave in the bar.
+pub const WAVE: usize = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Records,
+    Rests,
+    /// The last words are still being read, and the voices told apart.
+    Reads,
+    Writes,
+    Done,
+}
+
+/// The call that is recorded or was just recorded.
+pub struct Now {
+    pub call: Call,
+    pub stage: Stage,
+    pub seconds: f32,
+    /// How loud it was lately, the newest last.
+    pub wave: VecDeque<f32>,
+    /// How much of the model for speech is here, while it is fetched for the first time.
+    pub loading: Option<f64>,
+    /// What does not work, in words for the person.
+    pub trouble: String,
+    orders: Option<Sender<Order>>,
+    worker: Option<JoinHandle<()>>,
+    kept: f32,
+    heard: [bool; 2],
+    /// Words may still come.
+    reads: bool,
+}
+
+enum Order {
+    Rest(bool),
+    End,
+}
+
+/// What the program that reads speech says.
+enum Told {
+    Loading(f64),
+    Ready,
+    Line(Line),
+    /// There is no more, and why, if it did not end well.
+    Over(Option<String>),
+}
+
+thread_local! {
+    /// The newest one last. Before it are those whose words are still being read, because one call often follows the other.
+    static NOW: RefCell<Vec<Now>> = const { RefCell::new(vec![]) };
+    static WATCH: RefCell<Watch> = RefCell::default();
+    /// The app about whose call the bar asks.
+    static ASKS: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// Which apps were at it when it was looked last.
+    static USED: RefCell<Vec<Used>> = const { RefCell::new(vec![]) };
+    /// The call that a helper writes up now, and those that wait for it.
+    static SUMS: RefCell<(Option<u32>, VecDeque<u32>)> = RefCell::default();
+    /// Calls whose words are read once more from their sound.
+    static READS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
+}
+
+pub fn with<R>(f: impl FnOnce(&Now) -> R) -> Option<R> {
+    NOW.with_borrow(|all| all.last().map(f))
+}
+
+fn change(id: u32, f: impl FnOnce(&mut Now)) -> bool {
+    NOW.with_borrow_mut(|all| all.iter_mut().find(|now| now.call.id == id).map(f)).is_some()
+}
+
+fn forget(id: u32) {
+    let old = NOW.with_borrow_mut(|all| all.iter().position(|now| now.call.id == id).map(|n| all.remove(n)));
+    drop(old);
+    if with(|_| ()).is_none() { hover::shut() } else { hover::renew() }
+}
+
+impl Now {
+    pub fn reads(&self) -> bool {
+        self.reads
+    }
+}
+
+/// Whether sound is being recorded, or it rests in the middle of a call.
+pub fn is_on() -> bool {
+    with(|now| matches!(now.stage, Stage::Records | Stage::Rests)) == Some(true)
+}
+
+pub fn asks() -> Option<&'static str> {
+    ASKS.get()
+}
+
+/// Whether something happens with this call right now, in words for the person.
+pub fn doing(id: u32) -> Option<&'static str> {
+    let stage = NOW.with_borrow(|all| all.iter().find(|now| now.call.id == id).map(|now| now.stage));
+    match stage {
+        Some(Stage::Records | Stage::Rests) => return Some("Recording now"),
+        Some(Stage::Reads) => return Some("Reading the transcript\u{2026}"),
+        _ => {}
+    }
+    if READS.with_borrow(|all| all.contains(&id)) {
+        return Some("Reading the transcript\u{2026}");
+    }
+    SUMS.with_borrow(|(now, next)| (*now == Some(id) || next.contains(&id)).then_some("Writing your summary\u{2026}"))
+}
+
+/// Begins to look for calls, once, and goes on with what was cut short when the app ended.
+pub fn start() {
+    let begun = std::thread::Builder::new().name("calls".into()).spawn(|| {
+        let mut last = vec![];
+        loop {
+            std::thread::sleep(LOOKS);
+            let used = sound::used();
+            // While nobody has a call the window is left in peace.
+            if used.is_empty() && last.is_empty() {
+                continue;
+            }
+            last.clone_from(&used);
+            DispatchQueue::main().exec_async(move || looked(used));
+        }
+    });
+    if let Err(trouble) = begun {
+        eprintln!("Nobody looks for calls: {trouble}");
+    }
+    let dir = dir();
+    calls::clear_sounds(&dir, when::now());
+    for call in calls::all(&dir).into_iter().filter(|call| call.end == 0) {
+        cut_short(&dir, call);
+    }
+}
+
+fn looked(used: Vec<Used>) {
+    let now = when::now();
+    USED.set(used.clone());
+    let starts = settings::with(|settings| Starts::read(&settings.records_calls));
+    let book = planner::book();
+    let event = watch::meeting(&book.events, now);
+    match WATCH.with_borrow_mut(|watch| watch.look(now, &used, starts, event.is_some())) {
+        Do::Nothing => {}
+        Do::Begin(_) => begin(),
+        Do::Ask(app) => {
+            ASKS.set(Some(app));
+            hover::renew();
+        }
+        Do::Drop => {
+            ASKS.set(None);
+            hover::renew();
+        }
+        Do::End => end(),
+    }
+}
+
+/// The person does not want this call.
+pub fn decline() {
+    ASKS.set(None);
+    WATCH.with_borrow_mut(Watch::declined);
+    hover::renew();
+}
+
+/// Begins to record, by itself or because the person says so. macOS asks for the microphone the first time.
+pub fn begin() {
+    if is_on() || !crate::has_accounts() {
+        return;
+    }
+    if sound::is_allowed().is_none() {
+        return sound::ask(|_| DispatchQueue::main().exec_async(begin));
+    }
+    ASKS.set(None);
+    let (dir, id) = (dir(), when::now());
+    let book = planner::book();
+    let event = watch::meeting(&book.events, id).map(planner::named);
+    let call = call_of(id, event.as_ref());
+    if let Err(trouble) = calls::save(&dir, &call) {
+        return toast::warn(&format!("The call is not being recorded. {trouble}"));
+    }
+    let (orders, told) = channel();
+    let words = listen(move |told| DispatchQueue::main().exec_async(move || heard(id, told)));
+    let (reads, trouble) = match &words { Err(why) => (false, why.clone()), Ok(_) => (true, String::new()) };
+    let file = calls::folder(&dir, id).join("sound.wav");
+    let worker = std::thread::Builder::new().name("recorder".into()).spawn(move || {
+        let end = record(&file, &told, words.ok(), |seconds, levels, trouble| DispatchQueue::main().exec_async(move || rolled(id, seconds, levels, trouble)));
+        DispatchQueue::main().exec_async(move || taped(id, end));
+    });
+    let Ok(worker) = worker else { return toast::warn("The call is not being recorded. This Mac is too busy.") };
+    WATCH.with_borrow_mut(|watch| watch.began(id));
+    NOW.with_borrow_mut(|all| {
+        all.retain(|now| now.stage == Stage::Reads);
+        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], reads });
+    });
+    crate::meeting::rest();
+    hover::begin();
+    crate::calls::renew();
+}
+
+/// What is known of a call when it begins: its meeting, who comes, and which client that is.
+fn call_of(id: u32, event: Option<&Event>) -> Call {
+    let Some(event) = event else { return Call { id, title: format!("Call at {}", when::at(id)), ..Call::default() } };
+    let meeting = crate::brief::meeting_of(event);
+    let own = firms::place(&event.account);
+    let client = meeting.guests.iter().filter_map(|guest| firms::place(&guest.1)).find(|place| Some(place) != own.as_ref()).unwrap_or_default();
+    Call { id, title: if event.title.trim().is_empty() { "Call".into() } else { event.title.clone() }, event: meeting.key, account: event.account.clone(), guests: meeting.guests, client, ..Call::default() }
+}
+
+pub fn rest() {
+    NOW.with_borrow_mut(|all| if let Some(now) = all.last_mut() {
+        let rests = now.stage == Stage::Records;
+        if rests || now.stage == Stage::Rests {
+            now.stage = if rests { Stage::Rests } else { Stage::Records };
+            now.orders.as_ref().inspect(|orders| _ = orders.send(Order::Rest(rests)));
+        }
+    });
+    hover::renew();
+}
+
+/// The call is over, or the person says so.
+pub fn end() {
+    if !is_on() {
+        return;
+    }
+    hover::note();
+    WATCH.with_borrow_mut(Watch::ended);
+    NOW.with_borrow_mut(|all| if let Some(now) = all.last_mut() {
+        now.stage = Stage::Reads;
+        now.orders.take().inspect(|orders| _ = orders.send(Order::End));
+    });
+    hover::renew();
+    crate::calls::renew();
+}
+
+/// The person does not want to keep this call. It can be taken back for some seconds.
+pub fn drop_it() {
+    let Some(id) = with(|now| now.call.id) else { return };
+    end();
+    hover::hide(true);
+    crate::calls::hide(id);
+}
+
+/// The app ends. The sound gets its proper end, and the rest is done when it starts again.
+pub fn leave() {
+    crate::calls::leave();
+    if !is_on() {
+        return;
+    }
+    hover::note();
+    let worker = NOW.with_borrow_mut(|all| all.last_mut().and_then(|now| {
+        _ = keep(&now.call);
+        now.orders.take().inspect(|orders| _ = orders.send(Order::End));
+        now.worker.take()
+    }));
+    worker.map(JoinHandle::join);
+}
+
+/// What the person has written while they spoke.
+pub fn noted(id: u32, words: String) {
+    change(id, |now| now.call.notes = words);
+}
+
+/// Some more sound was recorded.
+fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
+    let mut keeps = None;
+    let is_it = change(id, |now| {
+        now.seconds = seconds;
+        now.wave.push_back(levels[0].max(levels[1]));
+        if now.wave.len() > WAVE {
+            now.wave.pop_front();
+        }
+        for (side, level) in levels.into_iter().enumerate() {
+            now.heard[side] |= level > 0.0;
+        }
+        if let Some(trouble) = trouble {
+            now.trouble = trouble;
+        }
+        let plays = USED.with_borrow(|used| used.iter().any(|one| one.plays));
+        if now.trouble.is_empty() && seconds > DEAF && !now.heard[1] && plays {
+            now.trouble = "Mailwoot hears only you. Allow it in System Settings, Privacy & Security, Screen & System Audio Recording.".into();
+        }
+        if seconds - now.kept > KEEPS {
+            now.kept = seconds;
+            now.call.long = seconds;
+            keeps = Some(now.call.clone());
+        }
+    });
+    if is_it {
+        hover::note();
+        hover::tick();
+    }
+    if let Some(call) = keeps && let Err(trouble) = keep(&call) {
+        change(id, |now| now.trouble = format!("The call cannot be saved. {trouble}"));
+    }
+}
+
+/// Writes down what the recording knows. The person may have given the call another name or client on its page meanwhile, and that stays.
+fn keep(call: &Call) -> std::io::Result<()> {
+    calls::change(&dir(), call.id, |old| {
+        (old.lines, old.notes, old.long, old.end) = (call.lines.clone(), call.notes.clone(), call.long, call.end);
+    }).map(|_| ())
+}
+
+fn heard(id: u32, told: Told) {
+    let mut is_over = None;
+    change(id, |now| match told {
+        Told::Loading(share) => now.loading = Some(share),
+        Told::Ready => now.loading = None,
+        Told::Line(line) => calls::add(&mut now.call.lines, line),
+        Told::Over(why) => is_over = Some(why),
+    });
+    if let Some(why) = is_over {
+        return read(id, why);
+    }
+    hover::said();
+}
+
+/// The recording has stopped and its file is whole.
+fn taped(id: u32, end: Result<f32, String>) {
+    let mut has_words = true;
+    change(id, |now| {
+        now.worker = None;
+        // The disk is full, or something else of that kind.
+        if matches!(now.stage, Stage::Records | Stage::Rests) {
+            now.stage = Stage::Reads;
+        }
+        match end {
+            Ok(long) => now.call.long = long,
+            Err(why) => now.trouble = format!("The sound could not be saved. {why}"),
+        }
+        now.call.end = when::now();
+        has_words = now.reads;
+        now.orders = None;
+    });
+    hover::renew();
+    // Nobody reads the words, so nobody will say that they are over.
+    if !has_words {
+        read(id, None);
+    }
+}
+
+/// All words are there that will come.
+fn read(id: u32, why: Option<String>) {
+    let mut call = None;
+    change(id, |now| {
+        now.reads = false;
+        if let Some(why) = why {
+            now.trouble = why;
+        }
+        // The words can be over before the call is, when their program breaks.
+        if now.stage == Stage::Reads && now.call.end > 0 {
+            call = Some(now.call.clone());
+        }
+    });
+    let Some(call) = call else { return hover::renew() };
+    let dir = dir();
+    // The person did not want it, and its folder is gone already.
+    if crate::calls::is_gone(id) {
+        return forget(id);
+    }
+    if call.long < SHORT && call.lines.is_empty() {
+        _ = calls::remove(&dir, id);
+        forget(id);
+        crate::calls::renew();
+        return toast::show("The call was too short to keep", None, 6.0);
+    }
+    _ = keep(&call);
+    after(id);
+}
+
+/// What takes a while when a call is over: whose voice is whose, and a smaller file. Then comes the summary.
+fn after(id: u32) {
+    let (dir, keeps) = (dir(), settings::with(|settings| settings.keeps_sound));
+    let begun = std::thread::Builder::new().name("call over".into()).spawn(move || {
+        let file = calls::folder(&dir, id).join("sound.wav");
+        if let Some(call) = calls::of(&dir, id) && call.guests.len() != 1 && call.lines.iter().any(|line| line.voice != Voice::Me) && file.is_file() {
+            let turns = voices(&file);
+            if !turns.is_empty() {
+                _ = calls::change(&dir, id, |call| call.lines = calls::tell_apart(&call.lines, &turns));
+            }
+        }
+        if !keeps {
+            calls::drop_sound(&dir, id);
+        } else if file.is_file() {
+            shrink(&file);
+        }
+        DispatchQueue::main().exec_async(move || settled(id));
+    });
+    if begun.is_err() {
+        settled(id);
+    }
+}
+
+/// Makes the file about eight times smaller, with a tool of macOS. The large one stays where that does not work.
+fn shrink(file: &Path) {
+    let (new, small) = (file.with_file_name("sound.new"), file.with_file_name("sound.m4a"));
+    let made = Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac", "-b", "64000"]).arg(file).arg(&new).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if made.is_ok_and(|status| status.success()) && std::fs::metadata(&new).is_ok_and(|about| about.len() > 0) && std::fs::rename(&new, small).is_ok() {
+        _ = std::fs::remove_file(file);
+    } else {
+        _ = std::fs::remove_file(new);
+    }
+}
+
+/// The words are as they will stay. Now the call goes to the mail that it belongs to, and somebody writes the summary.
+fn settled(id: u32) {
+    READS.with_borrow_mut(|all| all.retain(|one| *one != id));
+    link(id);
+    change(id, |now| {
+        if let Some(call) = calls::of(&dir(), id) {
+            now.call = call;
+        }
+    });
+    if !crate::calls::is_hidden(id) && sum(id) {
+        change(id, |now| now.stage = Stage::Writes);
+    } else {
+        done(id);
+    }
+    hover::renew();
+    crate::calls::renew();
+}
+
+/// The call is finished, with a summary or without.
+fn done(id: u32) {
+    if change(id, |now| now.stage = Stage::Done) {
+        hover::renew();
+        let is_done = move || NOW.with_borrow(|all| all.iter().any(|now| now.call.id == id && now.stage == Stage::Done));
+        // Another call goes on already, so this one says no more.
+        let is_last = with(|now| now.call.id == id) == Some(true);
+        crate::later(if is_last { 20_000 } else { 0 }, move || if is_done() { forget(id) });
+    }
+    crate::calls::renew();
+}
+
+/// Finds the newest mail with the people of a call, unless the person has chosen one.
+fn link(id: u32) {
+    let Some(call) = calls::of(&dir(), id).filter(|call| call.mail.is_none() && !call.guests.is_empty()) else { return };
+    let query = agent::brief::with(&call.guests.iter().map(|guest| guest.1.as_str()).collect::<Vec<_>>());
+    with_mails(|mails| mails.look(&query, None, move |found| DispatchQueue::main().exec_async(move || {
+        let mut last = None;
+        with_mails(|mails| last = mails.newest(&found));
+        if let Some(last) = last {
+            _ = calls::change(&dir(), id, |call| if call.mail.is_none() { call.mail = Some((last.mail, last.date)) });
+            crate::calls::renew();
+        }
+    })));
+}
+
+/// Who writes the summary: the one that the panel shows, if the person lets them in.
+pub fn writer() -> Option<Helper> {
+    settings::with(|settings| settings.agents.then(|| if settings.chatgpt && settings.shows_chatgpt { Helper::ChatGpt } else { Helper::Claude }))
+}
+
+/// Has the helper write the summary of a call. Says whether it will.
+pub fn sum(id: u32) -> bool {
+    if writer().is_none() || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty() && call.notes.trim().is_empty()) {
+        return false;
+    }
+    SUMS.with_borrow_mut(|(now, next)| if *now != Some(id) && !next.contains(&id) { next.push_back(id) });
+    next();
+    crate::calls::renew();
+    true
+}
+
+/// One after the other, because the tools give the one call that is written up now.
+fn next() {
+    let id = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
+    let Some((id, helper)) = id.zip(writer()) else { return };
+    let (dir, app, taste, stop) = (dir(), agents::way(), claude::taste(helper), Stop::default());
+    agents::sums(Some(id));
+    let late = stop.clone();
+    crate::later(PATIENCE, move || _ = std::thread::spawn(move || late.now()));
+    let begun = std::thread::Builder::new().name("summary".into()).spawn(move || {
+        let before = calls::of(&dir, id).map(|call| call.summary.made);
+        let mut wrong = None;
+        match helper.find() {
+            Some(program) => {
+                let question = Question { program, at: dir.join("claude"), app, session: None, reach: Reach::Call, taste, text: calls::question().into() };
+                helper.ask(&question, &stop, |said| if let Said::Wrong(why) = said { wrong = Some(why) });
+            }
+            None => wrong = Some(format!("{} is not on this Mac.", helper.program().0)),
+        }
+        let is_new = calls::of(&dir, id).is_some_and(|call| !call.summary.is_empty() && Some(call.summary.made) != before);
+        if is_new {
+            wrong = None;
+            _ = calls::change(&dir, id, |call| call.summary.by = helper.name().into());
+        }
+        DispatchQueue::main().exec_async(move || {
+            SUMS.with_borrow_mut(|sums| sums.0 = None);
+            agents::sums(None);
+            change(id, |now| if let Some(call) = calls::of(&crate::brief::dir(), id) { now.call = call });
+            done(id);
+            if !is_new && !crate::calls::is_hidden(id) {
+                toast::warn(&format!("{} could not write up your call. {}", helper.name(), wrong.unwrap_or_else(|| "Try again from the page of the call.".into())));
+            }
+            next();
+        });
+    });
+    if begun.is_err() {
+        SUMS.with_borrow_mut(|sums| sums.0 = None);
+        agents::sums(None);
+    }
+}
+
+/// The app ended in the middle of a call. Its sound is there up to that moment, and the words are read from it.
+fn cut_short(dir: &Path, mut call: Call) {
+    let file = calls::folder(dir, call.id).join("sound.wav");
+    call.long = hear::mend(&file).unwrap_or(call.long);
+    if call.long < 1.0 && call.lines.is_empty() {
+        _ = calls::remove(dir, call.id);
+        return;
+    }
+    call.end = call.id + call.long as u32;
+    _ = calls::save(dir, &call);
+    read_again(call.id);
+}
+
+/// Reads the words of a call from its sound, once more or for the first time.
+pub fn read_again(id: u32) {
+    let dir = dir();
+    let Some(file) = calls::sound(&dir, id) else { return };
+    if READS.with_borrow(|all| all.contains(&id)) {
+        return;
+    }
+    READS.with_borrow_mut(|all| all.push(id));
+    crate::calls::renew();
+    let fail = move |why: String| DispatchQueue::main().exec_async(move || {
+        READS.with_borrow_mut(|all| all.retain(|one| *one != id));
+        toast::warn(&format!("The words of the call could not be read. {why}"));
+        crate::calls::renew();
+    });
+    let begun = std::thread::Builder::new().name("read again".into()).spawn(move || {
+        let sides = match open(&file) { Ok(sides) => sides, Err(why) => return fail(why) };
+        let (tell, told) = channel();
+        let words = match listen(move |told| _ = tell.send(told)) { Ok(words) => words, Err(why) => return fail(why) };
+        for (voice, side) in [Voice::Me, Voice::Other(0)].into_iter().zip(&sides) {
+            let mut cut = Cut::default();
+            cut.take(side, |piece| _ = words.send((voice, piece)));
+            cut.end(|piece| _ = words.send((voice, piece)));
+        }
+        drop(words);
+        let (mut lines, mut wrong) = (vec![], None);
+        for one in told {
+            match one {
+                Told::Line(line) => calls::add(&mut lines, line),
+                Told::Over(why) => wrong = why,
+                _ => {}
+            }
+        }
+        if let Some(why) = wrong {
+            return fail(why);
+        }
+        if let Err(trouble) = calls::change(&dir, id, |call| (call.lines, call.names) = (lines, Default::default())) {
+            return fail(trouble.to_string());
+        }
+        DispatchQueue::main().exec_async(move || after(id));
+    });
+    if begun.is_err() {
+        READS.with_borrow_mut(|all| all.retain(|one| *one != id));
+    }
+}
+
+/// Both sides of a call from its file. One that was made small is made large again, because the voices are told apart from that as well.
+fn open(file: &Path) -> Result<[Vec<f32>; 2], String> {
+    let whole = file.with_file_name("sound.wav");
+    if file != whole {
+        let made = Command::new("/usr/bin/afconvert").args(["-f", "WAVE", "-d", "LEI16@16000"]).arg(file).arg(&whole).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if !made.is_ok_and(|status| status.success()) {
+            _ = std::fs::remove_file(&whole);
+            return Err("Its sound cannot be opened.".into());
+        }
+    }
+    let sides = hear::read(&whole).map_err(|trouble| trouble.to_string())?;
+    if file != whole {
+        // Written anew, so that it begins as every other one does.
+        let tape = Tape::new(&whole).and_then(|mut tape| { tape.take(&sides[0], &sides[1])?; tape.end() });
+        tape.map_err(|trouble| trouble.to_string())?;
+    }
+    Ok(sides)
+}
+
+/// One side of a call on its way.
+struct Side {
+    voice: Voice,
+    source: Option<Source>,
+    tried: Option<Instant>,
+    rate: Rate,
+    cut: Cut,
+    count: usize,
+}
+
+impl Side {
+    fn new(voice: Voice) -> Self {
+        Self { voice, source: None, tried: None, rate: Rate::new(48_000.0), cut: Cut::default(), count: 0 }
+    }
+
+    /// Sees to it that there is sound, also after the person has put on headphones. Says why there is none.
+    fn wake(&mut self) -> Option<String> {
+        if self.source.as_ref().is_some_and(Source::is_old) {
+            // The old one has to go before there can be a new one.
+            self.source = None;
+            self.tried = None;
+        }
+        if self.source.is_some() || self.tried.is_some_and(|tried| tried.elapsed() < AGAIN) {
+            return None;
+        }
+        self.tried = Some(Instant::now());
+        match if self.voice == Voice::Me { Source::microphone() } else { Source::others() } {
+            Ok(source) => {
+                self.rate = Rate::new(source.rate());
+                self.source = Some(source);
+                Some(String::new())
+            }
+            Err(why) => Some(why),
+        }
+    }
+
+    /// What came since the last time, at the rate for speech. Where nothing came the time goes on with silence, so that both sides stay beside each other.
+    fn take(&mut self, due: usize) -> Vec<f32> {
+        let (mut raw, mut new) = (vec![], vec![]);
+        if let Some(source) = &self.source {
+            source.take(&mut raw);
+        }
+        self.rate.take(&raw, &mut new);
+        let there = self.count + new.len();
+        if there + RATE / 2 < due {
+            let mut whole = vec![0.0; due - there];
+            whole.append(&mut new);
+            new = whole;
+        }
+        self.count += new.len();
+        new
+    }
+}
+
+/// Records until it is told to end. Gives how many seconds there are.
+fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Piece)>>, tell: impl Fn(f32, [f32; 2], Option<String>)) -> Result<f32, String> {
+    let mut tape = Tape::new(file).map_err(|trouble| trouble.to_string())?;
+    let mut sides = [Side::new(Voice::Me), Side::new(Voice::Other(0))];
+    let give = |voice: Voice, piece: Piece| if let Some(words) = &words { _ = words.send((voice, piece)) };
+    // How long it has been recording, without the times in which it rested.
+    let (mut before, mut since) = (Duration::ZERO, Some(Instant::now()));
+    let mut troubles = [String::new(), String::new()];
+    let mut looked: Option<Instant> = None;
+    loop {
+        match orders.recv_timeout(TAKES) {
+            Ok(Order::End) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Order::Rest(true)) => if let Some(at) = since.take() { before += at.elapsed() },
+            Ok(Order::Rest(false)) => since = since.or(Some(Instant::now())),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let mut news = None;
+        if looked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            looked = Some(Instant::now());
+            for (side, trouble) in sides.iter_mut().zip(&mut troubles) {
+                if let Some(why) = side.wake() && *trouble != why {
+                    *trouble = why;
+                    news = Some(());
+                }
+            }
+        }
+        let news = news.map(|()| troubles.iter().find(|one| !one.is_empty()).cloned().unwrap_or_default());
+        let Some(at) = since else {
+            // What is said now is for nobody.
+            for side in &mut sides {
+                side.source.as_ref().inspect(|source| source.take(&mut vec![]));
+                side.cut.end(|piece| give(side.voice, piece));
+            }
+            continue;
+        };
+        let long = before + at.elapsed();
+        let due = (long.as_secs_f64() * RATE as f64) as usize;
+        let new = [sides[0].take(due), sides[1].take(due)];
+        tape.take(&new[0], &new[1]).map_err(|trouble| trouble.to_string())?;
+        for (side, new) in sides.iter_mut().zip(&new) {
+            let voice = side.voice;
+            side.cut.take(new, |piece| give(voice, piece));
+        }
+        tell(long.as_secs_f32(), [hear::level(&new[0]), hear::level(&new[1])], news);
+    }
+    for side in &mut sides {
+        let voice = side.voice;
+        side.source = None;
+        side.cut.end(|piece| give(voice, piece));
+    }
+    tape.end().map_err(|trouble| trouble.to_string())
+}
+
+/// How it begins when there is nobody who could read the words.
+const NO_WORDS: &str = "Only the sound is kept.";
+
+fn helper() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    Some(own.parent()?.parent()?.join("Helpers/listen")).filter(|path| path.is_file())
+}
+
+/// Whether the program that reads speech came with this build.
+pub fn can_read() -> bool {
+    helper().is_some()
+}
+
+/// Starts the program that turns speech into words. What is sent to it comes back as lines in the same order, and it ends once nobody can send any more.
+fn listen(tell: impl Fn(Told) + Send + 'static) -> Result<Sender<(Voice, Piece)>, String> {
+    let program = helper().ok_or(format!("{NO_WORDS} The part that reads speech did not come with this build. It needs Xcode's command line tools."))?;
+    let wrong = |trouble: std::io::Error| format!("{NO_WORDS} The part that reads speech does not start: {trouble}");
+    let mut child = Command::new(program).arg("hear").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(wrong)?;
+    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else { return Err(NO_WORDS.into()) };
+    let (words, pieces) = channel::<(Voice, Piece)>();
+    // Which piece belongs to an answer, and when it was said.
+    let sent: Arc<Mutex<VecDeque<(u32, Voice, f32, f32)>>> = Arc::default();
+    let asked = sent.clone();
+    std::thread::Builder::new().name("speech in".into()).spawn(move || {
+        for (n, (voice, piece)) in pieces.into_iter().enumerate() {
+            let (id, from) = (n as u32, piece.at as f32 / RATE as f32);
+            asked.lock().unwrap_or_else(PoisonError::into_inner).push_back((id, voice, from, from + piece.sound.len() as f32 / RATE as f32));
+            let mut bytes = Vec::with_capacity(8 + piece.sound.len() * 4);
+            bytes.extend_from_slice(&id.to_le_bytes());
+            bytes.extend_from_slice(&(piece.sound.len() as u32).to_le_bytes());
+            piece.sound.iter().for_each(|sample| bytes.extend_from_slice(&sample.to_le_bytes()));
+            if input.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+    }).map_err(wrong)?;
+    std::thread::Builder::new().name("speech out".into()).spawn(move || {
+        let mut why = None;
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+            if let Some(share) = line["loading"].as_f64() {
+                tell(Told::Loading(share));
+            } else if line["ready"] == true {
+                tell(Told::Ready);
+            } else if let Some(wrong) = line["wrong"].as_str() {
+                why = Some(format!("The words cannot be read. {wrong}"));
+            } else if let Some(id) = line["id"].as_u64() {
+                let mut sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+                while let Some((n, voice, from, till)) = sent.pop_front() {
+                    if u64::from(n) == id {
+                        tell(Told::Line(said(&line, voice, from, till)));
+                        break;
+                    }
+                }
+            }
+        }
+        let is_well = child.wait().is_ok_and(|status| status.success());
+        tell(Told::Over(if is_well { None } else { why.or(Some("The part that reads speech has stopped. The sound is kept, so the words can be read again from the page of the call.".into())) }));
+    }).map_err(wrong)?;
+    Ok(words)
+}
+
+fn said(line: &Value, voice: Voice, from: f32, till: f32) -> Line {
+    let words: Vec<&str> = line["words"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let times: Vec<f32> = line["times"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|at| from + at as f32).collect();
+    Line { from, till, voice, words: words.join(" "), times: if times.len() == words.len() { times } else { vec![] } }
+}
+
+/// Who of the others speaks when. Where that cannot be said there is nothing, and all of them stay one voice.
+fn voices(file: &Path) -> Vec<(f32, f32, u16)> {
+    let Some(program) = helper() else { return vec![] };
+    let Ok(told) = Command::new(program).arg("voices").arg(file).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return vec![] };
+    let turn = |line: &[u8]| {
+        let line: Value = serde_json::from_slice(line).ok()?;
+        Some((line["from"].as_f64()? as f32, line["till"].as_f64()? as f32, u16::try_from(line["voice"].as_u64()?).ok()?))
+    };
+    if told.status.success() { told.stdout.split(|byte| *byte == b'\n').filter_map(turn).collect() } else { vec![] }
+}
+
+/// Trial only: a call that goes on, with nobody who records it.
+pub fn pretend(now: Option<(Call, Stage, f32)>) {
+    ASKS.set(None);
+    NOW.set(now.into_iter().map(|(call, stage, seconds)| Now {
+        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], reads: true,
+    }).collect());
+    if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
+}

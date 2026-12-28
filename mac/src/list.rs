@@ -464,13 +464,18 @@ impl Look {
         if mail.important {
             pen.icon(&t.icons.important, text - 1.0, y + 0.5, 18.0, &t.important);
         }
-        let used = pen.text(if mail.unread { &t.chosen } else { &t.side }, ink, &mail.subject, text + ahead, y, 18.0, right - text - ahead - if clip { 24.0 + if self.bar.is_some() && !self.wide { 9.0 } else { 0.0 } } else { 0.0 });
+        // Under the end of the time, also where the colour of the account stands beside that.
+        let bar = if self.bar.is_some() && !self.wide { 9.0 } else { 0.0 };
+        let marked = match (clip, mail.called) { (false, false) => 0.0, (true, true) => 45.0 + bar, _ => 24.0 + bar };
+        let used = pen.text(if mail.unread { &t.chosen } else { &t.side }, ink, &mail.subject, text + ahead, y, 18.0, right - text - ahead - marked);
         if clip {
-            // Under the end of the time, also where the colour of the account stands beside that.
-            pen.icon(&t.icons.clip, right - 15.0 - if self.bar.is_some() && !self.wide { 9.0 } else { 0.0 }, y + 0.5, 16.0, grey);
+            pen.icon(&t.icons.clip, right - 15.0 - bar, y + 0.5, 16.0, grey);
+        }
+        if mail.called {
+            pen.icon(&t.icons.calls, right - 15.0 - bar - if clip { 21.0 } else { 0.0 }, y + 0.5, 16.0, if bright { ink } else { &t.accent });
         }
         if self.wide {
-            let (x, end) = (text + ahead + used + 10.0, right - if clip { 24.0 } else { 0.0 });
+            let (x, end) = (text + ahead + used + 10.0, right - marked);
             if end - x > 40.0 {
                 pen.text(&t.preview, grey, &mail.preview, x, y, 18.0, end - x);
             }
