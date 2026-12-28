@@ -79,7 +79,7 @@ pub struct Taste {
 /// The families of Claude. Each name stands for the newest model of it, so this list does not grow old.
 pub fn models() -> Vec<Model> {
     [
-        ("fable", "Fable", "The most capable. Can cost extra on some plans."), ("opus", "Opus", "For hard questions and careful drafts."),
+        ("fable", "Fable", "The most capable. May cost extra."), ("opus", "Opus", "For hard questions and careful drafts."),
         ("sonnet", "Sonnet", "Quick and good for every day."), ("haiku", "Haiku", "The fastest, for small things."),
     ].map(|(id, name, about)| Model { id: id.into(), name: name.into(), about: about.into(), efforts: EFFORTS.map(|one| one.0.into()).into() }).into()
 }

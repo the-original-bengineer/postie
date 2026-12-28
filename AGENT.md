@@ -37,7 +37,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 
 `Shift+Cmd+K`. Before you ask anything it offers the questions that you may want to ask. While a mail is open it says something about that one as well, with **Say yes**, **Say no** and **Offer other times**. Claude reads nothing before you press a button or ask. How your day stands is on [your brief](#your-brief).
 
-- **The line under the names** says which model answers, with which account. A click opens a card where you choose another model and how hard it thinks. **Automatic** leaves both to Claude Code or Codex. The choice holds from your next question on, for each of the two by itself, and only in the panel: the morning sort and the notes for a meeting take what Claude Code gives by itself.
+- **The button in the box** says which model answers and how hard it thinks. A click opens a card where you choose another model and move a slider from quicker to more thorough. The slider has as many steps as the model knows. **Automatic** leaves the model to Claude Code or Codex, and the switch **Let Claude decide** does so with the thinking. The choice holds from your next question on, for each of the two by itself, and only in the panel: the morning sort and the notes for a meeting take what Claude Code gives by itself.
 - **The line in the box** says what Claude sees when you ask now: the open mail or call, or your mail.
 - **Links** in an answer lead to the conversation, or to [the moment in a call](#calls), that it speaks of.
 - **The star** says what goes on. It turns while Claude reads, breathes with small stars around it while Claude thinks, and three of them follow each other while Claude writes. If you have chosen less motion in the settings of macOS, it stands still.
@@ -279,7 +279,7 @@ Nobody watches then, so Claude gets less: it can look, sort and note promises, a
 
 The panel runs the [Claude Code](https://claude.com/claude-code) on your Mac, with the account that you are signed in to there, so what you ask counts towards that account. Install it and sign in once in Terminal with `claude auth login`.
 
-The line under the names at the top says which model answers, for which organisation and on which plan. Press it to see the address of the account and how to use another one. That account has nothing to do with your mail accounts.
+**Claude and ChatGPT** in the settings says which account that is, for which organisation and on which plan, and copies the command with which you use another one. That account has nothing to do with your mail accounts.
 
 - It gets the tools in the table above and nothing else: no files, no commands, no web, and none of the settings, hooks or other servers that you have in Claude Code. If a later version of Claude Code brings another tool along, the panel stops before anything is asked.
 - A number such as `#123` in an answer opens that conversation.

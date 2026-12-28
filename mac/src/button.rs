@@ -35,6 +35,8 @@ pub enum Style {
     Side,
     /// Opens and closes what stands under it. Its words begin with what a press does, for whoever listens. The eye gets the rest of them, and an arrow says that.
     Fold,
+    /// Opens the card on which something is chosen, and says what is chosen now. Its words begin with what that is, for whoever listens, as those of `Fold` do.
+    Choice,
     /// A file: its picture, its name, and in a second line how large it is.
     Card,
     /// One of the person's own accounts: its picture, the name and the address. Where it opens a menu, it is a capsule with a small arrow right behind the words.
@@ -339,8 +341,9 @@ impl Button {
             let words = themed(|t| t.side.width(name) + if address.is_empty() { 0.0 } else { t.side.width(address) + 6.0 });
             return (30.0 + words + if self.ivars().menu { 26.0 } else { 0.0 }).ceil();
         }
-        if self.ivars().style == Style::Fold {
-            return (themed(|t| t.side.width(shown(&self.words()))) + 2.0 * BESIDE + ARROW).ceil();
+        if matches!(self.ivars().style, Style::Fold | Style::Choice) {
+            let icon = self.ivars().icon.get().map_or(0.0, |(_, size)| size + 6.0);
+            return (themed(|t| t.side.width(shown(&self.words()))) + icon + 2.0 * BESIDE + ARROW).ceil();
         }
         if self.ivars().style == Style::Side {
             return (themed(|t| t.chosen.width(&self.words())) + 28.0).ceil();
@@ -387,6 +390,17 @@ impl Button {
                 let long = pen.text(&t.side, &t.grey, shown(&text), BESIDE, 0.0, high, wide - 2.0 * BESIDE - ARROW);
                 return pen.icon(if text.starts_with("Hide") { &t.icons.up } else { &t.icons.below }, BESIDE + long + 5.0, (high - 12.0) / 2.0, 12.0, &t.grey);
             }
+            if state.style == Style::Choice {
+                pen.round(area, high / 2.0, &t.pill);
+                state.touch.draw(pen, t, 0, area, high / 2.0);
+                let mut x = BESIDE;
+                if let Some((icon, size)) = state.icon.get() {
+                    pen.icon(icon(&t.icons), x, (high - size) / 2.0, size, &t.accent);
+                    x += size + 6.0;
+                }
+                let long = pen.text(&t.side, &t.text, shown(&state.text.borrow()), x, 0.0, high, wide - x - BESIDE - ARROW);
+                return pen.icon(&t.icons.below, x + long + 5.0, (high - 12.0) / 2.0, 12.0, &t.grey);
+            }
             if state.style == Style::Side {
                 let (on, text) = (state.on.get(), state.text.borrow());
                 if on {
@@ -419,7 +433,7 @@ impl Button {
                 Style::Alarm => &t.draft,
                 _ if state.on.get() => &t.accent,
                 Style::Framed | Style::Bar => &t.text,
-                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::Side | Style::Dawn | Style::SignIn(..) => &t.grey,
+                Style::Quiet | Style::Card | Style::Person | Style::Fold | Style::Choice | Style::Side | Style::Dawn | Style::SignIn(..) => &t.grey,
             };
             let text = state.text.borrow();
             let font = self.font(t);
