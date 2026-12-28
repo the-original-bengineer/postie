@@ -24,7 +24,7 @@ use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs};
 use crate::promises;
 use crate::rest::Rest;
-use crate::{App, agreed, chase, clock, style};
+use crate::{App, agreed, calls, chase, clock, style};
 
 /// Everything that an agent can do with mail that is here. To throw away, to mark as spam and to move away for good are not among them.
 pub const ALLOWED: [&str; 11] =
@@ -143,6 +143,8 @@ impl Desk {
             "propose_invite" => self.propose(given),
             "read_client" => self.client(),
             "note_agreed" => self.agree(given),
+            "read_call" => self.call_said(given),
+            "save_call_summary" => self.call_summary(given),
             "read_meeting" => self.meeting(),
             "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
@@ -532,6 +534,27 @@ impl Desk {
         self.note("save_meeting_brief");
         self.app.prepared();
         Ok(json!({ "done": "Saved. The person sees it in their brief." }))
+    }
+
+    /// The call that has just ended, for the one who writes its summary.
+    fn call_said(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let call = calls::of(&self.dir, self.app.call().ok_or(SLOW)??).ok_or("That call is not here any more.")?;
+        self.note("read_call");
+        Ok(calls::given(&call, given(given_, "from", number)?.unwrap_or(0) as usize))
+    }
+
+    /// Keeps the summary of that call, and of no other.
+    fn call_summary(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let id = self.app.call().ok_or(SLOW)??;
+        if given(given_, "call", number)? != Some(id) {
+            return Err("That is not the call that read_call gives now. Call it again.".into());
+        }
+        let call = calls::of(&self.dir, id).ok_or("That call is not here any more.")?;
+        let summary = calls::read_summary(&Value::Object(given_.clone()), &call, when::now())?;
+        calls::change(&self.dir, id, |call| call.summary = summary).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        self.note("save_call_summary");
+        self.app.summed();
+        Ok(json!({ "done": "Saved. The person sees it with the call." }))
     }
 
     /// The client about whom the person asks what was agreed.

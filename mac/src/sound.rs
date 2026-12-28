@@ -1,0 +1,415 @@
+//! What macOS hears for a call: the microphone, and what all other apps play. Core Audio gives both, and says which apps use the microphone, without listening to anything.
+//!
+//! The sound of the other apps comes from a tap, which macOS has since 14.2. It is looked up when it is wanted, so that the app still starts on a Mac without it. Core Audio calls `heard` on a thread that may
+//! never wait, so that one only copies into a `Ring`, and whoever records empties it.
+use std::ffi::{c_char, c_void};
+use std::ptr::{NonNull, null, null_mut};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+use agent::calls::watch::{self, Used};
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool};
+use objc2::{class, msg_send, sel};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+
+type Id = u32;
+type Status = i32;
+
+#[repr(C)]
+struct Address {
+    what: u32,
+    scope: u32,
+    element: u32,
+}
+
+/// How samples stand in memory: `AudioStreamBasicDescription`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Format {
+    rate: f64,
+    kind: u32,
+    flags: u32,
+    packet_bytes: u32,
+    packet_frames: u32,
+    frame_bytes: u32,
+    channels: u32,
+    bits: u32,
+    reserved: u32,
+}
+
+#[repr(C)]
+struct Buffer {
+    channels: u32,
+    size: u32,
+    data: *mut c_void,
+}
+
+/// `AudioBufferList`: so many buffers stand behind the first one.
+#[repr(C)]
+struct Buffers {
+    count: u32,
+    first: Buffer,
+}
+
+type Proc = unsafe extern "C" fn(Id, *const c_void, *const Buffers, *const c_void, *mut Buffers, *const c_void, *mut c_void) -> Status;
+
+#[link(name = "CoreAudio", kind = "framework")]
+unsafe extern "C" {
+    fn AudioObjectGetPropertyDataSize(object: Id, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32) -> Status;
+    fn AudioObjectGetPropertyData(object: Id, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> Status;
+    fn AudioDeviceCreateIOProcID(device: Id, heard: Proc, about: *mut c_void, id: *mut *mut c_void) -> Status;
+    fn AudioDeviceDestroyIOProcID(device: Id, id: *mut c_void) -> Status;
+    fn AudioDeviceStart(device: Id, id: *mut c_void) -> Status;
+    fn AudioDeviceStop(device: Id, id: *mut c_void) -> Status;
+    fn AudioHardwareCreateAggregateDevice(about: &NSDictionary<NSString, AnyObject>, device: *mut Id) -> Status;
+    fn AudioHardwareDestroyAggregateDevice(device: Id) -> Status;
+}
+
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {
+    static AVMediaTypeAudio: &'static NSString;
+}
+
+const SYSTEM: Id = 1;
+const GLOBAL: u32 = code(b"glob");
+const INPUT: u32 = code(b"inpt");
+const DEFAULT_INPUT: u32 = code(b"dIn ");
+const DEFAULT_OUTPUT: u32 = code(b"dOut");
+const PROCESSES: u32 = code(b"prs#");
+const PROCESS_OF: u32 = code(b"id2p");
+const BUNDLE: u32 = code(b"pbid");
+const HEARS: u32 = code(b"piri");
+const PLAYS: u32 = code(b"piro");
+const STREAM_FORMAT: u32 = code(b"sfmt");
+const TAP_FORMAT: u32 = code(b"tfmt");
+const UID: u32 = code(b"uid ");
+/// Samples as 32-bit floats, and each channel in a buffer of its own.
+const IS_FLOAT: u32 = 1;
+const IS_APART: u32 = 1 << 5;
+
+/// Music under a call is not part of it.
+const MUSIC: [&str; 3] = ["com.spotify.client", "com.apple.Music", "com.apple.podcasts"];
+
+const fn code(name: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*name)
+}
+
+/// One value of a Core Audio object, or nothing where it has none.
+fn value<T: Copy + Default>(object: Id, what: u32, scope: u32) -> Option<T> {
+    let (address, mut size, mut out) = (Address { what, scope, element: 0 }, size_of::<T>() as u32, T::default());
+    // SAFETY: Core Audio writes at most `size` bytes to `out`, which has that many, and every type that is asked for here is plain numbers.
+    let status = unsafe { AudioObjectGetPropertyData(object, &raw const address, 0, null(), &raw mut size, (&raw mut out).cast()) };
+    (status == 0 && size as usize == size_of::<T>()).then_some(out)
+}
+
+fn text(object: Id, what: u32) -> Option<String> {
+    let (address, mut size, mut out) = (Address { what, scope: GLOBAL, element: 0 }, size_of::<*mut NSString>() as u32, null_mut::<NSString>());
+    // SAFETY: these properties are a CFString, which is an NSString, and whoever asks owns it.
+    let text = unsafe {
+        let status = AudioObjectGetPropertyData(object, &raw const address, 0, null(), &raw mut size, (&raw mut out).cast());
+        Retained::from_raw(out).filter(|_| status == 0)
+    };
+    text.map(|text| text.to_string())
+}
+
+fn processes() -> Vec<Id> {
+    let (address, mut size) = (Address { what: PROCESSES, scope: GLOBAL, element: 0 }, 0);
+    // SAFETY: Core Audio says how large the list is, and then writes at most that much into it.
+    unsafe {
+        if AudioObjectGetPropertyDataSize(SYSTEM, &raw const address, 0, null(), &raw mut size) != 0 {
+            return vec![];
+        }
+        let mut all = vec![0; size as usize / size_of::<Id>()];
+        if AudioObjectGetPropertyData(SYSTEM, &raw const address, 0, null(), &raw mut size, all.as_mut_ptr().cast()) != 0 {
+            return vec![];
+        }
+        all.truncate(size as usize / size_of::<Id>());
+        all
+    }
+}
+
+/// The apps that people have calls in and that use the microphone or play something now.
+pub fn used() -> Vec<Used> {
+    let mut all: Vec<Used> = vec![];
+    for one in processes() {
+        let is = |what: u32| value::<u32>(one, what, GLOBAL).is_some_and(|on| on != 0);
+        let (hears, plays) = (is(HEARS), is(PLAYS));
+        if !hears && !plays {
+            continue;
+        }
+        let Some((app, _)) = text(one, BUNDLE).as_deref().and_then(watch::app) else { continue };
+        // A browser has several processes, and one that plays is often not the one that hears.
+        match all.iter_mut().find(|other| other.app == app) {
+            Some(other) => (other.hears, other.plays) = (other.hears || hears, other.plays || plays),
+            None => all.push(Used { app, hears, plays }),
+        }
+    }
+    all
+}
+
+/// Whether the person lets this app use the microphone, or `None` while they have not said.
+pub fn is_allowed() -> Option<bool> {
+    // SAFETY: AVFoundation has had this class and this method since macOS 10.14, and gives a number.
+    let status: isize = unsafe { msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: AVMediaTypeAudio] };
+    match status { 0 => None, 3 => Some(true), _ => Some(false) }
+}
+
+/// Has macOS ask the person, once. The answer comes on some thread.
+pub fn ask(then: impl Fn(bool) + Send + 'static) {
+    let then = RcBlock::new(move |yes: Bool| then(yes.as_bool()));
+    // SAFETY: the method copies the block and calls it once with a BOOL.
+    let () = unsafe { msg_send![class!(AVCaptureDevice), requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*then] };
+}
+
+/// Samples on their way from the thread of Core Audio to the one that records. Neither ever waits for the other. When it is full, what is new is lost.
+struct Ring {
+    all: Box<[AtomicU32]>,
+    /// How many were written and how many were read, ever.
+    written: AtomicUsize,
+    read: AtomicUsize,
+}
+
+impl Ring {
+    /// Ten seconds of one channel, more than enough for a Mac that is busy.
+    fn new(rate: f64) -> Self {
+        Self { all: (0..(rate * 10.0) as usize).map(|_| AtomicU32::new(0)).collect(), written: AtomicUsize::new(0), read: AtomicUsize::new(0) }
+    }
+
+    fn put(&self, samples: impl Iterator<Item = f32>) {
+        let (mut at, read) = (self.written.load(Ordering::Relaxed), self.read.load(Ordering::Acquire));
+        for sample in samples {
+            if at.wrapping_sub(read) >= self.all.len() {
+                break;
+            }
+            self.all[at % self.all.len()].store(sample.to_bits(), Ordering::Relaxed);
+            at = at.wrapping_add(1);
+        }
+        self.written.store(at, Ordering::Release);
+    }
+
+    fn take(&self, out: &mut Vec<f32>) {
+        let (written, read) = (self.written.load(Ordering::Acquire), self.read.load(Ordering::Relaxed));
+        let count = written.wrapping_sub(read);
+        out.extend((0..count).map(|n| f32::from_bits(self.all[read.wrapping_add(n) % self.all.len()].load(Ordering::Relaxed))));
+        self.read.store(written, Ordering::Release);
+    }
+}
+
+/// What `heard` needs to know.
+struct About {
+    ring: Arc<Ring>,
+    /// The last buffer is the tap. Those before it are the microphone of a headset that also plays.
+    last: bool,
+}
+
+/// Core Audio has new sound. This may not wait, ask for memory or write anything.
+unsafe extern "C" fn heard(_: Id, _: *const c_void, sound: *const Buffers, _: *const c_void, _: *mut Buffers, _: *const c_void, about: *mut c_void) -> Status {
+    // SAFETY: Core Audio hands over whole buffers of floats that hold until this returns, and `about` lives until the device was stopped.
+    unsafe {
+        let about = &*about.cast::<About>();
+        if sound.is_null() || (*sound).count == 0 {
+            return 0;
+        }
+        let which = if about.last { (*sound).count as usize - 1 } else { 0 };
+        let buffer = &*(&raw const (*sound).first).add(which);
+        let channels = buffer.channels.max(1) as usize;
+        if buffer.data.is_null() {
+            return 0;
+        }
+        let samples = std::slice::from_raw_parts(buffer.data.cast::<f32>(), buffer.size as usize / size_of::<f32>());
+        // More than two channels are those of a studio device, and the person speaks into one of the first.
+        let used = channels.min(2);
+        about.ring.put(samples.chunks_exact(channels).map(|frame| frame[..used].iter().sum::<f32>() / used as f32));
+    }
+    0
+}
+
+/// A device that is being listened to. It ends when this is let go of.
+struct Ear {
+    device: Id,
+    id: *mut c_void,
+    ring: Arc<Ring>,
+    about: NonNull<About>,
+    rate: f64,
+}
+
+impl Ear {
+    fn open(device: Id, format: Format, last: bool) -> Result<Self, String> {
+        if format.flags & IS_FLOAT == 0 || format.bits != 32 || !(8_000.0..=400_000.0).contains(&format.rate) {
+            return Err("The sound of this device cannot be read.".into());
+        }
+        let ring = Arc::new(Ring::new(format.rate));
+        let about = NonNull::from(Box::leak(Box::new(About { ring: ring.clone(), last })));
+        let mut ear = Self { device, id: null_mut(), ring, about, rate: format.rate };
+        // SAFETY: `heard` has the shape that Core Audio wants, and `about` is let go of only after the device was stopped.
+        let status = unsafe {
+            let made = AudioDeviceCreateIOProcID(device, heard, about.as_ptr().cast(), &raw mut ear.id);
+            if made == 0 { AudioDeviceStart(device, ear.id) } else { made }
+        };
+        if status == 0 { Ok(ear) } else { Err(format!("macOS does not start it ({status}).")) }
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        // SAFETY: once the device was stopped and the number is gone nobody calls `heard` with `about` any more.
+        unsafe {
+            if !self.id.is_null() {
+                AudioDeviceStop(self.device, self.id);
+                AudioDeviceDestroyIOProcID(self.device, self.id);
+            }
+            drop(Box::from_raw(self.about.as_ptr()));
+        }
+    }
+}
+
+/// Something that gives sound, and which device it is for. Once macOS uses another device it has to be opened again.
+pub struct Source {
+    ear: Option<Ear>,
+    device: Id,
+    /// The tap and the device that was made for it.
+    made: Option<(Id, Id, Unmake)>,
+}
+
+type Make = unsafe extern "C" fn(*mut AnyObject, *mut Id) -> Status;
+type Unmake = unsafe extern "C" fn(Id) -> Status;
+
+/// A function that this macOS may not have.
+fn find(name: &std::ffi::CStr) -> Option<NonNull<c_void>> {
+    let name: *const c_char = name.as_ptr();
+    // SAFETY: it only looks for the name.
+    NonNull::new(unsafe { libc::dlsym(libc::RTLD_DEFAULT, name) })
+}
+
+impl Source {
+    /// The microphone that macOS uses now.
+    pub fn microphone() -> Result<Self, String> {
+        let device = value::<Id>(SYSTEM, DEFAULT_INPUT, GLOBAL).filter(|id| *id != 0).ok_or("This Mac has no microphone.")?;
+        let format = value::<Format>(device, STREAM_FORMAT, INPUT).ok_or("The microphone does not say how it sounds.")?;
+        Ok(Self { ear: Some(Ear::open(device, format, false)?), device, made: None })
+    }
+
+    /// What all other apps play.
+    pub fn others() -> Result<Self, String> {
+        const OLD: &str = "Recording the others needs macOS 14.2 or newer.";
+        let output = value::<Id>(SYSTEM, DEFAULT_OUTPUT, GLOBAL).filter(|id| *id != 0).ok_or("This Mac has nothing to play sound with.")?;
+        let own = text(output, UID).ok_or("The speakers have no name.")?;
+        let (Some(make), Some(unmake), Some(about)) = (find(c"AudioHardwareCreateProcessTap"), find(c"AudioHardwareDestroyProcessTap"), AnyClass::get(c"CATapDescription")) else { return Err(OLD.into()) };
+        // SAFETY: these are the functions of these names, and they have these shapes since macOS 14.2.
+        let (make, unmake) = unsafe { (std::mem::transmute::<*mut c_void, Make>(make.as_ptr()), std::mem::transmute::<*mut c_void, Unmake>(unmake.as_ptr())) };
+        let me = std::process::id();
+        let without: Vec<Retained<NSNumber>> = own_process(me).into_iter().chain(processes().into_iter().filter(|one| text(*one, BUNDLE).is_some_and(|name| MUSIC.contains(&&*name)))).map(NSNumber::new_u32).collect();
+        let mut tap = 0;
+        // SAFETY: the methods of `CATapDescription` as its header has them. Those that a macOS may lack are asked for first.
+        let (status, name) = unsafe {
+            let new: *mut AnyObject = msg_send![about, alloc];
+            let new: *mut AnyObject = msg_send![new, initMonoGlobalTapButExcludeProcesses: &*NSArray::from_retained_slice(&without)];
+            let about = Retained::from_raw(new).ok_or(OLD)?;
+            let has: bool = msg_send![&*about, respondsToSelector: sel!(setPrivate:)];
+            if has {
+                let () = msg_send![&*about, setPrivate: true];
+            }
+            let name: Retained<AnyObject> = msg_send![&*about, UUID];
+            let name: Retained<NSString> = msg_send![&*name, UUIDString];
+            (make(Retained::as_ptr(&about).cast_mut(), &raw mut tap), name)
+        };
+        if status != 0 || tap == 0 {
+            return Err(format!("macOS does not let Mailwoot hear the call ({status})."));
+        }
+        let mut this = Self { ear: None, device: output, made: Some((tap, 0, unmake)) };
+        let format = value::<Format>(tap, TAP_FORMAT, GLOBAL).ok_or("The call does not say how it sounds.")?;
+        let (yes, no) = (number(true), number(false));
+        let list = |one: Retained<NSDictionary<NSString, AnyObject>>| Retained::into_super(Retained::into_super(NSArray::from_retained_slice(&[one])));
+        let device = keep(&[("uid", words(&own))]);
+        let heard = keep(&[("uid", Retained::into_super(Retained::into_super(name))), ("drift", yes.clone())]);
+        let about = keep(&[
+            ("name", words("Postie call")), ("uid", words(&format!("local.postie.call.{me}.{tap}"))), ("master", words(&own)), ("private", yes.clone()), ("stacked", no), ("tapautostart", yes), ("subdevices", list(device)), ("taps", list(heard)),
+        ]);
+        let mut whole = 0;
+        // SAFETY: Core Audio reads the dictionary, whose keys are those of its header, and writes one number.
+        let status = unsafe { AudioHardwareCreateAggregateDevice(&about, &raw mut whole) };
+        if status != 0 || whole == 0 {
+            return Err(format!("macOS does not let Mailwoot hear the call ({status})."));
+        }
+        this.made = Some((tap, whole, unmake));
+        // A tap in one channel has nothing apart, whatever it says.
+        this.ear = Some(Ear::open(whole, Format { flags: format.flags & !IS_APART, ..format }, true)?);
+        Ok(this)
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.ear.as_ref().map_or(48_000.0, |ear| ear.rate)
+    }
+
+    /// Everything that has come since the last time.
+    pub fn take(&self, out: &mut Vec<f32>) {
+        if let Some(ear) = &self.ear {
+            ear.ring.take(out);
+        }
+    }
+
+    /// The person has put on headphones, or taken them off, so macOS uses another device.
+    pub fn is_old(&self) -> bool {
+        let now = value::<Id>(SYSTEM, if self.made.is_some() { DEFAULT_OUTPUT } else { DEFAULT_INPUT }, GLOBAL);
+        now.is_some_and(|now| now != 0 && now != self.device)
+    }
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // Nobody may listen to the device any more when it goes.
+        self.ear = None;
+        if let Some((tap, whole, unmake)) = self.made.take() {
+            // SAFETY: both were made here, and nothing uses them now.
+            unsafe {
+                if whole != 0 {
+                    AudioHardwareDestroyAggregateDevice(whole);
+                }
+                unmake(tap);
+            }
+        }
+    }
+}
+
+/// This app as Core Audio knows it, so that its own sounds are not part of a call.
+fn own_process(me: u32) -> Option<Id> {
+    let (address, mut size, mut out) = (Address { what: PROCESS_OF, scope: GLOBAL, element: 0 }, size_of::<Id>() as u32, 0);
+    // SAFETY: Core Audio reads the number of a process and writes that of an object.
+    let status = unsafe { AudioObjectGetPropertyData(SYSTEM, &raw const address, size_of::<u32>() as u32, (&raw const me).cast(), &raw mut size, (&raw mut out).cast()) };
+    (status == 0 && out != 0).then_some(out)
+}
+
+fn words(text: &str) -> Retained<AnyObject> {
+    Retained::into_super(Retained::into_super(NSString::from_str(text)))
+}
+
+fn number(on: bool) -> Retained<AnyObject> {
+    Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_bool(on))))
+}
+
+fn keep(all: &[(&str, Retained<AnyObject>)]) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let names: Vec<Retained<NSString>> = all.iter().map(|one| NSString::from_str(one.0)).collect();
+    let names: Vec<&NSString> = names.iter().map(|name| &**name).collect();
+    let values: Vec<Retained<AnyObject>> = all.iter().map(|one| one.1.clone()).collect();
+    NSDictionary::from_retained_objects(&names, &values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ring_loses_only_what_is_too_much() {
+        let (ring, mut out) = (Ring::new(1.0), vec![]);
+        ring.put([1.0, 2.0, 3.0].into_iter());
+        ring.take(&mut out);
+        ring.put((0..14).map(|n| n as f32));
+        ring.take(&mut out);
+        assert_eq!(out, [1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+        out.clear();
+        ring.take(&mut out);
+        assert!(out.is_empty());
+    }
+}

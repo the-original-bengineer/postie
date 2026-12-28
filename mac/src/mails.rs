@@ -862,6 +862,14 @@ impl Mails {
         })
     }
 
+    /// The newest conversations among these mails, each with its newest mail.
+    pub fn latest(&self, found: &[u32], most: usize) -> Vec<Last> {
+        let mut all: Vec<Mail> = found.iter().filter_map(|mail| self.store.mail(*mail).ok()).filter(|mail| mail.flags & (DRAFT | GONE | TRASH | SPAM) == 0).collect();
+        all.sort_unstable_by_key(|mail| std::cmp::Reverse(mail.date));
+        let mut seen = HashSet::new();
+        all.into_iter().filter(|mail| seen.insert((mail.account, mail.thread))).take(most).filter_map(|mail| self.newest(&[mail.id])).collect()
+    }
+
     /// The newest of these mails, for the brief: which one, when it came, who wrote it, its subject and how it begins.
     pub fn newest(&self, found: &[u32]) -> Option<Last> {
         let mail = found.iter().filter_map(|mail| self.store.mail(*mail).ok()).filter(|mail| mail.flags & DRAFT == 0).max_by_key(|mail| mail.date)?;
@@ -948,6 +956,8 @@ impl Mails {
         if settings::with(|settings| settings.show_important) && let Some(label) = self.important_label(line.account) {
             line.important = mails.iter().any(|(mail, _)| self.store.labels_of(mail.id).is_ok_and(|labels| labels.contains(&label)));
         }
+        let linked = crate::calls::linked();
+        line.called = !linked.is_empty() && mails.iter().any(|(mail, _)| linked.contains(&(mail.id, mail.date)));
         line
     }
 
@@ -1272,6 +1282,14 @@ impl Mails {
     }
 }
 
+/// The conversations that a recorded call belongs to.
+fn with_calls(store: &Store, index: &mut engine::index::Index, account: Option<u16>) -> Vec<Row> {
+    let threads: HashSet<u32> = crate::calls::linked().iter().filter(|(mail, date)| index.flags(*mail) & GONE == 0 && store.mail(*mail).is_ok_and(|one| one.date == *date)).map(|(mail, _)| index.thread(*mail)).collect();
+    let mut rows = if threads.is_empty() { vec![] } else { index.place(&Folder::Calls.filter(account, 0)) };
+    rows.retain(|row| threads.contains(&row.thread));
+    rows
+}
+
 /// The file with the top of the first list.
 /// Whether this is what SQLite says about a file that can no longer be read.
 pub fn is_damaged(trouble: &str) -> bool {
@@ -1475,6 +1493,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                         Folder::Needs => needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?,
                         Folder::Waits => needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?,
                         Folder::Clients => clients.rows(&store, &mut index, place.account, when::now())?,
+                        Folder::Calls => with_calls(&store, &mut index, place.account),
                         folder => index.place(&folder.filter(place.account, when::midnight(when::now(), 0))),
                     };
                     let mut unread = vec![];
@@ -1533,6 +1552,7 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 None if place.folder == Folder::Needs => Hits { rows: needed.rows(&store, &mut index, &needs::notes(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Waits => Hits { rows: needed.waits(&store, &mut index, &needs::notes(dir), &chase::open(dir), place.account, when::now())?, ..Hits::default() },
                 None if place.folder == Folder::Clients => Hits { rows: clients.rows(&store, &mut index, place.account, when::now())?, ..Hits::default() },
+                None if place.folder == Folder::Calls => Hits { rows: with_calls(&store, &mut index, place.account), ..Hits::default() },
                 None => Hits { rows: index.place(&place.folder.filter(place.account, today)), ..Hits::default() },
             };
             // As in Edison, a mail that was just read stays among the unread ones until the person leaves the list.

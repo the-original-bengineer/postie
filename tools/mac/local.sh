@@ -55,11 +55,22 @@ plutil -insert PostieCommit -string "$commit" "$new/Contents/Info.plist"
 [ -z "$changed" ] || plutil -insert PostieChanged -bool true "$new/Contents/Info.plist"
 # The program that asks the model of macOS for drafts. Without Xcode 26 the app has the other model for that.
 mkdir "$new/Contents/Helpers"
-if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$new/Contents/Helpers/apple" 2>/dev/null; then
-  codesign --force --sign "${MAC_SIGNER:--}" "$new/Contents/Helpers/apple"
+helpers=$new/Contents/Helpers
+if xcrun swiftc -O -target arm64-apple-macos26.0 mac/apple.swift -o "$helpers/apple" 2>/dev/null; then
+  codesign --force --sign "${MAC_SIGNER:--}" "$helpers/apple"
 else
-  rmdir "$new/Contents/Helpers" 2>/dev/null || rm -rf "$new/Contents/Helpers"
+  rm -f "$helpers/apple"
 fi
+# The program that turns the speech of a call into words. Without it a call is only sound. The first time Swift fetches the package for it.
+if (cd "$root" && MACOSX_DEPLOYMENT_TARGET=14.0 xcrun swift build -c release --package-path "$copy/mac/listen" --scratch-path "$root/target/listen") > "$built/listen.log" 2>&1 \
+  && listen=$(xcrun swift build -c release --package-path "$copy/mac/listen" --scratch-path "$root/target/listen" --show-bin-path 2>/dev/null) && [ -x "$listen/listen" ]; then
+  cp "$listen/listen" "$helpers/listen"
+  codesign --force --sign "${MAC_SIGNER:--}" "$helpers/listen"
+else
+  tail -n 15 "$built/listen.log" >&2
+  echo "The part that turns calls into words could not be built, so calls are only recorded as sound. The lines above say why. Everything else works." >&2
+fi
+rmdir "$helpers" 2>/dev/null || true
 codesign --force --sign "${MAC_SIGNER:--}" "$new"
 codesign --verify --strict "$new"
 # It has to start on this Mac before it takes the place of one that does.

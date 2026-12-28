@@ -3,8 +3,8 @@ Mailwoot, a native mail app for the Mac
 This is a changed version of Mailwoot 0.1.11 (https://github.com/blackshrub/mailwoot), made by Ben Ashby from 25 December 2026 on. It is not the
 original, and the makers of the original have no part in it. It is called Postie and has an icon of its own. Added: agents such as Claude can work
 with the mail (the folder agent, mac/src/agents.rs, tools/mac and AGENT.md), lists of what needs the person and whom they wait for, a panel for
-Claude and ChatGPT (mac/src/claude.rs), notes about how the person writes (mac/src/style.rs), their free times (mac/src/diary.rs) and a calendar
-(the folder agenda, mac/src/planner.rs and mac/src/week.rs). Changed: the name, the icon and the identifier of the app, and the places where the
+Claude and ChatGPT (mac/src/claude.rs), notes about how the person writes (mac/src/style.rs), their free times (mac/src/diary.rs), a calendar
+(the folder agenda, mac/src/planner.rs and mac/src/week.rs) and a recorder for calls (agent/src/calls, mac/src/recorder.rs and mac/listen). Changed: the name, the icon and the identifier of the app, and the places where the
 new parts meet the old ones. The licence is the same, GPL-3.0.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License,
@@ -49,3 +49,8 @@ resvg, usvg (Apache-2.0 or MIT) and tiny-skia (BSD 3-Clause) for the logos of se
 
 Drafts of answers: only when a person asks for it, Mailwoot downloads two files that are not part of the app: the language model Qwen3.5 of Alibaba
 (Apache-2.0), in the form that Unsloth packed, from huggingface.co, and the program llama.cpp (MIT) from its releases on github.com.
+
+Calls: the program that turns speech into words is built with FluidAudio (https://github.com/FluidInference/FluidAudio), Apache License 2.0, and what that brings along.
+With the first call it downloads two sets of files from huggingface.co that are not part of the app, both under CC BY 4.0 and changed into the form of Core ML by FluidInference:
+- Parakeet Ultra (https://huggingface.co/moondream/parakeet-ultra) of Moondream, made from Parakeet TDT 0.6B v3 of NVIDIA, for the words
+- speaker-diarization-community-1 of pyannote (https://huggingface.co/pyannote/speaker-diarization-community-1), for telling voices apart

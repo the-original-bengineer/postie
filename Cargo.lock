@@ -25,6 +25,7 @@ dependencies = [
  "engine",
  "libc",
  "sample",
+ "serde",
  "serde_json",
 ]
 

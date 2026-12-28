@@ -342,7 +342,8 @@ fn is_unseen() -> bool {
 }
 
 fn take_over() {
-    if !crate::composer::busy() && !crate::drafts::is_coming() && install() {
+    // A call that is recorded goes on without a window, and it must not lose its other half.
+    if !crate::recorder::is_busy() && !crate::composer::busy() && !crate::drafts::is_coming() && install() {
         quiet::start_over(true);
     }
 }
@@ -381,7 +382,7 @@ fn hush() {
 /// The new version is on this Mac.
 fn arrived(version: &str) {
     // Nobody is surprised by it: it is the first moment, or the toast has said so.
-    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() {
+    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() && !crate::recorder::is_busy() {
         return restart();
     }
     hush();
@@ -429,6 +430,9 @@ pub fn say_here(version: &str) {
 
 /// Lets the new version take over and shows the person where they were.
 pub fn restart() {
+    if crate::recorder::is_busy() {
+        return toast::warn("A call is still being recorded or written up. Update when it is done.");
+    }
     let mut along = vec!["--updated".into(), own_version().into()];
     with_window(|w| if w.window.isVisible() { along.extend(["--at".into(), w.spot()]) });
     ALONG.set(along);

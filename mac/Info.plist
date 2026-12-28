@@ -19,9 +19,11 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
+  <key>NSAudioCaptureUsageDescription</key><string>Mailwoot records what the others say in your calls, so that you get a transcript and a summary. The sound stays on this Mac.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Claude can then suggest times when you are free. It gets no titles, places or people from your calendars.</string>
   <key>NSContactsUsageDescription</key><string>Mailwoot shows the photos of your contacts beside their mail. They stay on this Mac.</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Mailwoot records what you say in your calls, so that you get a transcript and a summary. The sound stays on this Mac.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

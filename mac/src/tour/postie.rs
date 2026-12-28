@@ -8,7 +8,7 @@ use engine::when;
 
 use super::*;
 use crate::side::{self, Side};
-use crate::{card, claude, clear, client, mates, missed, papers, plan, planner, quick, start, stead, week};
+use crate::{calls, card, claude, clear, client, hover, mates, missed, papers, plan, planner, quick, recorder, start, stead, week};
 
 const ANA: &str = "ana@studionorte.example";
 
@@ -179,6 +179,16 @@ pub fn steps() -> Vec<Step> {
         ("the versions of a contract", || stead::choose("3 versions"), Late(|| stead::is(stead::What::Files)), Main),
         ("only contracts in the dark", || { stead::choose("Contracts"); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
         ("files with one client", || { theme("light"); stead::choose("All"); papers::open("chenandmoss.example"); }, Late(|| stead::is(stead::What::Files) && client::chosen().is_some()), Main),
+        ("all calls", || { theme("light"); stead::choose("All"); with_window(|w| w.header.search("")); calls::pretend(); with_window(|w| w.places.choose(Place { account: None, folder: Folder::Calls })); }, Late(|| stead::is(stead::What::Calls) && calls::told().0 > 2), Main),
+        ("a call that is written up", || calls::open(calls::told().1), Late(|| stead::is(stead::What::Calls)), Main),
+        ("what was said in it", || calls::turn_to(1), Late(|| stead::is(stead::What::Calls)), Main),
+        ("the call in the dark", || theme("dark"), Here(|| crate::draw::themed(|t| t.dark)), Main),
+        ("my notes of a call", || { theme("light"); calls::turn_to(2); }, Late(|| stead::is(stead::What::Calls)), Main),
+        ("a call on the page of its client", || { calls::turn_to(0); client::open("chenandmoss.example"); }, Late(|| stead::is(stead::What::Client) && client::chosen().is_some()), Main),
+        ("a call goes on", || recorder::pretend(calls::live().map(|call| (call, recorder::Stage::Records, 754.0))), Here(|| visible_window(hover::is_bar).is_some()), Of::Window(hover::is_bar)),
+        ("notes beside a call", || (), Here(|| visible_window(hover::is_notes).is_some()), Of::Window(hover::is_notes)),
+        ("a call that is over", || recorder::pretend(calls::live().map(|call| (call, recorder::Stage::Writes, 754.0))), Here(|| visible_window(hover::is_bar).is_some()), Of::Window(hover::is_bar)),
+        ("no call any more", || recorder::pretend(None), Here(|| visible_window(hover::is_bar).is_none()), Nothing),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),
         ("mail over an hour", || week::hold(true), Here(week::is_shown), Main),
         ("an event", || { week::hold(false); week::choose("Cover"); }, Here(card::is_open), Cards),

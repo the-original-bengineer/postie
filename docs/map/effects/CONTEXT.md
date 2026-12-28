@@ -17,6 +17,7 @@
 | Mail rendering or a window action | [AppKit](../objects/window.md) | [Engine page rendering](../../../engine/CONTEXT.md) | Assistant permissions |
 | New tool, access or automatic sorting | [Assistant access](../objects/assistant.md) | [MCP call](../processes/assistant-call.md), [restricted tools](../lessons/restricted-tools.md) | Outbox transport |
 | Needs You, Follow Up or writing style | [Assistant](../../../agent/CONTEXT.md) | [Mac consumers](../../../mac/CONTEXT.md), [message identity](../objects/mail.md) | Event persistence |
+| Recording, transcript or summary of a call | [Recorded calls](../objects/calls.md) | [Assistant access](../objects/assistant.md), [mail rows](../objects/window.md) | Mail sync and delivery |
 | Free time, invitation or RSVP | [Event model](../objects/calendar.md) | [Proposal to send](../processes/invitation.md), [availability](../lessons/availability.md) | Mail delivery retries |
 | Update Mailwoot or change packaging | [Fork](../objects/fork.md) | [Overlap review](../../../tools/CONTEXT.md#upstream-updates), [test doubles](../objects/fixtures.md) | Publication or installation |
 | Change guidance, standards or hooks | [Map maintenance](../CONTEXT.md) | [Engineering checks](../../architecture/engineering/CONTEXT.md), [regressions](../../../_tools/tests/test_workflow.py) | App behaviour |

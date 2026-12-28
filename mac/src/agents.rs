@@ -41,6 +41,8 @@ thread_local! {
     static MEETING: RefCell<Option<Meeting>> = const { RefCell::new(None) };
     /// The one client about whom the person asks what was agreed, while Claude looks for that.
     static CLIENT: RefCell<Option<Client>> = const { RefCell::new(None) };
+    /// The one call whose summary is written now.
+    static CALL: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// The other half of this, without a window and without mail: it speaks with the agent that started it.
@@ -191,6 +193,11 @@ pub fn settles(one: Option<Client>) {
     CLIENT.set(one);
 }
 
+/// From now on this is the call whose summary may be written, or none.
+pub fn sums(one: Option<u32>) {
+    CALL.set(one);
+}
+
 /// For what the app itself writes in the same way, on a thread that is not the one of the window.
 pub fn desk(dir: &std::path::Path) -> Result<agent::desk::Desk, String> {
     agent::desk::Desk::open(dir, Arc::new(Mac))
@@ -320,5 +327,13 @@ impl App for Mac {
 
     fn agreed(&self) {
         DispatchQueue::main().exec_async(crate::client::agreed);
+    }
+
+    fn call(&self) -> Option<Result<u32, String>> {
+        there(SOON, |tell| _ = tell.send(CALL.get().ok_or("No call waits for a summary now.".to_string())))
+    }
+
+    fn summed(&self) {
+        DispatchQueue::main().exec_async(crate::calls::renew);
     }
 }

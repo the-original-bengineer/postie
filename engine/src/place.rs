@@ -24,6 +24,8 @@ pub enum Folder {
     Clients,
     /// Mail that brought files, beside the page that has all documents by client.
     Files,
+    /// Mail that a recorded call belongs to, beside the page that has all calls. Which mail that is, the calls say.
+    Calls,
     /// The week of the person. There is no mail in it, so its filter is only there because each place has one.
     Calendar,
     /// One of the person's own labels, by its number.
@@ -38,7 +40,7 @@ impl Folder {
     /// The folder that `{:?}` wrote down.
     pub fn read(text: &str) -> Option<Self> {
         let label = || text.strip_prefix("Label(")?.strip_suffix(')')?.parse().ok().map(Self::Label);
-        Self::LISTED.into_iter().chain([Self::Subscriptions, Self::Needs, Self::Waits, Self::Clients, Self::Files, Self::Calendar]).find(|folder| format!("{folder:?}") == text).or_else(label)
+        Self::LISTED.into_iter().chain([Self::Subscriptions, Self::Needs, Self::Waits, Self::Clients, Self::Files, Self::Calls, Self::Calendar]).find(|folder| format!("{folder:?}") == text).or_else(label)
     }
 
     pub fn name(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Folder {
             Self::Waits => "Follow Up",
             Self::Clients => "Clients",
             Self::Files => "Files",
+            Self::Calls => "Calls",
             Self::Calendar => "Calendar",
             // Its name is in the store.
             Self::Label(_) => "Label",
@@ -65,7 +68,7 @@ impl Folder {
     }
 
     /// The ones that gather the mail of all accounts, under "All Inboxes". Edison has them under the last account.
-    pub const GATHERED: [Self; 10] = [Self::Needs, Self::Waits, Self::Clients, Self::Files, Self::Unread, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
+    pub const GATHERED: [Self; 11] = [Self::Needs, Self::Waits, Self::Clients, Self::Calls, Self::Files, Self::Unread, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
 
     /// What a person may write after `in:`.
     pub fn named(name: &str) -> Option<Self> {
@@ -89,6 +92,7 @@ impl Folder {
             Self::Drafts => Filter { all: DRAFT, ..usual },
             Self::Sent | Self::Waits => Filter { all: SENT, ..usual },
             Self::Subscriptions => Filter { all: LIST, ..usual },
+            Self::Calls => usual,
             Self::Files => Filter { all: FILES, none: GONE | TRASH | SPAM | LIST, ..usual },
             Self::Spam => Filter { all: SPAM, none: GONE | TRASH, ..usual },
             Self::Trash => Filter { all: TRASH, none: GONE, ..usual },
@@ -121,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_folder_comes_back_from_its_text() {
-        for folder in Folder::LISTED.into_iter().chain([Folder::Subscriptions, Folder::Needs, Folder::Waits, Folder::Clients, Folder::Files, Folder::Calendar, Folder::Label(41)]) {
+        for folder in Folder::LISTED.into_iter().chain([Folder::Subscriptions, Folder::Needs, Folder::Waits, Folder::Clients, Folder::Files, Folder::Calls, Folder::Calendar, Folder::Label(41)]) {
             assert_eq!(Folder::read(&format!("{folder:?}")), Some(folder));
         }
         assert!(["", "Label", "Label()", "Label(-1)", "inbox"].iter().all(|text| Folder::read(text).is_none()));

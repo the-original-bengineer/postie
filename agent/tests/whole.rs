@@ -14,6 +14,7 @@ use agent::promises::{self, Promise, Promises};
 use agent::free::Calendar;
 use agent::agreed;
 use agent::brief::{self, Meeting};
+use agent::calls;
 use agent::{App, Before, Reach, Writer, door, morning, style, talk};
 use engine::changes::{Action, Undo};
 use engine::compose::{Letter, Origin};
@@ -42,6 +43,7 @@ struct Fake {
     wishes: Mutex<Vec<agenda::Wish>>,
     meeting: Mutex<Option<Meeting>>,
     client: Mutex<Option<agreed::Client>>,
+    call: Mutex<Option<u32>>,
 }
 
 fn now() -> i64 {
@@ -151,6 +153,14 @@ impl App for Fake {
     fn agreed(&self) {
         self.sorted.fetch_add(1_000, Ordering::Relaxed);
     }
+
+    fn call(&self) -> Option<Result<u32, String>> {
+        Some(self.call.lock().unwrap().ok_or("No call waits for a summary.".into()))
+    }
+
+    fn summed(&self) {
+        self.sorted.fetch_add(10_000, Ordering::Relaxed);
+    }
 }
 
 struct Trial {
@@ -167,7 +177,7 @@ impl Trial {
         let _ = std::fs::remove_dir_all(&dir);
         sample::fill(&dir, count, when::now()).unwrap();
         let store = Mutex::new(Store::open(&dir.join("mail.db")).unwrap());
-        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default(), client: Mutex::default() });
+        let app = Arc::new(Fake { dir, open: true.into(), store, undo: Mutex::default(), drafts: Mutex::default(), count: 1.into(), before: Mutex::default(), writing: false.into(), sorted: 0.into(), styled: 0.into(), calendar: Mutex::new(Ok(Calendar::default())), wishes: Mutex::default(), meeting: Mutex::default(), client: Mutex::default(), call: Mutex::default() });
         door::open(&app.dir, app.clone()).unwrap();
         Self { app }
     }
@@ -629,6 +639,35 @@ fn notes_what_was_agreed_with_one_client() {
     assert!(read["since"].is_string() && read["noted"][0]["what"] == "The print costs 4,800.");
     // In the panel, where the person talks, there is no such thing.
     assert!(trial.call("read_client", json!({})).is_err() && trial.call("note_agreed", json!({ "client": place, "entries": entry(theirs) })).is_err());
+}
+
+#[test]
+fn writes_the_summary_of_one_call() {
+    let trial = Trial::of("call", 40);
+    let say = |calls: &[(&str, Value)]| {
+        let asked: String = calls.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Call, Cursor::new(asked), &mut said).unwrap();
+        String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["result"].clone()).map(|one| (one["isError"] == false).then(|| serde_json::from_str::<Value>(one["content"][0]["text"].as_str().unwrap()).unwrap())).collect::<Vec<_>>()
+    };
+    let line = calls::Line { from: 4.0, till: 9.0, words: "We take 150 copies.".into(), ..calls::Line::default() };
+    for id in [700, 900] {
+        calls::save(&trial.app.dir, &calls::Call { id, end: id + 60, long: 60.0, title: "The cover".into(), lines: vec![line.clone()], ..calls::Call::default() }).unwrap();
+    }
+    assert!(say(&[("read_call", json!({}))])[0].is_none(), "no call waits");
+    *trial.app.call.lock().unwrap() = Some(700);
+    let read = say(&[("read_call", json!({}))]).remove(0).unwrap();
+    assert!(read["call"] == 700 && read["said"] == "[4] The others: We take 150 copies.\n" && read["next"].is_null());
+    let done = say(&[
+        ("save_call_summary", json!({ "call": 900, "short": "x" })), ("save_call_summary", json!({ "call": 700 })), ("search_mail", json!({ "query": "a" })), ("list_accounts", json!({})), ("write_draft", json!({ "body": "x" })),
+        ("save_call_summary", json!({ "call": 700, "short": "They take 150 copies.", "decided": [{ "words": "150 copies", "at": 4 }] })),
+    ]);
+    assert_eq!(done.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, false, false, true]);
+    assert_eq!(trial.app.sorted.load(Ordering::Relaxed), 10_000);
+    let kept = calls::of(&trial.app.dir, 700).unwrap();
+    assert!(kept.summary.decided[0].at == Some(4.0) && kept.lines == [line] && calls::of(&trial.app.dir, 900).unwrap().summary.is_empty());
+    // In the panel, where the person talks, there is no such thing.
+    assert!(trial.call("read_call", json!({})).is_err() && trial.call("save_call_summary", json!({ "call": 700, "short": "x" })).is_err());
 }
 
 #[test]

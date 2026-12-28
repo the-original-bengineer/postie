@@ -12,7 +12,7 @@ test: changes_only_drafts_of_its_own
 
 # Respect a draft after the user takes over
 
-Reviewed: 72e9cfc8e895c022
+Reviewed: d730b3807bff8d9c
 Sources: `agent/src/desk.rs`, `agent/tests/whole.rs`, `engine/src/outbox.rs`, `engine/src/store.rs`, `mac/src/agents.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ The same Message-ID can survive a user edit. Treating it as continuing permissio
 
 ## Correction
 
-[Desk::change](../../../agent/src/desk.rs#L700-L724) checks a closed draft against its recorded outbox revision. The mail worker verifies account, marker, revision and unscheduled status inside the write transaction. A human edit transfers control to the person, even if the text stays the same. The assistant can read only its own unchanged drafts.
+[Desk::change](../../../agent/src/desk.rs#L723-L747) checks a closed draft against its recorded outbox revision. The mail worker verifies account, marker, revision and unscheduled status inside the write transaction. A human edit transfers control to the person, even if the text stays the same. The assistant can read only its own unchanged drafts.
 
 ## Verification
 
-Run `cargo test --locked -p agent changes_only_drafts_of_its_own`. The [regression](../../../agent/tests/whole.rs#L352-L383) checks an allowed rewrite, an open draft, an intervening human edit and an unrelated draft. Also run `cargo test --locked -p agent --test whole` for recipient edits, scheduling, mixed threads and automatic cleanup.
+Run `cargo test --locked -p agent changes_only_drafts_of_its_own`. The [regression](../../../agent/tests/whole.rs#L362-L393) checks an allowed rewrite, an open draft, an intervening human edit and an unrelated draft. Also run `cargo test --locked -p agent --test whole` for recipient edits, scheduling, mixed threads and automatic cleanup.

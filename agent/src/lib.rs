@@ -15,6 +15,7 @@ use engine::worker::Paper;
 pub mod agreed;
 pub mod answer;
 pub mod brief;
+pub mod calls;
 pub mod chase;
 pub mod claude;
 pub mod codex;
@@ -55,13 +56,15 @@ pub enum Reach {
     Brief,
     /// Looks at mail, and notes what the person and one client have agreed.
     Agreed,
+    /// Reads one recorded call and hands in its summary. It sees no mail and no calendar.
+    Call,
 }
 
 /// Before the number of the mail, as `Reach::Chase` is called.
 const CHASE: &str = "chase-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 6] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed")];
+    pub const NAMED: [(Self, &str); 7] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -91,7 +94,7 @@ impl Reach {
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Call => 0,
             Self::Chase(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -106,11 +109,14 @@ impl Reach {
         if self == Self::Agreed {
             return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed");
         }
+        if self == Self::Call {
+            return matches!(tool, "read_call" | "save_call_summary");
+        }
         if matches!(self, Self::Chase(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
-            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" => false,
+            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "read_call" | "save_call_summary" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,
@@ -226,4 +232,10 @@ pub trait App: Send + Sync {
 
     /// Something was noted about that client.
     fn agreed(&self);
+
+    /// The recorded call whose summary is to be written now, by its name in `calls`. An error says that there is none.
+    fn call(&self) -> Option<Result<u32, String>>;
+
+    /// That summary was handed in.
+    fn summed(&self);
 }

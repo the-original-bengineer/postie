@@ -263,7 +263,7 @@ fn later(act: impl FnOnce() + Send + 'static) {
 }
 
 /// A few words on their own colour. Gives where they begin.
-fn pill(form: &Form, right: f64, middle: f64, words: &str, color: u32) -> f64 {
+pub fn pill(form: &Form, right: f64, middle: f64, words: &str, color: u32) -> f64 {
     let wide = themed(|t| t.tag.width(words)).ceil() + 18.0;
     text(form, rect(right - wide, middle - 10.0, wide, 20.0), words, move |pen, t, area, words| {
         pen.round(area, 10.0, &rgba(color, if t.dark { 0.32 } else { 0.15 }));
@@ -272,13 +272,13 @@ fn pill(form: &Form, right: f64, middle: f64, words: &str, color: u32) -> f64 {
     right - wide
 }
 
-fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
+pub fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
     text(form, rect(x, y, room, 20.0), words, |pen, t, area, words| _ = pen.text(&t.strong, &t.text, words, area.origin.x, area.origin.y, 20.0, area.size.width));
     y + 28.0
 }
 
 /// The ground under lines that belong together, with a thin line between them.
-fn ground(form: &Form, x: f64, y: f64, room: f64, count: usize) {
+pub fn ground(form: &Form, x: f64, y: f64, room: f64, count: usize) {
     form.paint(rect(x, y, room, count as f64 * LINE), move |pen, t, area| {
         pen.round(area, 14.0, &t.field);
         for n in 1..count {
@@ -425,6 +425,8 @@ fn one(form: &Form, place: &str, x: f64, room: f64) -> f64 {
             y += 24.0;
         }
     }
+
+    y = crate::calls::of_client(form, &firm.place, x, y, room);
 
     if !firm.people.is_empty() {
         let shown = firm.people.len().min(PEOPLE);
@@ -583,7 +585,7 @@ fn agreements(form: &Form, firm: &Firm, files: &[(u32, u32, String, String)], x:
 }
 
 /// Opens the mail that says so. After all mail was fetched anew its number belongs to another one.
-fn show(mail: u32, date: u32) {
+pub fn show(mail: u32, date: u32) {
     let mut is_it = false;
     with_mails(|mails| is_it = mails.is_of(mail, date));
     if is_it { claude::go_to(mail) } else { toast::show("This mail is not here any more", None, 5.0) }
@@ -614,7 +616,7 @@ fn leave_out(place: String, name: String) {
     }))), 6.0);
 }
 
-fn face(form: &Form, name: &str, address: &str, trusted: bool, area: CGRect) {
+pub fn face(form: &Form, name: &str, address: &str, trusted: bool, area: CGRect) {
     let (name, address) = (name.to_string(), address.to_string());
     form.paint(area, move |pen, t, area| match faces::guest(&address).filter(|_| trusted) {
         Some(face) => pen.face(&face, area, &t.line),
@@ -627,7 +629,7 @@ fn face(form: &Form, name: &str, address: &str, trusted: bool, area: CGRect) {
 }
 
 /// A button with a picture. Gives where the next one begins.
-fn button(form: &Form, x: f64, y: f64, icon: Pick, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
+pub fn button(form: &Form, x: f64, y: f64, icon: Pick, words: &str, act: impl Fn() + Clone + Send + 'static) -> f64 {
     let wide = themed(|t| t.side.width(words)).ceil() + 52.0;
     let button = Button::new(form.page.mtm(), rect(x, y, wide, BUTTON), Some((icon, 15.0)), words, "", Style::Framed, false, move || later(act.clone()));
     form.known(words, rect(x, y, wide, BUTTON));

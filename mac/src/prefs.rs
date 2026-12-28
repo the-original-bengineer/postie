@@ -1633,10 +1633,26 @@ fn brief(form: &mut Form, now: &Settings) {
     }
 }
 
+/// How a call begins to be recorded, and what stays of it.
+fn calls(form: &mut Form, now: &Settings) {
+    use agent::calls::watch::Starts;
+    form.head("Calls");
+    let names: Vec<String> = Starts::ALL.iter().map(|one| one.2.to_string()).collect();
+    let chosen = Starts::ALL.iter().position(|one| one.0 == Starts::read(&now.records_calls)).unwrap_or(0);
+    form.choice("When you join a call", &names, chosen, |n| {
+        set(|settings| settings.records_calls = Starts::ALL[n].1.into());
+        crate::calls::renew();
+    });
+    form.check("Keep the sound for 30 days", now.keeps_sound, |on| set(|settings| settings.keeps_sound = on));
+    form.row();
+    form.say("Calls are recorded and turned into words on this Mac. The first one fetches the speech model, about 630 MB. When a call is over, the assistant that you use here writes the summary, if it may read your mail. It gets the words and your notes, and never the sound.", WIDE - 2.0 * LEFT);
+}
+
 fn general(form: &mut Form, now: &Settings) {
     updates(form, now);
     agents(form, now);
     calendar(form, now);
+    calls(form, now);
     brief(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");

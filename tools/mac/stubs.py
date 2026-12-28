@@ -8,7 +8,7 @@ import os
 import sys
 root = sys.argv[1]
 FRAMEWORKS = dict.fromkeys('ImageIO CoreFoundation CoreGraphics QuartzCore CoreText IOSurface CoreVideo CoreImage CoreData CloudKit Security '
-                           'JavaScriptCore WebKit Quartz UserNotifications UniformTypeIdentifiers Carbon Metal IOKit Network ServiceManagement'.split(), 'A')
+                           'JavaScriptCore WebKit Quartz UserNotifications UniformTypeIdentifiers Carbon Metal IOKit Network ServiceManagement CoreAudio AVFoundation'.split(), 'A')
 FRAMEWORKS.update(AppKit='C', Foundation='C')
 libs = {'usr/lib/libSystem.tbd': '/usr/lib/libSystem.B.dylib', 'usr/lib/libobjc.tbd': '/usr/lib/libobjc.A.dylib',
         'usr/lib/libiconv.tbd': '/usr/lib/libiconv.2.dylib', 'usr/lib/libc++.tbd': '/usr/lib/libc++.1.dylib',
@@ -25,6 +25,11 @@ SYMBOLS = {
         _NSViewFrameDidChangeNotification _NSWindowDidBecomeKeyNotification _NSWindowDidBecomeMainNotification
         _NSWindowDidChangeOcclusionStateNotification _NSWindowDidDeminiaturizeNotification _NSWindowDidMiniaturizeNotification
         _NSWindowDidResignKeyNotification _NSWindowDidResignMainNotification _NSWindowWillCloseNotification''',
+    'AVFoundation': '''
+        _AVMediaTypeAudio''',
+    'CoreAudio': '''
+        _AudioDeviceCreateIOProcID _AudioDeviceDestroyIOProcID _AudioDeviceStart _AudioDeviceStop _AudioHardwareCreateAggregateDevice
+        _AudioHardwareDestroyAggregateDevice _AudioObjectGetPropertyData _AudioObjectGetPropertyDataSize''',
     'CoreFoundation': '''
         _CFArrayCreate _CFAttributedStringCreate _CFDataCreate _CFDictionaryCreate _CFEqual _CFLocaleCreate _CFNumberCreate _CFRelease _CFRetain
         _CFStringCreateWithBytes _CFStringCreateWithBytesNoCopy _CFStringGetHyphenationLocationBeforeIndex _CFStringIsHyphenationAvailableForLocale

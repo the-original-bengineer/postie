@@ -666,7 +666,7 @@ pub fn takes(what: What) -> bool {
 }
 
 /// The first name of the person, as they sign their mail.
-fn own_name() -> String {
+pub fn own_name() -> String {
     let mut address = String::new();
     with_mails(|mails| address = mails.accounts.borrow().first().map(|own| own.address.clone()).unwrap_or_default());
     let name = settings::with(|settings| settings.sender(&address));

@@ -74,7 +74,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[name = "PostieCard"]
     #[ivars = ()]
-    struct Panel;
+    pub struct Panel;
 
     impl Panel {
         #[unsafe(method(canBecomeKeyWindow))]
@@ -294,39 +294,7 @@ pub fn show(event: &Event) {
     let screen = NSScreen::mainScreen(mtm).map_or(rect(0.0, 0.0, 1440.0, 900.0), |screen| screen.visibleFrame());
     let high = 460.0;
     let area = rect(screen.origin.x + screen.size.width - WIDE - EDGE, screen.origin.y + screen.size.height - high - EDGE, WIDE, high);
-    // SAFETY: the usual way to make a window, and this program keeps it for as long as it needs it, so AppKit may not release it.
-    let panel: Retained<Panel> = unsafe {
-        let panel: Retained<Panel> = msg_send![
-            super(Panel::alloc(mtm).set_ivars(())), initWithContentRect: area, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: NSBackingStoreType::Buffered, defer: false
-        ];
-        panel.setReleasedWhenClosed(false);
-        panel
-    };
-    panel.setOpaque(false);
-    panel.setBackgroundColor(Some(&NSColor::clearColor()));
-    panel.setHasShadow(true);
-    panel.setHidesOnDeactivate(false);
-    panel.setBecomesKeyOnlyIfNeeded(true);
-    panel.setMovableByWindowBackground(true);
-    panel.setLevel(FLOATING);
-    panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary);
-    // What is on it is for the person, and not for whoever sees their shared screen. Not every app that records a screen keeps to that.
-    panel.setSharingType(NSWindowSharingType::None);
-    // SAFETY: a name that AppKit has had since macOS 10.14.
-    panel.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
-    panel.setTitle(&NSString::from_str(&event.title));
-
-    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), rect(0.0, 0.0, WIDE, high));
-    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
-    blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    blur.setState(NSVisualEffectState::Active);
-    blur.setWantsLayer(true);
-    if let Some(layer) = blur.layer() {
-        layer.setCornerRadius(PILL / 2.0);
-        layer.setMasksToBounds(true);
-        layer.setBorderWidth(1.0);
-        layer.setBorderColor(Some(&rgba(0xffffff, 0.18)));
-    }
+    let (panel, blur) = window(mtm, area, &event.title);
     let top = rect(0.0, high - SKY, WIDE, SKY);
     // SAFETY: the usual way to make a view, four times.
     let (dawn, sun, head, pill): (Retained<Dawn>, Retained<Sun>, Retained<Head>, Retained<Pill>) = unsafe {
@@ -377,6 +345,56 @@ pub fn show(event: &Event) {
     panel.setAlphaValue(0.0);
     panel.orderFrontRegardless();
     glide(0.3, move || panel.animator().setAlphaValue(1.0), || {});
+}
+
+/// A dark window without a frame that floats over every other app, and what lies in it. It takes the keyboard only when somebody types in it.
+pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str) -> (Retained<Panel>, Retained<NSVisualEffectView>) {
+    // SAFETY: the usual way to make a window, and this program keeps it for as long as it needs it, so AppKit may not release it.
+    let panel: Retained<Panel> = unsafe {
+        let panel: Retained<Panel> = msg_send![
+            super(Panel::alloc(mtm).set_ivars(())), initWithContentRect: area, styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, backing: NSBackingStoreType::Buffered, defer: false
+        ];
+        panel.setReleasedWhenClosed(false);
+        panel
+    };
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setHasShadow(true);
+    panel.setHidesOnDeactivate(false);
+    panel.setBecomesKeyOnlyIfNeeded(true);
+    panel.setMovableByWindowBackground(true);
+    panel.setLevel(FLOATING);
+    panel.setCollectionBehavior(NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary);
+    // What is on it is for the person, and not for whoever sees their shared screen. Not every app that records a screen keeps to that.
+    panel.setSharingType(NSWindowSharingType::None);
+    // SAFETY: a name that AppKit has had since macOS 10.14.
+    panel.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
+    panel.setTitle(&NSString::from_str(title));
+
+    let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), rect(0.0, 0.0, area.size.width, area.size.height));
+    blur.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    blur.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    blur.setState(NSVisualEffectState::Active);
+    blur.setWantsLayer(true);
+    if let Some(layer) = blur.layer() {
+        layer.setCornerRadius(PILL / 2.0);
+        layer.setMasksToBounds(true);
+        layer.setBorderWidth(1.0);
+        layer.setBorderColor(Some(&rgba(0xffffff, 0.18)));
+    }
+    (panel, blur)
+}
+
+/// The card gets out of the way of what comes over the same call.
+pub fn rest() {
+    if with_card(|card| card.folded) == Some(false) {
+        fold(true);
+    }
+}
+
+/// How much of the right upper corner the card takes.
+pub fn takes() -> f64 {
+    with_card(|card| card.panel.frame().size.height + EDGE).unwrap_or(0.0)
 }
 
 pub fn close() {
