@@ -16,7 +16,7 @@
 
 | | |
 | --- | --- |
-| **Ask Claude or ChatGPT** | A panel beside your mail that knows which conversation is open and can look through your recorded calls. It says which model and which account answers. |
+| **Ask Claude or ChatGPT** | A panel beside your mail that knows which conversation is open and can look through your recorded calls. It says which model answers and how hard it thinks. |
 | **Needs You** | Everybody who waits for your answer, laid between today's meetings or side by side with the mail, and answered right there. Cancelled invitations, receipts and thank-yous stay out, and one line at the foot clears the rest out of your Inbox. |
 | **Clients** | One page for each company that you work with: what is open, what you agreed, the next meeting, the people and the files. |
 | **Calls** | Postie records your calls by itself, turns them into words on your Mac and writes a summary when they end. Each one stands with its client and in the conversation that it belongs to. |

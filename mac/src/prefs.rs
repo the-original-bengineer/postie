@@ -2,7 +2,10 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
+use agent::Helper;
+use agent::claude::SignIn;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use engine::names::picture;
 use engine::store::Account;
@@ -1564,6 +1567,7 @@ fn agents(form: &mut Form, now: &Settings) {
             form.row();
             form.say("ChatGPT works through Codex on this Mac, with your own account and with the same limits as Claude. What it reads goes to OpenAI.", WIDE - 2.0 * LEFT);
         }
+        accounts(form, now);
         form.head("What Claude Does by Itself");
         let midnight = when::midnight(when::now(), 0);
         let clock = move |minutes: u16| when::at(midnight + u32::from(minutes) * 60);
@@ -1627,6 +1631,66 @@ fn agents(form: &mut Form, now: &Settings) {
         });
         form.y += STEP;
     }
+}
+
+thread_local! {
+    /// Who is signed in to the program of each helper, as it said a moment ago. `None` inside is a program that is not on this Mac.
+    static SIGNED_IN: RefCell<[Option<(Instant, Option<SignIn>)>; 2]> = const { RefCell::new([None, None]) };
+    /// The helpers whose programs are being asked.
+    static ASKS: Cell<[bool; 2]> = const { Cell::new([false; 2]) };
+}
+
+/// Asks the program of a helper who is signed in, unless that is known since a moment ago. The tour, whose pictures are kept, asks nobody. The page says so once it has answered.
+fn ask_who(helper: Helper) {
+    const FRESH: Duration = Duration::from_secs(60);
+    let (n, mut asks) = (helper as usize, ASKS.get());
+    if asks[n] || crate::option("--tour").is_some() || SIGNED_IN.with_borrow(|all| all[n].as_ref().is_some_and(|(at, _)| at.elapsed() < FRESH)) {
+        return;
+    }
+    asks[n] = true;
+    ASKS.set(asks);
+    std::thread::spawn(move || {
+        let who = helper.find().map(|program| helper.sign_in(&program));
+        DispatchQueue::main().exec_async(move || {
+            let mut asks = ASKS.get();
+            asks[n] = false;
+            ASKS.set(asks);
+            let is_new = SIGNED_IN.with_borrow_mut(|all| all[n].replace((Instant::now(), who.clone())).is_none_or(|(_, before)| before != who));
+            with(|prefs| if is_new && prefs.tab.get() == Tab::Agents { again() });
+        });
+    });
+}
+
+/// Whose account a helper works with, and on which plan, in one line.
+fn whose(program: &str, who: Option<&Option<SignIn>>) -> String {
+    match who {
+        None => format!("Asking {program}\u{2026}"),
+        Some(None) => format!("{program} is not on this Mac"),
+        Some(Some(SignIn::SignedOut)) => "Not signed in".into(),
+        Some(Some(SignIn::Unknown)) => format!("{program} does not say who is signed in"),
+        Some(Some(SignIn::Connected { method, email, plan, organisation })) => {
+            let plan = if plan.is_empty() { String::new() } else { format!("{plan} plan") };
+            let parts: Vec<&str> = [if email.is_empty() { method.as_str() } else { email }, organisation, &plan].into_iter().filter(|part| !part.is_empty()).collect();
+            parts.join(" \u{b7} ")
+        }
+    }
+}
+
+/// The accounts that the helpers work with. They belong to their programs, so all that can be done here is to say how to use another one.
+fn accounts(form: &mut Form, now: &Settings) {
+    form.head(if now.chatgpt { "Accounts" } else { "Account" });
+    for helper in Helper::ALL.into_iter().filter(|helper| *helper == Helper::Claude || now.chatgpt) {
+        ask_who(helper);
+        let who = SIGNED_IN.with_borrow(|all| all[helper as usize].as_ref().map(|(_, who)| who.clone()));
+        form.row();
+        form.before(helper.name());
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Copy Command", move || crate::start::copy(helper));
+        form.y += 26.0;
+        form.say(&whose(helper.program().0, who.as_ref()), WIDE - 2.0 * LEFT - 160.0);
+    }
+    form.row();
+    let programs = if now.chatgpt { "These are the accounts of Claude Code and Codex on this Mac." } else { "This is the account of Claude Code on this Mac." };
+    form.say(&format!("{programs} To use another one, copy the command, run it in Terminal and sign in."), WIDE - 2.0 * LEFT);
 }
 
 /// The calendars at Google, and the day of the person.
@@ -2082,3 +2146,17 @@ fn times(form: &mut Form, title: &str, about: &str, (at, day): ([u16; 3], u8), o
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_whose_account_it_is() {
+        let who = |organisation: &str, email: &str, plan: &str| Some(SignIn::Connected { method: "claude.ai".into(), email: email.into(), plan: plan.into(), organisation: organisation.into() });
+        assert_eq!(whose("Claude Code", Some(&who("Studio", "casey@example.invalid", "Team"))), "casey@example.invalid \u{b7} Studio \u{b7} Team plan");
+        assert_eq!(whose("Claude Code", Some(&who("", "", ""))), "claude.ai");
+        assert_eq!(whose("Codex", Some(&Some(SignIn::SignedOut))), "Not signed in");
+        assert_eq!(whose("Codex", Some(&None)), "Codex is not on this Mac");
+        assert_eq!(whose("Codex", None), "Asking Codex\u{2026}");
+    }
+}

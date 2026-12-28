@@ -28,13 +28,13 @@ use crate::start::{self, How, USUAL};
 use crate::{agents, calls, glass, panes, settings, toast, with_mails, with_window};
 
 const WIDE: f64 = 340.0;
-/// The slider with the names, and the line with the account under it, which is there only where a helper is let at the mail.
+/// The slider with the names.
 const HEAD: f64 = 50.0;
-const ACCOUNT: f64 = 26.0;
 const SLIDER: f64 = 30.0;
-/// The box for the question with the line over it that says what the helper sees, and the air around it. It floats over the end of what was said.
-const BOX: f64 = 88.0;
+/// The box for the question, with the line over it that says what the helper sees, the one under it that says which model answers, and the air around it. It floats over the end of what was said.
+const BOX: f64 = 118.0;
 const SEES: f64 = 26.0;
+const TASTE: f64 = 40.0;
 const AIR: f64 = 12.0;
 /// So much stays free under the last word, so that the box covers nothing.
 const TAIL: f64 = BOX + AIR + 14.0;
@@ -105,9 +105,10 @@ pub struct State {
     field: OnceCell<Retained<NSTextField>>,
     /// Sends the question, or stops the answer.
     send: OnceCell<Retained<Button>>,
-    /// The names of the helpers, and the account under them.
+    /// The names of the helpers.
     sides: RefCell<Vec<Retained<Button>>>,
-    account: OnceCell<Retained<Button>>,
+    /// Which model answers and how hard it thinks. It stands in the box, beside what is asked.
+    choice: OnceCell<Retained<Button>>,
     /// A new conversation, and away with the panel.
     head: RefCell<Vec<Retained<Button>>>,
     helper: Cell<Helper>,
@@ -681,23 +682,23 @@ pub fn choose(helper: Helper, new: Taste) {
     });
 }
 
-/// What is known about a helper: who is signed in, which model has answered last, and which there are. `None` while somebody is still asking for those.
-pub fn known(helper: Helper) -> (SignIn, String, Option<Vec<Model>>) {
+/// What is known about a helper: which model has answered last, and which there are. `None` while somebody is still asking for those.
+pub fn known(helper: Helper) -> (String, Option<Vec<Model>>) {
     let mut all = Default::default();
     with_panel(|panel| {
         let talk = &panel.ivars().talks.borrow()[helper as usize];
-        all = (talk.account.clone(), talk.model.clone(), (!talk.asks_models).then(|| talk.models.clone()));
+        all = (talk.model.clone(), (!talk.asks_models).then(|| talk.models.clone()));
     });
     all
 }
 
-/// The model that has answered, or else the one that the person has chosen, and how hard it thinks if they said so.
+/// The model that has answered, or else the one that the person has chosen or nothing but that it goes by itself, and how hard it thinks if they said so.
 fn model_line(helper: Helper, talk: &Talk) -> String {
     let taste = taste(helper);
-    let name = if talk.model.is_empty() { talk.models.iter().find(|one| one.id == taste.model).map_or("", |one| &one.name) } else { &talk.model };
+    let name = if talk.model.is_empty() { talk.models.iter().find(|one| one.id == taste.model).map_or("Automatic", |one| &one.name) } else { &talk.model };
     match EFFORTS.iter().find(|one| one.0 == taste.effort) {
-        Some((_, effort)) if !name.is_empty() => format!("{name}, {effort}"),
-        _ => name.into(),
+        Some((_, effort)) => format!("{name}, {effort}"),
+        None => name.into(),
     }
 }
 
@@ -714,7 +715,7 @@ pub fn pretend() {
 
 /// Trial only: the card with the models.
 pub fn card() {
-    with_panel(Panel::show_account);
+    with_panel(Panel::show_models);
 }
 
 /// Trial only: a new conversation.
@@ -836,13 +837,14 @@ impl Panel {
             Button::new(mtm, rect(0.0, 0.0, 80.0, SLIDER), None, Helper::Claude.name(), "Ask Claude", Style::Side, false, with(|this| this.choose(Helper::Claude))),
             Button::new(mtm, rect(0.0, 0.0, 80.0, SLIDER), None, Helper::ChatGpt.name(), "Ask ChatGPT", Style::Side, false, with(|this| this.choose(Helper::ChatGpt))),
         ];
-        let account = Button::new(mtm, rect(0.0, 0.0, 100.0, 24.0), None, "Show Account", "The Model and the Account", Style::Fold, false, with(Self::show_account));
+        let choice = Button::new(mtm, rect(0.0, 0.0, 100.0, 28.0), Some((|i| &i.spark, 13.0)), "Model Automatic", "The Model and How Hard It Thinks", Style::Choice, false, with(Self::show_models));
         let head = [
             Button::icon(mtm, (0.0, 0.0), |i| &i.plus, 18.0, "New Conversation", with(Self::begin_again)),
             Button::icon(mtm, (0.0, 0.0), |i| &i.close, 16.0, "Close", || DispatchQueue::main().exec_async(|| if is_open() { toggle() })),
         ];
-        [&account].into_iter().chain(&head).for_each(|button| this.addSubview(button));
+        head.iter().for_each(|button| this.addSubview(button));
         sides.iter().for_each(|button| bar.addSubview(button));
+        boxed.addSubview(&choice);
         boxed.addSubview(&send);
         let doing = Page::new(mtm, area.size.width);
         doing.bare();
@@ -856,7 +858,7 @@ impl Panel {
         state.doing.set(doing).ok();
         *state.head.borrow_mut() = head.into();
         *state.sides.borrow_mut() = sides.into();
-        state.account.set(account).ok();
+        state.choice.set(choice).ok();
         state.send.set(send).ok();
         state.scroll.set(scroll).ok();
         state.start.set((around, page)).ok();
@@ -877,11 +879,6 @@ impl Panel {
             return How::Off;
         }
         self.with_talk(|talk| if talk.is_missing { How::Missing } else if talk.account == SignIn::SignedOut { How::SignedOut } else { How::Ready })
-    }
-
-    /// Where the head ends.
-    fn top(&self) -> f64 {
-        HEAD + if self.ivars().account.get().is_some_and(|account| !account.isHidden()) { ACCOUNT } else { 0.0 }
     }
 
     /// Where the question is typed.
@@ -923,7 +920,7 @@ impl Panel {
     /// Every part at its place.
     fn place(&self) {
         let state = self.ivars();
-        let (Some(holder), Some((around, _)), Some(field), Some(send), Some(account)) = (state.holder.get(), state.start.get(), state.field.get(), state.send.get(), state.account.get()) else { return };
+        let (Some(holder), Some((around, _)), Some(field), Some(send), Some(choice)) = (state.holder.get(), state.start.get(), state.field.get(), state.send.get(), state.choice.get()) else { return };
         let (Some((on_box, _)), Some((on_bar, _)), Some(ring)) = (state.boxed.get(), state.bar.get(), state.ring.get()) else { return };
         let NSSize { width, height } = self.bounds().size;
         let mut x = 0.0;
@@ -935,13 +932,13 @@ impl Panel {
         for (button, x) in state.head.borrow().iter().zip([width - 72.0, width - 40.0]) {
             button.setFrameOrigin(NSPoint::new(x, (HEAD - 30.0) / 2.0));
         }
-        account.setFrame(rect(6.0, HEAD - 5.0, account.room().min(width - 12.0).max(40.0), 24.0));
-        let (top, space) = (self.top(), self.space());
+        let space = self.space();
         on_box.setFrame(space);
         ring.setFrame(rect(space.origin.x - 2.0, space.origin.y - 2.0, space.size.width + 4.0, BOX + 4.0));
-        field.setFrame(rect(12.0, SEES + 3.0, (space.size.width - 60.0).max(20.0), BOX - SEES - 12.0));
+        field.setFrame(rect(12.0, SEES + 3.0, (space.size.width - 24.0).max(20.0), BOX - SEES - TASTE - 3.0));
+        choice.setFrame(rect(9.0, BOX - 37.0, choice.room().min(space.size.width - 56.0).max(40.0), 28.0));
         send.setFrameOrigin(NSPoint::new(space.size.width - 38.0, BOX - 38.0));
-        let area = rect(1.0, top, (width - 1.0).max(1.0), (height - top).max(0.0));
+        let area = rect(1.0, HEAD, (width - 1.0).max(1.0), (height - HEAD).max(0.0));
         let is_wider = (holder.frame().size.width - area.size.width).abs() > 0.5;
         holder.setFrame(area);
         spark::soften(holder, FADES.0, if field.isHidden() { 0.0 } else { FADES.1 });
@@ -984,11 +981,11 @@ impl Panel {
     fn renew(&self) {
         let (state, how) = (self.ivars(), self.how());
         let (helper, is_busy) = (state.helper.get(), state.stop.borrow().is_some());
-        let (quiet, line) = self.with_talk(|talk| (talk.said.is_empty(), start::line(how, &talk.account, &model_line(helper, talk))));
+        let (quiet, line) = self.with_talk(|talk| (talk.said.is_empty(), model_line(helper, talk)));
         for (side, one) in state.sides.borrow().iter().zip(Helper::ALL) {
             side.is_on(one == helper);
         }
-        if let (Some(field), Some(send), Some(account)) = (state.field.get(), state.send.get(), state.account.get()) {
+        if let (Some(field), Some(send), Some(choice)) = (state.field.get(), state.send.get(), state.choice.get()) {
             let is_ready = matches!(how, How::Ready | How::SignedOut);
             field.setFont(Some(&NSFont::systemFontOfSize(13.0 * panes::zoom())));
             field.setPlaceholderString(Some(&NSString::from_str("Ask, or say what to do")));
@@ -998,9 +995,9 @@ impl Panel {
             state.boxed.get().inspect(|(on_box, _)| on_box.setHidden(!is_ready));
             state.ring.get().inspect(|ring| ring.is_on(is_busy && is_ready));
             send.shows(if is_busy { |i| &i.square } else { |i| &i.sent });
-            account.setHidden(how == How::Off);
+            choice.setHidden(how != How::Ready);
             // The first word is for whoever listens, and the eye gets the rest.
-            account.says(&format!("Show {line}"));
+            choice.says(&format!("Model {line}"));
         }
         if let (Some(scroll), Some((around, _)), Some(words)) = (state.scroll.get(), state.start.get(), state.words.get()) {
             words.setAccessibilityLabel(Some(&NSString::from_str(&format!("Conversation with {}", helper.name()))));
@@ -1122,22 +1119,22 @@ impl Panel {
         });
     }
 
-    /// The line under the names, and the card that it opens, say what holds now.
+    /// The button in the box, and the card that it opens, say what holds now.
     fn says_model(&self) {
-        let (state, how) = (self.ivars(), self.how());
-        let line = self.with_talk(|talk| start::line(how, &talk.account, &model_line(state.helper.get(), talk)));
-        if let Some(account) = state.account.get() {
-            account.says(&format!("Show {line}"));
+        let state = self.ivars();
+        let line = self.with_talk(|talk| model_line(state.helper.get(), talk));
+        if let Some(choice) = state.choice.get() {
+            choice.says(&format!("Model {line}"));
             self.place();
         }
-        DispatchQueue::main().exec_async(start::account_again);
+        DispatchQueue::main().exec_async(start::models_again);
     }
 
-    fn show_account(&self) {
+    fn show_models(&self) {
         let state = self.ivars();
-        if let Some(button) = state.account.get() {
+        if let Some(button) = state.choice.get() {
             self.offer(state.helper.get());
-            start::account(button.frame(), self, state.helper.get());
+            start::models(button, state.helper.get());
         }
     }
 
@@ -1258,10 +1255,8 @@ impl Panel {
                 }
             }
         });
-        if has_model && let Some(account) = state.account.get() {
-            let line = self.with_talk(|talk| start::line(How::Ready, &talk.account, &model_line(helper, talk)));
-            account.says(&format!("Show {line}"));
-            self.place();
+        if has_model {
+            self.says_model();
         }
         if is_over {
             state.stop.take();
