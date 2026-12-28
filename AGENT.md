@@ -11,6 +11,8 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 - **A morning sort**, if you want one.
 - A way in for Claude in its own app, or any other agent that speaks MCP, while Postie is open.
 
+The pictures here are drawn from the app's own code, with invented people and mail. On a Mac the typeface and the symbols differ a little.
+
 ## What the agent can do
 
 | It can | It cannot |
@@ -37,6 +39,13 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 
 `Shift+Cmd+K`. Before you ask anything it offers the questions that you may want to ask. While a mail is open it says something about that one as well, with **Say yes**, **Say no** and **Offer other times**. Claude reads nothing before you press a button or ask. How your day stands is on [your brief](#your-brief).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/models-dark.webp">
+    <img src="docs/images/screens/models-light.webp" width="300" alt="The card over the box for a question: four Claude models to choose from, a slider for how hard it thinks and the switch Let Claude decide">
+  </picture>
+</p>
+
 - **The button in the box** says which model answers and how hard it thinks. A click opens a card where you choose another model and move a slider from quicker to more thorough. The slider has as many steps as the model knows. **Automatic** leaves the model to Claude Code or Codex, and the switch **Let Claude decide** does so with the thinking. The choice holds from your next question on, for each of the two by itself, and only in the panel: the morning sort and the notes for a meeting take what Claude Code gives by itself.
 - **The line in the box** says what Claude sees when you ask now: the open mail or call, or your mail.
 - **Links** in an answer lead to the conversation, or to [the moment in a call](#calls), that it speaks of.
@@ -53,6 +62,13 @@ The page has the room of the list and the mail, and you answer right on it. Pres
 
 - **By time** lays the answers between your meetings of today, the most urgent first, by how long each one takes. What has no place today stands under *Another day*. Until Claude has sorted, days and minutes are a guess.
 - **Side by side** has everybody at the left under *Today*, *This week* and *Can wait*, and the open answer beside them.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/needs-you-side-dark.webp">
+    <img src="docs/images/screens/needs-you-side-light.webp" width="860" alt="Needs You side by side: everybody who waits at the left, the open mail in the middle and the answer to it at the right">
+  </picture>
+</p>
 
 An answer starts from the draft that is there already, from one of the ways to answer that Claude suggests, from times when you are free where somebody asks for one, or from your own words. **Have Claude write it** asks for one draft, and that conversation goes to Anthropic for it. What you begin stays on your Mac until you send it. There are three things to do with each:
 
@@ -80,6 +96,13 @@ The line at the foot says how many others of the last 30 days can leave your Inb
 `G` then `F`, or **Follow Up** in the sidebar. The page lists conversations of the last 45 days where you asked something and nobody has answered for three days, and what Claude says you wait for. It goes by the question marks in your own words, so it needs no agent either. Who has kept you waiting for more than a week stands first.
 
 **Send a nudge from there.** Press a row and it opens in its place, with what you wrote and a nudge below. If one lies ready, that is it. If not, the app has a few plain words. Change what you like and press **Send**. It goes through the same checks as any other mail, and **Undo** takes it back. **Later** brings the conversation back on the day that you pick. **Stop waiting** takes it off the page until there is a new mail in it, and out of your Inbox. What you have begun stays on your Mac until you send it.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/follow-up-dark.webp">
+    <img src="docs/images/screens/follow-up-light.webp" width="800" alt="Follow Up: four people who owe an answer. One row is open with what was asked and a nudge that is ready to send">
+  </picture>
+</p>
 
 Ask Claude *Who hasn't replied?* and it sorts out what is settled and writes a short nudge as a draft where one makes sense.
 
@@ -109,6 +132,13 @@ There are four ways to see them, and the app keeps the one that you chose:
 - **List**: a line for each. A press on the name of a column sorts by it.
 - **Weeks**: twelve weeks of mail and calls as bars, then what is in your calendar.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/clients-dark.webp">
+    <img src="docs/images/screens/clients-light.webp" width="800" alt="Clients as turns, in four columns: your turn, their turn, gone quiet and all good">
+  </picture>
+</p>
+
 Clients stand from A to Z everywhere, and those with a star come first. Choose one, and the others stay at the left. Its page has three tabs. **Overview** shows only what there is:
 
 - **Where things stand**: press **Ask Claude**, and a few lines say what they want, what you wait for and what comes next. The mail with this one client goes to Anthropic for that, and nothing is read before you press. **Look again** has it written anew.
@@ -137,13 +167,34 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 **While you talk** two small windows float over the call. The bar shows that it records, with pause, stop and a bin. The notes have room for your own words and show what is being said. Both can be hidden, and the recording goes on. The menu bar shows that it does and brings the bar back.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/recording-dark.webp">
+    <img src="docs/images/screens/recording-light.webp" width="560" alt="While a call is recorded: the bar with pause, stop and notes, and the window with your own notes above what is being said">
+  </picture>
+</p>
+
 **When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what is worth knowing under headings that fit the call, and who does what until when. Postie uses the assistant selected in your panel when agents are enabled. Without it you still have the transcript.
 
 **The recap mail** is written with the summary, in the way you write: what was decided, who does what until when, and what is still open. It waits in the conversation, on a card under the one of the call. Click the text to change it, or press **Send recap**, and **Undo** takes it back as with any other mail. What was not clear stands in square brackets, and Postie asks before a mail with such a gap leaves. It answers the newest mail that everybody from the call was on, and goes to the guests alone. If there is none, it is a new mail. The card goes when you have sent the mail, opened it or closed the card, or after a week. **Read the recap email** on the page of the call stays. If only your side was heard, no mail is written, and the button makes a plain one from the summary.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/recap-dark.webp">
+    <img src="docs/images/screens/recap-light.webp" width="640" alt="In the conversation: the card of the call with its summary, and under it the recap mail that is ready to send">
+  </picture>
+</p>
+
 **Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart. In a Google Meet call in Chrome or a browser like it, and in the Teams app, Postie sees whose tile is marked as speaking and names the voices by that. Teams in a browser does not show it in a way that Postie can read, so join in the app. Where that gives no clear answer you choose once whose a voice is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
 
 **On the page of a call** three tabs show what was written up, the transcript and your notes. Press a line for the words behind it, and the bar at the foot jumps there to play them. Beside that are the promises to tick off, where a press on the words shows the moment at which they were said, what the call is linked to, and the recap mail or when you sent it. With both Claude and ChatGPT on, press the other name in the summary to have that one write it. **…** has the rest: rename, write it again, keep the sound, delete.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/transcript-dark.webp">
+    <img src="docs/images/screens/transcript-light.webp" width="860" alt="The transcript of a call with a name and a time on each line. The line that is played is marked">
+  </picture>
+</p>
 
 **Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands on a card under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). Where the client or the mail is wrong, change it under **Linked to**. The clients to choose from stand in the order of the alphabet, and typing the first letters goes to one.
 
@@ -174,6 +225,13 @@ The envelope in the menu bar opens a menu that changes with the moment, also whi
 
 `G` then `P`, or **Files** in the sidebar. Every contract, quote, order, deck, sheet and document that went back and forth. It is put together on your Mac from the names of the files, without an agent, and nothing is fetched before you open it. So the cover of a file is drawn by its kind, and is no picture of what is in it.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/files-dark.webp">
+    <img src="docs/images/screens/files-light.webp" width="860" alt="Files by client: a shelf for each client with drawn covers, and the chosen file with its older versions at the right">
+  </picture>
+</p>
+
 - **By client** has a shelf for each client from A to Z, those with a star first. **By date** has the newest first. **List** has a line for each, and a press on the name of a column sorts by it.
 - **Versions.** *Print agreement v1*, *Print agreement v2* and *Print agreement signed* are one document, with the newest on top. A file that somebody only passed on once more is no new version. Invoices, receipts, minutes and the like stand each for itself, and orders that come one after the other lie in one pile.
 - **Look.** Press a file, and beside the others stands more about it: who sent it, its older versions, **Open** and **Show the mail**. Press it twice, and it opens at once in Quick Look.
@@ -186,6 +244,13 @@ After you add an account, the names of files in old mail come last, so the page 
 ## Search anything
 
 Press `/` or the field at the top right, and type. A panel under the field finds mail, people, clients, files, recorded calls and meetings at once, and marks the words where they stand. The list behind it shows all mail with the words, as it always did.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/search-dark.webp">
+    <img src="docs/images/screens/search-light.webp" width="560" alt="The search for the word store: mail, files, a call and a meeting under each other, with the word marked">
+  </picture>
+</p>
 
 - **Order.** Mail comes first. Somebody's name, or that of a client, brings those to the top.
 - **Inside.** It looks into the words of attached files, into what was said in a call and its summary, and into the place, notes and guests of a meeting. A line from a call says who said it and when, and opens the call there.
@@ -228,6 +293,13 @@ Only Google works so far. Invites from Microsoft and others still come and are a
 ## Your brief
 
 Press `B`, the sun beside **New Message**, or **View, Your Brief**. It greets you, says in two lines how the day stands, and shows the next meeting and the four who wait for your answer. All of it is drawn by the app. The sky fills the window, and the sidebar and the toolbar float on it. What you read stands on a plain sheet, which is as tall as what is on it. Press `B` or Escape to go back to your mail.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/brief-dark.webp">
+    <img src="docs/images/screens/brief-light.webp" width="800" alt="The sheet of the brief, without the sky behind it: the next meeting with what waits from its people, three who wait for an answer and one promise that is due today">
+  </picture>
+</p>
 
 - **The sun** stands where your day is now, on a way from your first hour to your last. Drag it, press a meeting, or use the arrow keys, and the page shows that hour: its light, its weather and the meeting that is next from there. `T` or **Back to now** brings it back.
 - **The weather** is real. Clouds, rain, snow, fog, wind and lightning come and go as the forecast for your city says, and the button at the top right says what comes next. It goes by the city that the clock of your Mac is set to. **Settings, Brief** takes another one, or turns it off. If you have chosen less motion in the settings of macOS, nothing moves by itself.

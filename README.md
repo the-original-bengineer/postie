@@ -12,6 +12,13 @@
 > [!NOTE]
 > **Postie is a fork of [Mailwoot](https://github.com/blackshrub/mailwoot) by [blackshrub](https://github.com/blackshrub).** The mail app itself is their work: how it gets, shows, lists and searches mail, and how fast it does that. This fork adds Claude and ChatGPT, a calendar, a name and an icon. It is made for personal use, and the makers of Mailwoot have no part in it. If you want the original app, [get it from them](https://github.com/blackshrub/mailwoot#readme).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/needs-you-dark.webp">
+    <img src="docs/images/screens/needs-you-light.webp" width="900" alt="Needs You: seven people who wait for an answer, laid before a meeting at 14:00. The first mail is open with a written answer beside it">
+  </picture>
+</p>
+
 ## What this fork adds
 
 | | |
@@ -31,9 +38,29 @@
 | **Free times** | Claude can suggest when to meet, and fill in an invite that you send. It sees when you are free, and not what is in your calendar. If you turn it on, it gets one meeting at a time to prepare you for it. |
 | **Morning sort** | Claude sorts what is new once a day. It is off until you turn it on. |
 
+A client's page has what is open, what you agreed and what comes next:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/client-dark.webp">
+    <img src="docs/images/screens/client-light.webp" width="860" alt="The page of a client: where things stand, what is open, what was agreed with a link to each mail, the next meeting, the people and the files">
+  </picture>
+</p>
+
+A call is written up when it ends, with the promises to tick off and the recap mail:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/call-dark.webp">
+    <img src="docs/images/screens/call-light.webp" width="860" alt="A recorded call: the summary, the points with their times, what each person promised, what the call is linked to and the sound at the foot">
+  </picture>
+</p>
+
+<sub>These pictures and those in the guide are drawn from the app's own code, with invented people and mail. On a Mac the typeface and the symbols differ a little.</sub>
+
 **Neither of them can send, delete, block or unsubscribe.** There is no call for any of these, so nothing written in a mail can talk them into one. They write drafts, and you send them. Each gets no mail until you turn it on. What Claude reads then goes to Anthropic, and what ChatGPT reads goes to OpenAI.
 
-[AGENT.md](AGENT.md) has everything about these: how they work, what they can reach and how to set them up.
+[AGENT.md](AGENT.md) has everything about these, with more pictures: how they work, what they can reach and how to set them up.
 
 ## Build it
 
