@@ -15,8 +15,17 @@ use crate::{Answer, Calendar, Event, Wish};
 
 /// So often everything is looked at anew, and so far around the week that the person looks at.
 const EVERY: Duration = Duration::from_secs(300);
-const BACK: u32 = 14 * 86_400;
+const AROUND: u32 = 14 * 86_400;
+/// What is always here, seen from today: the last three months, so that meetings from then are found, and the next six weeks.
+const BACK: u32 = 92 * 86_400;
 const AHEAD: u32 = 42 * 86_400;
+/// Whoever looks around further than this gets that time alone.
+const MOST: u32 = 270 * 86_400;
+
+/// The time to ask for on this day, when there is something from `from` to `till`. What the person has looked at beyond the usual time stays with it.
+fn usual(from: u32, till: u32, now: u32) -> (u32, u32) {
+    if till < now + AHEAD || from > now.saturating_sub(BACK) || from == 0 { (now.saturating_sub(BACK), now + AHEAD) } else { (from, till) }
+}
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Availability {
@@ -238,8 +247,8 @@ impl<T: Fn(Tell)> Work<T> {
             Ask::See(from, till) => {
                 if from < self.book.from || till > self.book.till || self.book.busy(from, till).is_none() {
                     // Around where the person looks, and with what they saw before when that is near.
-                    let (from, till) = (from.saturating_sub(BACK), till.saturating_add(BACK));
-                    let near = from < self.book.till && till > self.book.from && till.max(self.book.till) - from.min(self.book.from) < 190 * 86_400;
+                    let (from, till) = (from.saturating_sub(AROUND), till.saturating_add(AROUND));
+                    let near = from < self.book.till && till > self.book.from && till.max(self.book.till) - from.min(self.book.from) < MOST;
                     (self.book.from, self.book.till) = if near { (from.min(self.book.from), till.max(self.book.till)) } else { (from, till) };
                     self.fetch(false);
                 }
@@ -451,9 +460,7 @@ impl<T: Fn(Tell)> Work<T> {
             return;
         }
         let now = when::midnight(when::now(), 0);
-        if self.book.till < now + AHEAD || self.book.from > now.saturating_sub(BACK) || self.book.from == 0 {
-            (self.book.from, self.book.till) = (now.saturating_sub(BACK), now + AHEAD);
-        }
+        (self.book.from, self.book.till) = usual(self.book.from, self.book.till, now);
         (self.tell)(Tell::Busy(true));
         for account in accounts {
             match self.line.calendars(&account) {
@@ -505,5 +512,22 @@ impl<T: Fn(Tell)> Work<T> {
         };
         self.book.calendars.iter_mut().filter(|one| one.account == calendar.account && one.id == calendar.id).for_each(|one| one.trouble.clone_from(&trouble));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_last_three_months() {
+        const DAY: u32 = 86_400;
+        let now = 20_000 * DAY;
+        let kept = (now - 92 * DAY, now + 42 * DAY);
+        // Nothing is here yet, or only what an earlier version kept.
+        assert_eq!((usual(0, 0, now), usual(now - 14 * DAY, now + 42 * DAY, now)), (kept, kept));
+        assert_eq!(usual(kept.0, kept.1, now + DAY), (kept.0 + DAY, kept.1 + DAY));
+        // The person has looked at the summer after.
+        assert_eq!(usual(kept.0, now + 100 * DAY, now), (kept.0, now + 100 * DAY));
     }
 }

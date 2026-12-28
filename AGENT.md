@@ -152,7 +152,7 @@ Press `/` or the field at the top right, and type. A panel under the field finds
 - **Inside.** It looks into the words of attached files, into what was said in a call and its summary, and into the place, notes and guests of a meeting. A line from a call says who said it and when, and opens the call there.
 - **Keys.** The arrow keys choose and Return opens. Tab goes from one kind to the next. Return without a choice leaves you with all mail that has the words, and Escape ends the search.
 - **Before you type** it offers what you have opened or searched for last. Those words are kept in the settings on your Mac.
-- `from:`, `with:` and the like are for mail alone. Meetings are found from two weeks ago to six weeks ahead, because the app has no others.
+- `from:`, `with:` and the like are for mail alone. Meetings are found from three months ago to six weeks ahead, because the app keeps no others.
 
 It runs on your Mac without an agent. Only the older mail that is not there yet is searched at your mail service, as before.
 
@@ -182,7 +182,7 @@ The slider at the top of the sidebar goes from **Mail** to **Calendar** and back
 
 Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
 
-The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 2 weeks ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. A failed refresh leaves your events visible and marks availability as unknown. If a save is interrupted, use the reopened event card to check Google for the original invitation before retrying. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
+The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 3 months ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. A failed refresh leaves your events visible and marks availability as unknown. If a save is interrupted, use the reopened event card to check Google for the original invitation before retrying. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
 
 Only Google works so far. Invites from Microsoft and others still come and are answered by mail.
 

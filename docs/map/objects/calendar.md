@@ -10,7 +10,7 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: 2ca8e798d7ff8c57
+Reviewed: c4de43b93e2fa83d
 Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
@@ -21,7 +21,7 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L175) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L27-L76) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L175) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L36-L85) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
@@ -42,7 +42,7 @@ A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L1
 
 ## See
 
-[Save handling](../../../agenda/src/work.rs#L169-L219) and [invitation path](../processes/invitation.md).
+[Save handling](../../../agenda/src/work.rs#L178-L228) and [invitation path](../processes/invitation.md).
 
 ## Verification
 

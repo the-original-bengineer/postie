@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: 3f5ac29c8365c061
+Reviewed: 962bbf5acb922958
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output
@@ -25,7 +25,7 @@ A useful proposal can still have the wrong account, guest or time. The user need
 
 1. [Desk::propose](../../../agent/src/desk.rs#L489) constructs a wish. The [Mac adapter](../../../mac/src/agents.rs#L308) calls [plan::propose](../../../mac/src/plan.rs#L368-L375), which checks for a writable calendar and opens the card.
 2. The person changes the card. A typed line sets the time, and [Plan::meant](../../../mac/src/plan.rs#L665) adds only guests whom it names without doubt and offers the others. The [send handler](../../../mac/src/plan.rs#L1149-L1177) checks the edited wish. [Planner::save](../../../mac/src/planner.rs#L337-L490) submits `Ask::Save`.
-3. [The worker](../../../agenda/src/work.rs#L132-L219) calls [Google save](../../../agenda/src/line.rs#L409) and applies a successful result to the book. A create persists separate event and Meet IDs. A retry checks the original calendar first. Undo targets the returned event and version, including when requested before the save finished. A [mailed RSVP](../../../agenda/src/work.rs#L361) has a different path.
+3. [The worker](../../../agenda/src/work.rs#L141-L228) calls [Google save](../../../agenda/src/line.rs#L409) and applies a successful result to the book. A create persists separate event and Meet IDs. A retry checks the original calendar first. Undo targets the returned event and version, including when requested before the save finished. A [mailed RSVP](../../../agenda/src/work.rs#L370) has a different path.
 
 ## If you change this
 

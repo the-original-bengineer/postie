@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use agenda::Event;
 use agent::anything::{self, Group, Hit, Kind, MOST, Open, Sought, Stock, Things};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use engine::firms::{self, Firm};
 use engine::index::Row;
-use engine::papers::Shelf;
 use engine::place::Folder;
 use engine::when;
 use objc2::rc::Retained;
@@ -284,26 +284,31 @@ fn gather(opened: u32) {
     }
     calls::want_all();
     missed::want();
-    let events = planner::book().events.iter().map(|event| if event.guests.iter().any(|guest| guest.name.is_empty()) { planner::named(event) } else { event.clone() }).collect();
+    let events = events();
     let mut people = vec![];
     with_mails(|mails| people = mails.people().list().to_vec());
-    stock(opened, Stock { people: people.clone(), calls: calls::shown(), events, ..Stock::default() });
+    stock(opened, Stock { people: people.clone(), calls: calls::shown(), events: events.clone(), ..Stock::default() });
     with_mails(|mails| {
         mails.owed(move |needs, waits| DispatchQueue::main().exec_async(move || if is_there() {
             let states = states(needs, waits);
             with_mails(|mails| mails.clients(move |all| DispatchQueue::main().exec_async(move || if is_there() {
                 let clients = in_order(&all, &states);
                 with_mails(|mails| mails.papers(move |shelves| DispatchQueue::main().exec_async(move || if is_there() {
-                    whole(opened, people, clients, shelves);
+                    stock(opened, Stock { people, clients, shelves, calls: calls::shown(), events });
                 })));
             })));
         }));
     });
 }
 
-fn whole(opened: u32, people: Vec<engine::people::Person>, clients: Vec<(Firm, String)>, shelves: Arc<Vec<Shelf>>) {
-    let events = planner::book().events.iter().map(|event| if event.guests.iter().any(|guest| guest.name.is_empty()) { planner::named(event) } else { event.clone() }).collect();
-    stock(opened, Stock { people, clients, shelves, calls: calls::shown(), events });
+/// What is in the calendar, with the names of those whom Google gives by their address only. The same few people are in months of it, so each is looked up once.
+fn events() -> Vec<Event> {
+    let (staff, mut names) = (planner::staff(), HashMap::<String, String>::new());
+    let mut all = planner::book().events.clone();
+    with_mails(|mails| for guest in all.iter_mut().flat_map(|event| &mut event.guests).filter(|guest| guest.name.is_empty()) {
+        guest.name = names.entry(guest.address.clone()).or_insert_with(|| staff.name(&guest.address).map(String::from).or_else(|| mails.called(&guest.address)).unwrap_or_default()).clone();
+    });
+    all
 }
 
 /// Hours of words are taken apart away from the thread of the window.
