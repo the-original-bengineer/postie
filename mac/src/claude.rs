@@ -236,8 +236,6 @@ pub fn keeper(w: &crate::Window) -> Retained<NSViewController> {
 
 pub fn opened() {
     start::turned();
-    start::want(noticed);
-    crate::missed::want();
     with_panel(|panel| {
         panel.ivars().arrives.set(true);
         panel.renew();
@@ -253,14 +251,6 @@ pub fn dress() {
         panel.ivars().cards.borrow_mut().iter_mut().for_each(|card| card.of.0 = 0.0);
         panel.renew();
     });
-}
-
-/// There may be something else that matters now: new mail came, or somebody has gone quiet.
-pub fn news() {
-    if is_open() {
-        start::want(noticed);
-        noticed();
-    }
 }
 
 /// Another conversation may be open now, or none.
@@ -320,6 +310,16 @@ pub fn ask_as(shown: &str, words: &str) {
     let (shown, words) = (shown.to_string(), words.to_string());
     // The button stands on a page that goes when the question comes.
     DispatchQueue::main().exec_async(move || with_panel(|panel| if !panel.is_busy() { panel.ask(&shown, &words) }));
+}
+
+/// The same from outside of the panel, which opens for it. Whoever has not turned the helper on yet finds the button for that there.
+pub fn open_and_ask(shown: &str, words: &str) {
+    if !is_open() {
+        side::set(Some(Side::Claude));
+    }
+    let mut is_busy = false;
+    with_panel(|panel| is_busy = panel.is_busy());
+    if is_busy { toast::show("It is still answering. Ask again when it is done.", None, 5.0) } else { ask_as(shown, words) }
 }
 
 /// Lets the helper that is seen at the mail.
@@ -1106,7 +1106,6 @@ impl Panel {
             talk.model.clear();
         });
         state.arrives.set(true);
-        start::want(noticed);
         self.renew();
         self.focus();
         self.look(false);

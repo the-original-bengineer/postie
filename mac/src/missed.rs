@@ -40,7 +40,6 @@ pub fn want() {
 fn changed() {
     crate::brief::missed();
     client::faced();
-    crate::claude::news();
 }
 
 /// The words about it.

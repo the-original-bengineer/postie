@@ -26,7 +26,7 @@ use crate::forms::{Form, Page};
 use crate::icons::outline;
 use crate::marks::{self, About, Is};
 use crate::touch::glide;
-use crate::{claude, composer, settings, with_mails};
+use crate::{claude, composer, recorder, settings, with_mails};
 
 const WIDE: f64 = 416.0;
 /// The part with the sky.
@@ -65,6 +65,8 @@ struct Card {
     pill: Retained<Pill>,
     note: Retained<NSTextField>,
     folded: bool,
+    /// The call is recorded, as far as the card shows it.
+    recorded: bool,
 }
 
 define_class!(
@@ -337,7 +339,7 @@ pub fn show(event: &Event) {
     [&*page as &NSView, &dawn, &pill].into_iter().for_each(|view| blur.addSubview(view));
     pill.setHidden(true);
     panel.setContentView(Some(&blur));
-    let card = Card { panel: panel.clone(), event: event.clone(), one: meeting_of(event), about: String::new(), points: vec![], page, head, sun, pill, note, folded: false };
+    let card = Card { panel: panel.clone(), event: event.clone(), one: meeting_of(event), about: String::new(), points: vec![], page, head, sun, pill, note, folded: false, recorded: false };
     CARD.set(Some(card));
     look();
     fill();
@@ -387,7 +389,7 @@ pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str, dark: bool) -> (
 
 /// The card gets out of the way of what comes over the same call.
 pub fn rest() {
-    if with_card(|card| card.folded) == Some(false) {
+    if with_card(|_| ()).is_some() {
         fold(true);
     }
 }
@@ -415,6 +417,10 @@ pub fn tick() {
         card.head.setNeedsDisplay(true);
         card.pill.setNeedsDisplay(true);
     });
+    // A recording began or ended, or it was too short to keep.
+    if with_card(|card| card.recorded != card.is_recorded()) == Some(true) {
+        fill();
+    }
     let day = crate::brief::today();
     let begins = day.all.iter().find(|event| event.start <= now + 15 && now < event.start + 120 && event.end > now && !(event.call.is_empty() && day::people(event).is_empty()));
     if let Some(event) = begins && settings::with(|settings| settings.meeting_card) && !BEGUN.with_borrow(|begun| begun.contains(&(event.id.clone(), event.start))) {
@@ -473,6 +479,11 @@ fn fold(folded: bool) {
 }
 
 impl Card {
+    /// Whether this meeting is recorded or was. The recorder has a place for notes and writes the mail to the others then, and nobody needs either twice.
+    fn is_recorded(&self) -> bool {
+        recorder::with(|now| now.call.event == self.one.key) == Some(true) || crate::calls::has(&self.one.key)
+    }
+
     fn share(&self) -> f64 {
         if self.points.is_empty() { 0.0 } else { self.points.iter().filter(|point| point.done).count() as f64 / self.points.len() as f64 }
     }
@@ -510,6 +521,7 @@ impl Card {
 
 /// Writes the card, and gives it the height that it needs. Its upper right corner stays where it is.
 fn fill() {
+    CARD.with_borrow_mut(|card| if let Some(card) = card { card.recorded = card.is_recorded() });
     let Some(high) = with_card(|card| if card.folded { PILL } else { SKY + body(card) }) else { return };
     with_card(|card| {
         let folded = card.folded;
@@ -569,20 +581,26 @@ fn body(card: &Card) -> f64 {
         }
         y += 16.0;
     }
-    lines.form.paint(rect(LEFT, y, wide, 64.0), |pen, _, area| {
-        pen.round(area, 17.0, &rgba(0xffffff, 0.09));
-        pen.border(area, 17.0, &rgba(0xffffff, 0.1));
-    });
-    card.note.setFrame(rect(LEFT + 13.0, y + 11.0, wide - 26.0, 42.0));
-    lines.form.add(&card.note);
-    if typed {
-        card.panel.makeFirstResponder(Some(&card.note));
+    // What the person has typed here already stays, with the mail that it goes into.
+    let writes = !card.recorded || card.note.stringValue().length() > 0;
+    if writes {
+        lines.form.paint(rect(LEFT, y, wide, 64.0), |pen, _, area| {
+            pen.round(area, 17.0, &rgba(0xffffff, 0.09));
+            pen.border(area, 17.0, &rgba(0xffffff, 0.1));
+        });
+        card.note.setFrame(rect(LEFT + 13.0, y + 11.0, wide - 26.0, 42.0));
+        lines.form.add(&card.note);
+        if typed {
+            card.panel.makeFirstResponder(Some(&card.note));
+        }
+        y += 78.0;
     }
-    y += 78.0;
     let on = !card.one.guests.is_empty();
     let mut at = LEFT;
     if on {
-        at += lines.button(|f| &f.button, "Write the follow-up", at, y, 44.0, 22.0, true, || dispatch2::DispatchQueue::main().exec_async(write)) + 16.0;
+        if writes {
+            at += lines.button(|f| &f.button, "Write the follow-up", at, y, 44.0, 22.0, true, || dispatch2::DispatchQueue::main().exec_async(write)) + 16.0;
+        }
         lines.link("Open the mails", at, y + 12.0, || dispatch2::DispatchQueue::main().exec_async(mails));
         y += 44.0;
     } else {

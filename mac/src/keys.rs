@@ -377,7 +377,7 @@ pub fn run(what: What) {
         What::Go(Folder::Calendar) => crate::week::open(),
         What::Go(folder) => with_window(|w| {
             let account = w.place().account;
-            let gathered = folder == Folder::Inbox || Folder::GATHERED.contains(&folder);
+            let gathered = matches!(folder, Folder::Inbox | Folder::Unread) || Folder::GATHERED.contains(&folder);
             // Without an open account the folders that all accounts have together are meant, and the first account for the others.
             let mut first = None;
             with_mails(|mails| first = mails.accounts.borrow().first().map(|own| own.id));

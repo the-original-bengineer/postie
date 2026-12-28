@@ -35,7 +35,7 @@ A fork of [Mailwoot](https://github.com/blackshrub/mailwoot) for personal use, w
 
 ## The panel
 
-`Shift+Cmd+K`. Before you ask anything it says what matters now, each on a card with a button: a meeting that begins soon, answers that are ready, the first of those who wait, a client who has gone quiet and a promise that is due. While a mail is open it says something about that one instead, with **Say yes**, **Say no** and **Offer other times**. All of it is worked out on your Mac, and Claude reads nothing before you press a button or ask.
+`Shift+Cmd+K`. Before you ask anything it offers the questions that you may want to ask. While a mail is open it says something about that one as well, with **Say yes**, **Say no** and **Offer other times**. Claude reads nothing before you press a button or ask. How your day stands is on [your brief](#your-brief).
 
 - **The line under the names** says which model answers, with which account. A click opens a card where you choose another model and how hard it thinks. **Automatic** leaves both to Claude Code or Codex. The choice holds from your next question on, for each of the two by itself, and only in the panel: the morning sort and the notes for a meeting take what Claude Code gives by itself.
 - **The line in the box** says what Claude sees when you ask now: the open mail, or your mail.
@@ -56,13 +56,17 @@ While no mail is open, the page beside the list says how many conversations wait
 - Below stand the others in batches, such as *Invitations that are over* or *Thanks and short answers*. Press a batch to see what is in it. The ring in front of a conversation keeps it in your Inbox.
 - **Archive** takes one batch out of your Inbox. Nothing leaves before you press it, it stays in your mail, and **Undo** brings the whole batch back.
 
+## Unread
+
+`G` then `U`, or **Go to Unread** in the menu View, lists what you have not read in all accounts. It is no line at the top of the sidebar. An account that you open there has its own.
+
 ## Follow Up
 
 `G` then `F`. It lists conversations of the last 45 days where you asked something and nobody has answered for three days, and what Claude says you wait for. It goes by the question marks in your own words, so it needs no agent either. **Archive** takes a conversation off the list until there is a new mail in it.
 
 Ask Claude *Who hasn't replied?* and it sorts out what is settled and writes a short nudge as a draft where one makes sense.
 
-**Have a nudge ready.** In the window for writing, the bell has **Have a Nudge Ready if Nobody Answers** with *After 3 days, then 7*, *After 2 days, then 5* and *After a week, then 2 more*. For a mail that you have sent already it is in the menu of the conversation, where you can also pick a day. If nobody has answered by then, a nudge lies ready in the morning, never at a weekend: the brief and a word at the foot of the window say so, and the list says *Nudge Ready*. You read it, change it and send it. The next one counts from the day on which you did. The first answer ends it, and a nudge that you have not touched goes away by itself. An automatic reply is no answer. **No More Nudges** ends it as well, and so does **Archive** in Follow Up.
+**Have a nudge ready.** In the window for writing, the bell is for when nobody answers. It has **Have a Nudge Ready if Nobody Answers** with *After 3 days, then 7*, *After 2 days, then 5* and *After a week, then 2 more*. For a mail that you have sent already it is in the menu of the conversation, where you can also pick a day. If nobody has answered by then, a nudge lies ready in the morning, never at a weekend: the brief and a word at the foot of the window say so, and the list says *Nudge Ready*. You read it, change it and send it. The next one counts from the day on which you did. The first answer ends it, and a nudge that you have not touched goes away by itself. An automatic reply is no answer. **No More Nudges** ends it as well, and so does **Archive** in Follow Up.
 
 If you let agents in, Claude writes the nudge. It then reads this one conversation without you asking again, which goes to Anthropic, and it can write one draft there and nothing else. If you do not, or if Claude does not answer, the app writes a few plain words itself. What waits is in `chase.json` in the folder with the mail.
 
@@ -83,7 +87,7 @@ When you press **Send**, the app looks at your own words, on your Mac and withou
 
 There are four ways to see them, and the app keeps the one that you chose:
 
-- **Turns**: who waits for you, for whom you wait, who has gone quiet, and with whom all is well.
+- **Turns**: who waits for you, for whom you wait, who has gone quiet, and with whom all is well. A conversation counts for every client on its last mail.
 - **Cards**: one for each client, with what is open and what comes next.
 - **List**: a line for each. A press on the name of a column sorts by it.
 - **Weeks**: twelve weeks of mail and calls as bars, then what is in your calendar.
@@ -182,7 +186,7 @@ The slider at the top of the sidebar goes from **Mail** to **Calendar** and back
 - **Hold the times you offer.** In **Settings, General, Calendar**, turn on holds and allow them for each sending account you want to use. When you offer several times by email, Postie checks the connected calendars on your Mac. It adds *Time held* to the sending account’s approved primary calendar for each confirmed free slot. The event has no guests, subject from the email or recipient details. If a calendar is unavailable, Postie skips unverified slots. When someone picks a time, the others are released. **Invite** opens the meeting for you to review. A hold you edit stays under your control.
 - **Answer.** Click an event for its card: when it is, who comes, and **Going**, **Maybe** or **Not going** in green, orange and red. Press the faces to see everybody with what they have said. Join the call from there, with or without [recording](#calls) it, and change or remove the event with the signs at the top. An invite that you answer in the mail is answered in the calendar too. The number on the slider is how many wait for your answer.
 - **Move.** Pull an event to another hour or day, or its lower edge to make it longer or shorter. It goes by quarters of an hour, and Escape puts it back. With guests the app asks first, because they get an email. Without, it moves at once, and **Undo** brings it back. `Cmd+Z` in the calendar does so too, also later, and each further press takes back the change before that. An event of somebody else stays where it is, and the app says who can move it.
-- **Right click.** On an event: join its call or copy the link, answer, write to its guests, show the mail with them, go on in Claude, copy the details, change, move, duplicate or remove it. A mail opens for you to send, and nobody is invited to a copy before you save it. On a free hour: a new event there, or **Block** it for focus, which puts an event without guests into your calendar at once, with **Undo** beside it.
+- **Right click.** On an event: join its call or copy the link, answer, write to its guests, show the mail with them, have the panel get you ready, copy the details, change, move, duplicate or remove it. A mail opens for you to send, and nobody is invited to a copy before you save it. On a free hour: a new event there, or **Block** it for focus, which puts an event without guests into your calendar at once, with **Undo** beside it.
 - **Reminders.** 10 minutes before a meeting, or as **Settings, General, Calendar** says.
 
 Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
@@ -201,13 +205,13 @@ Press `B`, the sun beside the search field, or **View, Your Brief**. It greets y
 - **Waiting for you** are the first four of Needs You, those who are in your next meeting before the others. **Reply** opens an answer, and **See draft** unfolds one that is written already.
 - **Gone quiet** has up to two clients who usually write far more often. See [Clients](#clients).
 - **You promised** has what you said you would do by today, such as *I'll send you the last page by Friday*. It is found in your sent mail of the last 30 days, on your Mac. Press the ring when it is done, or **Tomorrow** to put it off: the row goes, and nothing else on the page moves. A promise without a day comes up after two days, a late one stays for two weeks, and one goes by itself when you send a file or write that it is done in the same conversation. If the morning sort is on, Claude reads what you sent as well and corrects this list.
-- **Continue in Claude** opens the Claude app, or your browser, with a question about the meeting that you can change and send. It holds the names of the people and what the brief says about the meeting.
+- **Get me ready** asks in [the panel](#the-panel), which opens beside the brief, where things stand with the people of the meeting. It goes to whichever of Claude and ChatGPT the panel shows, with the addresses and the time, and that one reads your mail with them. A right click on an event has it too.
 
 **When the day is over.** After the hour at which your day ends, and with nothing left in the calendar, the brief says how it went: your meetings, the mails you sent, the promises you kept, who still waits for you and how tomorrow begins. A word at the foot of the window offers it once a day. **Settings, General, Brief** turns that off.
 
 **When the week is over.** On Friday from three in the afternoon, with nothing left in the calendar of that day, the brief says how the week went: with which companies and people you spent your time and for how long, how many mails you sent and how soon you usually answered beside the week before, the promises you kept and those that are still open, and what is in your calendar on Monday. A press on a company opens its page. **View, Your Week** shows it on any other day, as far as the week has come. A meeting with a client counts for the client, also when your colleagues are there. All of it is worked out on your Mac, without an agent.
 
-**The card over a meeting.** When a meeting with others begins, a small card comes to the top right of your screen and stays over other apps. It has what is to be settled, which you tick off, and a line for what you agreed. **Write the follow-up** makes a mail to the others from both and opens it. You read it, change it and send it. The card asks macOS to stay out of shared screens, but not every app that shares one keeps to that. Turn it off under **Settings, General, Brief**.
+**The card over a meeting.** When a meeting with others begins, a small card comes to the top right of your screen and stays over other apps. It has what is to be settled, which you tick off, and a line for what you agreed. **Write the follow-up** makes a mail to the others from both and opens it. You read it, change it and send it. When the call is [recorded](#calls), the card has only what is to be settled, because the recorder has the notes and writes the recap mail. What you had typed on the card before stays there. The card asks macOS to stay out of shared screens, but not every app that shares one keeps to that. Turn it off under **Settings, General, Brief**.
 
 **Claude can prepare it.** Turn on **Claude prepares your meetings** there, or press **Let Claude prepare this**. It is off at first. From 45 minutes before a meeting, and when you open the brief, Claude then gets the title, time, place, notes and guests of that one meeting, and reads your mail with them. It says where things stand, what they wait for, what you promised and what to settle, each with the mail that says so. That goes to Anthropic without you asking each time, and counts towards your Claude account. Claude can search and read mail for this, and all that it can write is that note, in `brief.json` in the folder with the mail. Turning it off deletes the file.
 

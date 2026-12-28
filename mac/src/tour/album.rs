@@ -225,7 +225,7 @@ fn all() -> Vec<Step> {
         ("send now", || { shut(); press("Send"); }, Here(|| !other() && undo().is_some()), Main),
         ("sent with a sound", || (), Late(sounds), Nothing),
         ("sent", || (), Gmail(|before, now| sent(now) > sent(before) || sent(now) > 0), Nothing),
-        ("remind", || { open("Forty more"); crate::later(600, || crate::deed::run(Deed::Remind, &mails())); }, Here(|| sheet().is_some()), Both),
+        ("nudge", || { open("Forty more"); crate::later(600, || crate::deed::run(Deed::Chase, &mails())); }, Here(|| sheet().is_some()), Both),
         ("snooze", || { shut(); open("winter menu"); crate::later(600, || crate::deed::run(Deed::Snooze, &mails())); }, Here(|| is_open("winter menu") && sheet().is_some()), Both),
         ("labels", || { shut(); crate::later(300, || crate::deed::run(Deed::Labels, &mails())); }, Here(|| sheet().is_some()), Both),
         ("labels closed", shut, Here(|| sheet().is_none()), Nothing),

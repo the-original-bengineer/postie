@@ -1,4 +1,4 @@
-//! The column on the left: the places of all accounts together, and under them every account. Only Unread has a number beside it.
+//! The column on the left: the places of all accounts together, and under them every account. A number says how much waits there.
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
@@ -603,15 +603,14 @@ impl Places {
         }
     }
 
-    /// The number beside a place. An Inbox has none (23 December 2026): what nobody has read stands at Unread, and the number there is how many
-    /// lines that list has.
+    /// The number beside a place. An Inbox has none (23 December 2026): the number of an Unread is how many lines that list has.
+    /// The others say what waits for the person, so Calls has none.
     pub fn number(&self, place: Place) -> Option<u32> {
         let counts = self.ivars().counts.borrow();
         match (place.folder, place.account) {
             (Folder::Needs, None) => Some(agent::needs::count()[0]),
             (Folder::Calendar, None) => Some(crate::planner::unanswered()),
             (Folder::Waits, None) => Some(agent::needs::count()[1]),
-            (Folder::Calls, None) => Some(crate::calls::count()),
             (Folder::Unread, None) => Some(counts.iter().sum()),
             (Folder::Unread, Some(account)) => counts.get(usize::from(account)).copied(),
             _ => None,
