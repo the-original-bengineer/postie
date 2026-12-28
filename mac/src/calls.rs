@@ -31,6 +31,8 @@ use crate::{composer, files, panes, reader, recorder, toast, with_mails, with_wi
 const OVER: usize = 3;
 /// So many conversations to choose from.
 const CHOICES: usize = 10;
+/// What was said and found stands so far under the upper edge of the page.
+const ABOVE: f64 = 90.0;
 /// A call that was taken away can come back for so many seconds.
 const BACK: u64 = 10;
 
@@ -94,6 +96,13 @@ pub fn want() {
     }
 }
 
+/// Reads the calls if nobody has yet, and opens none of them.
+pub fn want_all() {
+    if !STATE.with_borrow(|state| state.known) {
+        load();
+    }
+}
+
 /// Something about the calls is different now.
 pub fn renew() {
     load();
@@ -125,6 +134,7 @@ fn loaded(all: Vec<Call>) {
     if is_new {
         crate::relist();
     }
+    crate::anything::stocked();
     reader::all().iter().for_each(|reader| reader.paper.called());
     with_window(|w| {
         w.places.setNeedsDisplay(true);
@@ -142,7 +152,7 @@ fn is_here() -> bool {
 }
 
 /// All of them without those that the person has taken away, the newest first.
-fn shown() -> Vec<Arc<Call>> {
+pub fn shown() -> Vec<Arc<Call>> {
     STATE.with_borrow(|state| state.all.iter().filter(|call| !state.hidden.contains(&call.id)).cloned().collect())
 }
 
@@ -227,6 +237,21 @@ pub fn open(id: u32) {
         }
     });
     pick(Some(id));
+}
+
+/// The same, and goes to these words if somebody has said them in it.
+pub fn open_at(id: u32, said: Option<String>) {
+    STATE.with_borrow_mut(|state| state.tab = if said.is_some() { Tab::Said } else { Tab::Summary });
+    open(id);
+    let Some(said) = said else { return };
+    // The page is made in the next turn, so this comes after it.
+    crate::later(60, move || if STATE.with_borrow(|state| state.chosen) == Some(id) {
+        stead::with_page(|page| {
+            let y = page.seek(&said);
+            page.seek("");
+            y.inspect(|y| stead::scroll((y - ABOVE).max(0.0)));
+        });
+    });
 }
 
 /// Opens a call, or shows only the list where the page would lie over it.

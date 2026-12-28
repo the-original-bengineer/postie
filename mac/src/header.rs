@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSTextFieldDelegate, NSTextView, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode, NSToolbarFlexibleSpaceItemIdentifier, NSToolbarItem, NSToolbarItemIdentifier,
     NSToolbarSpaceItemIdentifier, NSWindow, NSWindowToolbarStyle,
 };
-use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSRect, NSString};
 
 use crate::composer::{self, Start};
 use crate::deed::{self, Deed};
@@ -118,30 +118,26 @@ define_class!(
             let typed = self.typed();
             self.ivars().searched.set(!typed.is_empty());
             self.ivars().strip.get().inspect(|strip| strip.edited());
-            crate::with_window(|w| w.search(&typed));
+            // What lies over the list goes, and takes the keys with it.
+            crate::anything::hold(|| {
+                crate::with_window(|w| w.search(&typed));
+                self.resume();
+            });
+            crate::anything::typed();
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
         fn ended(&self, _note: &NSNotification) {
-            self.ivars().strip.get().inspect(|strip| strip.typing(false));
+            if !crate::anything::is_held() {
+                self.ivars().strip.get().inspect(|strip| strip.typing(false));
+                crate::anything::shut();
+            }
         }
 
-        /// Escape ends the search. Return and the arrow down go to the list.
+        /// The arrow keys, Tab and Return are for what the panel under the field shows. Else Return and the arrow down go to the list. Escape ends the search.
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn command(&self, _field: &NSControl, _editor: &NSTextView, command: Sel) -> bool {
-            let ours = [sel!(cancelOperation:), sel!(insertNewline:), sel!(moveDown:)].contains(&command);
-            if command == sel!(cancelOperation:) && !self.typed().is_empty() {
-                self.search("");
-            }
-            if ours {
-                crate::with_window(|w| {
-                    if !w.window.isKeyWindow() {
-                        w.window.makeKeyWindow();
-                    }
-                    w.window.makeFirstResponder(Some(&w.list));
-                });
-            }
-            ours
+            crate::anything::key(command) || self.leaves(command)
         }
     }
 
@@ -292,6 +288,23 @@ impl Header {
         }
     }
 
+    /// Whether this key ends the typing, and then the list has the keys.
+    fn leaves(&self, command: Sel) -> bool {
+        let ours = [sel!(cancelOperation:), sel!(insertNewline:), sel!(moveDown:)].contains(&command);
+        if command == sel!(cancelOperation:) && !self.typed().is_empty() {
+            self.search("");
+        }
+        if ours {
+            crate::with_window(|w| {
+                if !w.window.isKeyWindow() {
+                    w.window.makeKeyWindow();
+                }
+                w.window.makeFirstResponder(Some(&w.list));
+            });
+        }
+        ours
+    }
+
     pub fn typed(&self) -> String {
         self.ivars().strip.get().map(|strip| strip.typed()).unwrap_or_default()
     }
@@ -315,6 +328,17 @@ impl Header {
 
     pub fn focus(&self) {
         self.ivars().strip.get().inspect(|strip| strip.focus());
+        crate::anything::begin();
+    }
+
+    /// Whoever typed goes on typing at the end, if something has taken the keys from the field.
+    pub fn resume(&self) {
+        self.ivars().strip.get().inspect(|strip| strip.resume());
+    }
+
+    /// Where the search field is on the screen, or will be once it has grown. `None` while nobody types in it.
+    pub fn reach(&self) -> Option<NSRect> {
+        self.ivars().strip.get()?.reach()
     }
 
     /// Changes the text without anybody typing, and does what typing it would do.

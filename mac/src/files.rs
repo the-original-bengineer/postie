@@ -115,6 +115,17 @@ pub fn cited(marks: &[String], new: Vec<(u32, Vec<Cited>)>) {
     }
 }
 
+/// Every file that has the words of the open search, as far as the engine has looked.
+pub fn all_cited() -> Vec<Cited> {
+    OPEN.with_borrow(|open| {
+        let mut all: Vec<Cited> = open.files.values().flatten().cloned().collect();
+        // The newest mail has the highest number, or nearly so.
+        all.sort_by_key(|one| (std::cmp::Reverse(one.mail), one.n));
+        all.dedup_by_key(|one| (one.mail, one.n));
+        all
+    })
+}
+
 /// The card of this file in an open mail says something else now.
 fn say(mail: u32, n: usize) {
     crate::reader::all().iter().for_each(|reader| reader.paper.file_changed(mail, n));

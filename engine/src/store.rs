@@ -11,12 +11,15 @@ use crate::bits::Bits;
 use crate::bring::TABLE;
 use crate::invite::{self, Said};
 use crate::changes::by_gmail;
-use crate::cited::{Cited, cited};
+use crate::cited::{Cited, around, cited};
 use crate::message::{Message, beginning};
 use crate::index::{DRAFT, FILES, GONE, INBOX, Index, LIST, Mail, SENT, SPAM, TRASH, UNREAD};
 use crate::people::{People, Person, addresses};
 use crate::text::from_html;
-use crate::words::{self, Words};
+use crate::words::{self, Words, seek};
+
+/// So many of the last mails of a conversation are read for the words around what was found.
+const LATEST: usize = 6;
 
 /// A mail with files, as far as somebody has to know it who is looking for one of them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -856,6 +859,26 @@ impl Store {
         Ok(cited(files, marks))
     }
 
+    /// What the newest mail with one of these words says around it, or one of its files, in the conversation of `mail`. Only the last ones are read, because this is for a line that somebody waits for.
+    pub fn quote(&self, mail: u32, is_apart: bool, marks: &[String]) -> Result<Option<String>> {
+        let mut mails = self.conversation(mail)?;
+        let Some(flags) = mails.iter().find(|(one, _)| one.id == mail).map(|(one, _)| one.flags) else { return Ok(None) };
+        mails.retain(|(one, _)| if is_apart { one.id == mail } else { (one.flags ^ flags) & (TRASH | SPAM | GONE) == 0 });
+        for (one, _) in mails.iter().rev().take(LATEST) {
+            for (_, text) in self.read(one.id, true)? {
+                let mut first = None;
+                seek(&text, marks, |_, from, _| {
+                    first = Some(from);
+                    false
+                });
+                if let Some(from) = first {
+                    return Ok(Some(around(&text, from).0));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Keeps what the files of a mail say, or that they say nothing. Says whether there are words.
     pub(crate) fn keep_words(&mut self, mail: u32, files: &[(String, String)]) -> Result<bool> {
         let mut all = String::new();
@@ -1271,6 +1294,8 @@ mod tests {
         let marks = ["harbour".to_string()];
         let found = store.cited(id(1), false, &marks).unwrap();
         assert_eq!(found.iter().map(|one| (one.mail, one.n, &*one.name, &*one.words)).collect::<Vec<_>>(), [(id(1), 0, "a.pdf", "Lease of the harbour house")]);
+        assert_eq!(store.quote(id(1), false, &marks).unwrap().as_deref(), Some("Lease of the harbour house"));
+        assert_eq!((store.quote(id(6), false, &marks).unwrap(), store.quote(4_000, false, &marks).unwrap()), (None, None));
         assert!(store.cited(id(6), false, &marks).unwrap().is_empty() && store.cited(4_000, true, &marks).unwrap().is_empty());
 
         // A store from before knows which mails have files that nobody has read.

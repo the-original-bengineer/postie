@@ -10,7 +10,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSEvent, NSFocusRingType, NSFont, NSGlassEffectContainerView, NSGlassEffectView, NSSplitView, NSSplitViewDidResizeSubviewsNotification, NSTextField, NSView,
     NSWindow, NSWindowButton, NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowTitleVisibility,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
 use objc2_quartz_core::{CADisplayLink, CALayer, CATransaction};
 
 use crate::button::{Button, Pick, Style};
@@ -37,10 +37,12 @@ fn edge() -> f64 {
 const FIRST: f64 = 96.0;
 /// The search field, and the least that it is of use with. Where even that does not fit it is a button.
 const FIELD: f64 = 300.0;
+/// While somebody types in it, because what it finds hangs under it.
+const WIDE: f64 = 600.0;
 const LEAST: f64 = 140.0;
 /// The room for the name of the place where the list goes on under the buttons of the mail.
 const TITLE: f64 = 230.0;
-pub const SEARCH: &str = "Search all mail";
+pub const SEARCH: &str = "Search anything";
 pub const CLAUDE: &str = "Ask Claude";
 const DAY: &str = "My Day";
 const BRIEF: &str = "Your Brief";
@@ -556,6 +558,7 @@ impl Strip {
             }
         }
         self.show_flow();
+        crate::anything::place();
     }
 
     /// All that can move aside when the search field grows.
@@ -692,7 +695,7 @@ impl Strip {
         let right = size.width - 8.0;
         if brief {
             // The sky has the whole page, so everything moves to the right and lets it be seen.
-            let field = if state.search.ivars().active.get() { FIELD * 0.8 } else { HIGH };
+            let field = if state.search.ivars().active.get() { WIDE.min(right - list.max(begins) - state.list.wide() - HIGH - 32.0).max(FIELD * 0.8) } else { HIGH };
             self.search(rect((right - field - edge()).round(), (y - edge()).round(), field + 2.0 * edge(), HIGH + 2.0 * edge()));
             let of_brief = right - field - 8.0 - HIGH;
             put(&state.brief, of_brief);
@@ -726,7 +729,7 @@ impl Strip {
         let before = HIGH + 8.0;
         let room = right - x - before;
         let field = if state.search.ivars().active.get() {
-            room.clamp(FIELD * 0.8, FIELD).min(right - mail - 8.0 - before)
+            WIDE.min(right - mail - 8.0 - before)
         } else if room >= LEAST {
             room.min(FIELD)
         } else {
@@ -924,8 +927,33 @@ impl Strip {
             if !window.isKeyWindow() {
                 window.makeKeyWindow();
             }
-            window.makeFirstResponder(Some(&field));
+            // It has the keys already where its own editor does, and would lose them for a moment.
+            if field.currentEditor().is_none() {
+                window.makeFirstResponder(Some(&field));
+            }
         }
+    }
+
+    pub fn resume(&self) {
+        let field = self.ivars().search.field().clone();
+        if field.currentEditor().is_none() {
+            self.focus();
+            if let Some(editor) = field.currentEditor() {
+                editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
+            }
+        }
+    }
+
+    /// Where the field is on the screen, or will be when nothing moves any more. `None` while the keys go elsewhere.
+    pub fn reach(&self) -> Option<NSRect> {
+        let state = self.ivars();
+        let window = self.window().filter(|_| state.search.ivars().active.get())?;
+        let mut area = state.field.outer().frame();
+        if let Some((_, x, wide, _)) = state.flow.borrow().as_ref().and_then(|flow| flow.parts.iter().find(|part| part.0 == 0)) {
+            (area.origin.x, area.size.width) = (x.to, wide.to);
+        }
+        let area = rect(area.origin.x + edge(), area.origin.y + edge(), area.size.width - 2.0 * edge(), area.size.height - 2.0 * edge());
+        Some(window.convertRectToScreen(state.ground.convertRect_toView(area, None)))
     }
 
     pub fn button(&self, name: &str) -> Option<Retained<Button>> {

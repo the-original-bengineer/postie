@@ -2,6 +2,7 @@
 mod agents;
 mod air;
 mod answer;
+mod anything;
 mod bar;
 mod blank;
 mod brief;
@@ -459,6 +460,19 @@ impl Window {
         }
     }
 
+    /// Opens a conversation that the search over everything has found, among the others with the same words.
+    pub fn show_found(&self, mail: u32) {
+        let mut mails = vec![mail];
+        with_mails(|all| if let Some((_, together)) = all.conversation(mail) { mails = together });
+        if let Some(n) = self.list.find(&mails).filter(|_| !is_covered() && self.place().folder != Folder::Calls) {
+            return self.open(n);
+        }
+        let typed = self.header.typed();
+        self.places.choose(START);
+        *self.wanted.borrow_mut() = mails;
+        self.header.search(&typed);
+    }
+
     /// Where the person is and what they read, for the program that takes the place of this one.
     pub fn spot(&self) -> String {
         let place = self.place.get();
@@ -536,6 +550,7 @@ impl Window {
             self.list.choose(n);
         }
         self.settle();
+        anything::listed();
     }
 }
 
@@ -871,7 +886,10 @@ fn take_answer(wait: Duration) -> bool {
     with_mails(|mails| answer = mails.answered(wait));
     match answer {
         Some(Answer::List(found)) => with_window(|w| w.listed(found)),
-        Some(Answer::Cited(marks, all)) => files::cited(&marks, all),
+        Some(Answer::Cited(marks, all)) => {
+            files::cited(&marks, all);
+            anything::listed();
+        }
         Some(Answer::Counts(counts)) => {
             badge(counts.iter().sum());
             // New mail also says more about who is known.
@@ -1296,6 +1314,7 @@ define_class!(
         /// Another app is in front.
         #[unsafe(method(another:))]
         fn another(&self, _note: &NSNotification) {
+            anything::shut();
             notify::follow();
         }
 
@@ -2078,7 +2097,7 @@ pub fn menu() {
         ("Edit", vec![
             Do("Undo", sel!(undo:), "z", cmd), Do("Redo", sel!(redo:), "z", more(Held::Shift)), Line, Do("Cut", sel!(cut:), "x", cmd), Do("Copy", sel!(copy:), "c", cmd),
             Do("Paste", sel!(paste:), "v", cmd), Do("Paste without Style", sel!(pasteAsPlainText:), "v", more(Held::Option | Held::Shift)), Do("Select All", sel!(selectAll:), "a", cmd), Line,
-            Entry::Deed(Deed::Find), Key("Find Next", What::Hit(1)), Key("Find Previous", What::Hit(-1)), Key("Search All Mail", What::Search), Line,
+            Entry::Deed(Deed::Find), Key("Find Next", What::Hit(1)), Key("Find Previous", What::Hit(-1)), Key("Search Anything", What::Search), Line,
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![

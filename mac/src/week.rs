@@ -397,6 +397,21 @@ pub fn choose(title: &str) {
     });
 }
 
+/// Goes to the event with this title that begins at this moment, and opens its card.
+pub fn point(start: u32, title: String) {
+    look_at(start);
+    // The calendar may have come this very moment, and its places are known once it was laid out.
+    crate::later(120, move || with_board(|board| if let Some(grid) = board.ivars().grid.get().filter(|_| is_shown()) {
+        let seen = grid.ivars().seen.borrow().clone();
+        let areas = grid.areas(&seen);
+        if let Some(n) = areas.iter().position(|(_, n)| (seen.events[*n].0.start, &seen.events[*n].0.title) == (start, &title)) {
+            let area = areas[n].0;
+            grid.scrollRectToVisible(rect(area.origin.x, area.origin.y - HOUR, area.size.width, area.size.height + 2.0 * HOUR));
+            grid.press(n);
+        }
+    }));
+}
+
 /// Trial only: mail is held over an hour, or not any more.
 pub fn hold(on: bool) {
     with_board(|board| if let Some(grid) = board.ivars().grid.get() {

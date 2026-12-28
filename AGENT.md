@@ -144,6 +144,18 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 After you add an account, the names of files in old mail come last, so the page fills up while the app gets your mail.
 
+## Search anything
+
+Press `/` or the field at the top right, and type. A panel under the field finds mail, people, clients, files, recorded calls and meetings at once, and marks the words where they stand. The list behind it shows all mail with the words, as it always did.
+
+- **Order.** Mail comes first. Somebody's name, or that of a client, brings those to the top.
+- **Inside.** It looks into the words of attached files, into what was said in a call and its summary, and into the place, notes and guests of a meeting. A line from a call says who said it and when, and opens the call there.
+- **Keys.** The arrow keys choose and Return opens. Tab goes from one kind to the next. Return without a choice leaves you with all mail that has the words, and Escape ends the search.
+- **Before you type** it offers what you have opened or searched for last. Those words are kept in the settings on your Mac.
+- `from:`, `with:` and the like are for mail alone. Meetings are found from three months ago to six weeks ahead, because the app keeps no others.
+
+It runs on your Mac without an agent. Only the older mail that is not there yet is searched at your mail service, as before.
+
 ## How you write
 
 Press **Learn how I write** in the panel, or **Learn from Sent Mail** in **Settings, General, Agent**. Claude, or ChatGPT if you ask there, reads up to 40 mails that you have sent and makes notes: how you greet and close, how long and how formal you are, and what you never do. It looks at them before every draft.
@@ -170,7 +182,7 @@ The slider at the top of the sidebar goes from **Mail** to **Calendar** and back
 
 Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
 
-The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 2 weeks ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. A failed refresh leaves your events visible and marks availability as unknown. If a save is interrupted, use the reopened event card to check Google for the original invitation before retrying. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
+The app looks for news every 5 minutes, and at once when you press Refresh. It keeps a copy from 3 months ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. A failed refresh leaves your events visible and marks availability as unknown. If a save is interrupted, use the reopened event card to check Google for the original invitation before retrying. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
 
 Only Google works so far. Invites from Microsoft and others still come and are answered by mail.
 
@@ -200,7 +212,7 @@ The forecast comes from [Open-Meteo.com](https://open-meteo.com/), free for pers
 
 Everything floats: the sidebar, the buttons, and the list, the mail, the calendar and the panel on sheets of their own. Behind them is the light of the hour, in the colours that the sky of your brief has then, only paler. In a dark window it is a dark sky.
 
-Since macOS 26 what floats is the glass of macOS itself, by [Apple's rules for it](https://developer.apple.com/design/human-interface-guidelines/materials): the buttons and the search field at the top, the cards that open from something, and the short words at the foot of the window. Your mail and your calendar are content, so they stay on plain sheets. The button that hides the sidebar has no ground of its own, because the sidebar is glass already. The words at the foot come up out of the edge of the window as a drop with a breath of blue in it, **Undo** leaves them as a blue drop of its own, and a second word runs into the first. The search flows out of its button in the same way, and the buttons beside it make room. On the dark sky of the brief the buttons turn dark with light signs, and the sky goes on behind the panel. If you have chosen less motion or less transparency in the settings of macOS, both are left out.
+Since macOS 26 what floats is the glass of macOS itself, by [Apple's rules for it](https://developer.apple.com/design/human-interface-guidelines/materials): the buttons and the search field at the top, the cards that open from something, and the short words at the foot of the window. Your mail and your calendar are content, so they stay on plain sheets. The button that hides the sidebar has no ground of its own, because the sidebar is glass already. The words at the foot come up out of the edge of the window as a drop with a breath of blue in it, **Undo** leaves them as a blue drop of its own, and a second word runs into the first. The search flows out of its button in the same way, and the buttons beside it make room. What it finds hangs under it on glass of its own. On the dark sky of the brief the buttons turn dark with light signs, and the sky goes on behind the panel. If you have chosen less motion or less transparency in the settings of macOS, both are left out.
 
 **Archive** is the first button of an open mail and of a row under the pointer. **Mark as Spam** is in the menus only, beside **Block Sender**, because Google counts every mail of a conversation that is marked and tells the administrator of a company about many of them.
 
