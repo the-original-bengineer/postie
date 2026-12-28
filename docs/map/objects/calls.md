@@ -10,7 +10,7 @@ entity: agent/src/calls/mod.rs
 
 # Recorded calls
 
-Reviewed: 22531926816baf95
+Reviewed: 9635d6644f8e632d
 Sources: `agent/src/calls/mod.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `mac/src/recorder.rs`, `mac/listen/Sources/listen/main.swift`
 
 A `Call` is one recording with its lines, notes, summary and links. It lives in `calls/<id>/call.json` in the folder with the mail, beside its sound.
@@ -21,7 +21,7 @@ The app can end in the middle of a call, so the sound is written as it comes and
 
 ## Shape
 
-[Call](../../../agent/src/calls/mod.rs#L95) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L450). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L200) starts the recording, and [listen](../../../mac/src/recorder.rs#L737) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L489) has the assistant write the summary, one call after the other.
+[Call](../../../agent/src/calls/mod.rs#L95) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L450). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L205) starts the recording, and [listen](../../../mac/src/recorder.rs#L742) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L494) has the assistant write the summary, one call after the other.
 
 ## Connected to
 
@@ -35,7 +35,7 @@ The app can end in the middle of a call, so the sound is written as it comes and
 
 ## Surfaces
 
-The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L332) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
+The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L337) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
 
 ## See
 

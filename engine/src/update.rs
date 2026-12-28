@@ -46,6 +46,24 @@ pub fn offer(answer: &[u8], version: &str, macos: &str) -> Result<Option<Offer>,
     Ok(Some(offer).filter(|offer| runs && is_newer(&offer.version, version)))
 }
 
+/// What tools/mac/renew.sh found out about an app that was built from source: the next version and what is new in it, or why there is none.
+pub fn renewed(code: Option<i32>, said: &str) -> Result<Option<(String, Vec<String>)>, &'static str> {
+    match code {
+        Some(0) => {
+            let mut lines = said.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from);
+            let version = lines.next().filter(|version| numbers(version).is_some()).ok_or(NOT_BUILT)?;
+            Ok(Some((version, lines.collect())))
+        }
+        Some(3) => Ok(None),
+        Some(4) => Err("This copy has changes that are not on GitHub yet, so it stays."),
+        Some(5) => Err("GitHub could not be reached. Mailwoot tries again later."),
+        _ => Err(NOT_BUILT),
+    }
+}
+
+/// The app that runs is as it was.
+pub const NOT_BUILT: &str = "The new version could not be built, so this one stays.";
+
 /// Whether these are the bytes that were offered.
 pub fn is_it(offer: &Offer, size: usize, sha256: [u8; 32]) -> bool {
     use std::fmt::Write;
@@ -65,6 +83,19 @@ mod tests {
         assert!(is_newer("0.10.0", "0.9.9") && is_newer("1", "0.9") && is_newer("1.0.1", "1"));
         assert!(!is_newer("1.0.0", "1") && !is_newer("0.9", "0.9") && !is_newer("0.8", "0.9"));
         assert!(!is_newer("", "0.1") && !is_newer("2.0-beta", "0.1") && !is_newer("9999999999", "0.1"));
+    }
+
+    #[test]
+    fn a_build_from_source_says_what_is_new_or_why_not() {
+        assert_eq!(renewed(Some(0), "0.1.11.52\nA blue button\n\nFewer clicks\n"), Ok(Some(("0.1.11.52".into(), vec!["A blue button".into(), "Fewer clicks".into()]))));
+        assert_eq!(renewed(Some(0), "0.1.11.52\n"), Ok(Some(("0.1.11.52".into(), vec![]))));
+        assert_eq!(renewed(Some(3), ""), Ok(None));
+        assert_eq!(renewed(Some(0), ""), Err(NOT_BUILT));
+        assert_eq!(renewed(Some(0), "sh: no such file"), Err(NOT_BUILT));
+        for code in [Some(4), Some(5), Some(6), Some(127), None] {
+            assert!(renewed(code, "0.1.11.52").is_err());
+        }
+        assert!(is_newer("0.1.11.52", "0.1.11.51") && is_newer("0.1.11.52", "0.1.11") && is_newer("0.1.12.60", "0.1.11.59"));
     }
 
     #[test]

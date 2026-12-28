@@ -2,11 +2,17 @@
 //! version takes over at once and shows the window again. Later on a toast offers that, and after it a button at the foot of the sidebar. Whoever
 //! presses neither gets the new version while nobody looks, which is when the app starts itself again without a window, or when it ends. macOS checks that the new app carries the same
 //! signature as this one, so what the website says needs no trust.
+//!
+//! A copy that was built from source has no such signature. It gets the code from where it came from and builds the next version on this Mac, with
+//! `tools/mac/renew.sh` and in a folder of its own. From there on everything goes the same way.
 use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_uint};
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::ptr::null_mut;
 use std::sync::mpsc::channel;
 use std::sync::OnceLock;
@@ -14,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use engine::sync::{Method, Reply};
-use engine::update::{is_it, is_newer, offer};
+use engine::update::{NOT_BUILT, is_it, is_newer, offer, renewed};
 use engine::when::now;
 use engine::worker::Request;
 use objc2::rc::Retained;
@@ -38,6 +44,8 @@ const FRESH: u32 = 600;
 const FRESH_WINDOW: u32 = 30;
 /// So long after the window opened a new version still takes over by itself.
 const OPENING: Duration = Duration::from_secs(30);
+/// What gets the code of the next version and builds it.
+const RENEW: &str = include_str!("../../tools/mac/renew.sh");
 /// What the button for it says, wherever it stands.
 pub const RESTART: &str = "Restart to Update";
 
@@ -101,12 +109,31 @@ pub fn menu_name() -> String {
 }
 
 /// The version of the app around this program.
-fn own_version() -> &'static str {
+pub fn own_version() -> &'static str {
     static THIS: OnceLock<String> = OnceLock::new();
-    THIS.get_or_init(|| {
-        let version = NSBundle::mainBundle().objectForInfoDictionaryKey(ns_string!("CFBundleShortVersionString"));
-        version.and_then(|version| version.downcast::<NSString>().ok()).map_or_else(|| VERSION.into(), |version| version.to_string())
-    })
+    THIS.get_or_init(|| about("CFBundleShortVersionString").unwrap_or_else(|| VERSION.into()))
+}
+
+/// What the app around this program says about itself under this name.
+fn about(name: &str) -> Option<String> {
+    let value = NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(name))?;
+    value.downcast::<NSString>().ok().map(|value| value.to_string())
+}
+
+/// Where the code of a copy that was built from source came from, and which commit it is. tools/mac/local.sh writes both into the app.
+struct Source {
+    address: String,
+    commit: String,
+}
+
+fn source() -> Option<&'static Source> {
+    static SOURCE: OnceLock<Option<Source>> = OnceLock::new();
+    SOURCE.get_or_init(|| if is_signed() { None } else { Some(Source { address: about("PostieSource")?, commit: about("PostieCommit")? }) }).as_ref()
+}
+
+/// Whether the next version is built on this Mac.
+pub fn is_built_here() -> bool {
+    source().is_some()
 }
 
 /// The app that this program lies in.
@@ -147,8 +174,14 @@ pub fn is_signed() -> bool {
     matches!((this_code(), rule), (Some(code), Some(rule)) if unsafe { SecCodeCheckValidity(&code, 0, &rule) } == 0)
 }
 
-/// The version of an app that may take the place of this one: signed by the same people under the same name, whole, and newer.
+/// The version of an app that may take the place of this one: signed by the same people under the same name, whole, and newer. One that was built here
+/// has no signature of anybody. It has to be whole, and built to follow this very commit.
 fn successor(app: &Path) -> Option<String> {
+    if let Some(source) = source() {
+        let follows = std::fs::read_to_string(app.parent()?.join(FOLLOWS)).is_ok_and(|commit| commit.trim() == source.commit);
+        let is_whole = || Command::new("/usr/bin/codesign").args(["--verify", "--strict", "--deep"]).arg(app).stderr(Stdio::null()).status().is_ok_and(|how| how.success());
+        return version_of(app).filter(|version| follows && is_newer(version, own_version()) && is_whole());
+    }
     const ALL_AND_STRICT: u32 = 1 | 1 << 3 | 1 << 4;
     let this = this_code()?;
     let (mut rule, mut code) = (null_mut(), null_mut());
@@ -160,14 +193,17 @@ fn successor(app: &Path) -> Option<String> {
         SecStaticCodeCheckValidity(&code, ALL_AND_STRICT, &rule) == 0
     };
     // The signature covers this file, so the version in it is true.
+    version_of(app).filter(|version| is_ours && is_newer(version, own_version()))
+}
+
+fn version_of(app: &Path) -> Option<String> {
     let about = NSString::from_str(&app.join("Contents/Info.plist").to_string_lossy());
     // SAFETY: the file is a dictionary with texts as names, and what is no text is left out.
-    let version = unsafe {
+    unsafe {
         let about: Option<Retained<AnyObject>> = msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: &*about];
         let version: Option<Retained<AnyObject>> = msg_send![&about?, objectForKey: &*NSString::from_str("CFBundleShortVersionString")];
-        version?.downcast::<NSString>().ok()?.to_string()
-    };
-    (is_ours && is_newer(&version, own_version())).then_some(version)
+        Some(version?.downcast::<NSString>().ok()?.to_string())
+    }
 }
 
 /// Why this copy does not update itself, in words for the person.
@@ -178,7 +214,11 @@ pub fn obstacle() -> Option<&'static str> {
         if option("--data").is_some() && option("--updates").is_none() {
             return Some("A trial does not update itself.");
         }
-        if !is_signed() {
+        if is_built_here() {
+            if NSBundle::mainBundle().objectForInfoDictionaryKey(ns_string!("PostieChanged")).is_some() {
+                return Some("This copy has changes of yours that are in no commit, so an update does not replace it. Commit them, push and run tools/mac/local.sh again.");
+            }
+        } else if !is_signed() {
             return Some("This copy was built from source, so it does not update itself.");
         }
         if is_elsewhere(&app) {
@@ -196,6 +236,25 @@ fn folder() -> PathBuf {
 
 fn app_in(dir: &Path) -> PathBuf {
     dir.join("new/Mailwoot.app")
+}
+
+/// In the folder with the app that was built here: the commit that it follows, and what is new in it.
+const FOLLOWS: &str = "follows";
+const NEWS: &str = "news";
+
+/// What is new in the version that is ready, as far as it is known.
+pub fn news() -> Vec<String> {
+    std::fs::read_to_string(folder().join("new").join(NEWS)).map_or_else(|_| vec![], |news| news.lines().map(String::from).collect())
+}
+
+/// Where the next version is built. macOS may empty it, and then it is fetched again.
+fn workshop() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Caches").join(crate::ID).join("build")
+}
+
+/// What the build had to say, for whoever wants to know why it failed.
+pub fn log_of_build() -> Option<PathBuf> {
+    Some(workshop().join("log")).filter(|log| is_built_here() && log.exists())
 }
 
 /// Looks for a new version now and then, for as long as the program runs.
@@ -260,8 +319,9 @@ fn ask(by_hand: bool) {
     set(State::Asking);
     let dir = folder();
     std::thread::spawn(move || {
+        let get = || if let Some(source) = source() { build(&dir, source, by_hand) } else { fetch(&dir) };
         // To look at the signature of this app takes a moment, so that happens here too.
-        let state = if obstacle().is_some() { State::Idle } else { fetch(&dir).map_or_else(State::Failed, |version| version.map_or(State::Newest, State::Ready)) };
+        let state = if obstacle().is_some() { State::Idle } else { get().map_or_else(State::Failed, |version| version.map_or(State::Newest, State::Ready)) };
         DispatchQueue::main().exec_async(move || {
             crate::measure::log(&format!("update: {state:?}"));
             set(state.clone());
@@ -282,7 +342,8 @@ fn is_unseen() -> bool {
 }
 
 fn take_over() {
-    if !crate::composer::busy() && !crate::drafts::is_coming() && install() {
+    // A call that is recorded goes on without a window, and it must not lose its other half.
+    if !crate::recorder::is_busy() && !crate::composer::busy() && !crate::drafts::is_coming() && install() {
         quiet::start_over(true);
     }
 }
@@ -298,6 +359,8 @@ pub fn is_deciding() -> bool {
     let within = match state() {
         State::Idle if ASKED.get().is_none() => Duration::from_secs(3),
         State::Asking => Duration::from_secs(3),
+        // A build takes minutes.
+        State::Loading(_) if is_built_here() => return false,
         State::Loading(_) => OPENING,
         State::Ready(_) => Duration::from_secs(1),
         _ => return false,
@@ -319,7 +382,7 @@ fn hush() {
 /// The new version is on this Mac.
 fn arrived(version: &str) {
     // Nobody is surprised by it: it is the first moment, or the toast has said so.
-    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() {
+    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() && !crate::recorder::is_busy() {
         return restart();
     }
     hush();
@@ -367,6 +430,9 @@ pub fn say_here(version: &str) {
 
 /// Lets the new version take over and shows the person where they were.
 pub fn restart() {
+    if crate::recorder::is_busy() {
+        return toast::warn("A call is still being recorded or written up. Update when it is done.");
+    }
     let mut along = vec!["--updated".into(), own_version().into()];
     with_window(|w| if w.window.isVisible() { along.extend(["--at".into(), w.spot()]) });
     ALONG.set(along);
@@ -394,7 +460,7 @@ fn landed() {
         say_here(own_version());
     } else {
         TOLD.set(true);
-        toast::warn("The update did not work. The new version is at mailwoot.com.");
+        toast::warn(if is_built_here() { "The update did not work, so this is still the version from before." } else { "The update did not work. The new version is at mailwoot.com." });
     }
 }
 
@@ -443,6 +509,39 @@ fn fetch(dir: &Path) -> Result<Option<String>, &'static str> {
     // Half of it is of no use, and on a full disk it takes the last room.
     let _ = std::fs::remove_dir_all(dir);
     Err(if unpacked { "The new version does not carry the signature of Mailwoot, so it was thrown away." } else { DISK })
+}
+
+/// Gets the code of the next version and builds it, if there is one. It takes minutes, and may go on after this program has ended.
+fn build(dir: &Path, source: &Source, by_hand: bool) -> Result<Option<String>, &'static str> {
+    let shop = workshop();
+    // Whoever holds this file builds. The script holds it too, so another start of the app waits here and then finds what is done.
+    let lock = std::fs::create_dir_all(&shop).and_then(|()| File::create(shop.join("lock"))).map_err(|_| NOT_BUILT)?;
+    let held = lock.as_raw_fd();
+    // SAFETY: the file is open until the end.
+    unsafe { libc::flock(held, libc::LOCK_EX) };
+    if let Some(version) = successor(&app_in(dir)) {
+        return Ok(Some(version));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    let script = |what: &str| {
+        let mut script = Command::new("/bin/sh");
+        script.args(["-c", RENEW, "renew", what]).arg(&shop).stdin(Stdio::null()).stderr(Stdio::null());
+        // SAFETY: a plain call that is allowed between fork and exec. Only this child gets the file, and no other program that the app starts meanwhile.
+        unsafe { script.pre_exec(move || if libc::fcntl(held, libc::F_SETFD, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }) };
+        script
+    };
+    let looked = script("look").args([&source.address, &source.commit]).args(by_hand.then_some("again")).output().map_err(|_| NOT_BUILT)?;
+    let Some((version, news)) = renewed(looked.status.code(), &String::from_utf8_lossy(&looked.stdout))? else { return Ok(None) };
+    DispatchQueue::main().exec_async(move || set(State::Loading(version)));
+    let new = dir.join("new");
+    std::fs::create_dir_all(&new).and_then(|()| std::fs::write(new.join(FOLLOWS), &source.commit)).and_then(|()| std::fs::write(new.join(NEWS), news.join("\n"))).map_err(|_| NOT_BUILT)?;
+    let mut builds = script("build");
+    // The same signature again, or macOS asks about the Keychain after each update.
+    if let Some(signer) = about("PostieSigner") {
+        builds.env("MAC_SIGNER", signer);
+    }
+    let built = builds.arg(app_in(dir)).stdout(Stdio::null()).status().is_ok_and(|how| how.success());
+    successor(&app_in(dir)).filter(|_| built).map(Some).ok_or(NOT_BUILT)
 }
 
 /// Lets the two apps change places in one step, so that there is a whole one at any moment. Says whether that happened.

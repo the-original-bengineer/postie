@@ -125,6 +125,11 @@ pub fn is_on() -> bool {
     with(|now| matches!(now.stage, Stage::Records | Stage::Rests)) == Some(true)
 }
 
+/// Whether a restart would disturb a call: it is recorded, or its words and its summary are still on their way.
+pub fn is_busy() -> bool {
+    NOW.with_borrow(|all| all.iter().any(|now| now.stage != Stage::Done)) || !READS.with_borrow(Vec::is_empty) || SUMS.with_borrow(|(now, _)| now.is_some())
+}
+
 pub fn asks() -> Option<&'static str> {
     ASKS.get()
 }

@@ -2223,6 +2223,10 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(::agent::TALK) {
         return agents::talk();
     }
+    // tools/mac/local.sh asks this of a new build, to see that it starts.
+    if std::env::args().nth(1).as_deref() == Some("--about") {
+        return println!("{}", update::own_version());
+    }
     // Trial only: time for the profiler to look at this program before it starts.
     if let Some(wait) = option("--hold").and_then(|wait| wait.parse().ok()) {
         std::thread::sleep(Duration::from_millis(wait));
