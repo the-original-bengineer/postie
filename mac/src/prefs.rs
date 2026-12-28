@@ -1643,6 +1643,17 @@ fn calls(form: &mut Form, now: &Settings) {
         set(|settings| settings.records_calls = Starts::ALL[n].1.into());
         crate::calls::renew();
     });
+    form.check("Read who is speaking from Google Meet", now.reads_meet, |on| {
+        set(|settings| settings.reads_meet = on);
+        again();
+    });
+    if now.reads_meet && !crate::meet::is_allowed() {
+        form.row();
+        form.before("macOS has to allow that");
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Allow\u{2026}", crate::meet::ask);
+        form.y += STEP;
+        form.say("Turn Mailwoot on under Privacy & Security, Accessibility. While a call is recorded it reads the names and who speaks from the page of the call, and nothing from other pages.", WIDE - 2.0 * LEFT);
+    }
     form.check("Keep the sound for 30 days", now.keeps_sound, |on| set(|settings| settings.keeps_sound = on));
     form.row();
     form.say("Calls are recorded and turned into words on this Mac. The first one fetches the speech model, about 630 MB. When a call is over, the assistant that you use here writes the summary, if it may read your mail. It gets the words and your notes, and never the sound.", WIDE - 2.0 * LEFT);

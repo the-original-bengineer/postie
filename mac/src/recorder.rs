@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use agenda::Event;
 use agent::calls::hear::{self, Cut, Piece, RATE, Rate, Tape};
+use agent::calls::names::{self, Who};
 use agent::calls::watch::{self, Do, Starts, Used, Watch};
 use agent::calls::{self, Call, Line, Voice};
 use agent::claude::{Question, Said, Stop};
@@ -23,6 +25,7 @@ use engine::{firms, when};
 use serde_json::Value;
 
 use crate::brief::dir;
+use crate::meet::{self, Eyes};
 use crate::sound::{self, Source};
 use crate::{agents, claude, hover, planner, settings, toast, with_mails};
 
@@ -70,6 +73,11 @@ pub struct Now {
     heard: [bool; 2],
     /// Words may still come.
     reads: bool,
+    /// Who speaks, as Meet shows it, and whoever looks at that.
+    who: Arc<Mutex<Who>>,
+    eyes: Option<Eyes>,
+    /// How many seconds there are, for them.
+    clock: Arc<AtomicU32>,
 }
 
 enum Order {
@@ -115,6 +123,15 @@ fn forget(id: u32) {
 }
 
 impl Now {
+    /// Takes over what Meet has shown until now, and keeps how its page is made beside the call.
+    fn seen(&mut self) {
+        let who = meet::locked(&self.who);
+        (self.call.turns, self.call.people) = (who.turns(), who.people());
+        if !who.log().is_empty() {
+            _ = std::fs::write(meet_log(&dir(), self.call.id), who.log());
+        }
+    }
+
     pub fn reads(&self) -> bool {
         self.reads
     }
@@ -227,9 +244,14 @@ pub fn begin() {
     });
     let Ok(worker) = worker else { return toast::warn("The call is not being recorded. This Mac is too busy.") };
     WATCH.with_borrow_mut(|watch| watch.began(id));
+    let (who, clock) = (Arc::new(Mutex::new(Who::new(crate::brief::own_names()))), Arc::new(AtomicU32::new(0)));
+    let eyes = if settings::with(|settings| settings.reads_meet) && meet::is_allowed() {
+        let clock = clock.clone();
+        meet::look(who.clone(), move || f32::from_bits(clock.load(Ordering::Relaxed)))
+    } else { None };
     NOW.with_borrow_mut(|all| {
         all.retain(|now| now.stage == Stage::Reads);
-        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], reads });
+        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], reads, who, eyes, clock });
     });
     crate::meeting::rest();
     hover::begin();
@@ -265,6 +287,7 @@ pub fn end() {
     WATCH.with_borrow_mut(Watch::ended);
     NOW.with_borrow_mut(|all| if let Some(now) = all.last_mut() {
         now.stage = Stage::Reads;
+        now.eyes = None;
         now.orders.take().inspect(|orders| _ = orders.send(Order::End));
     });
     hover::renew();
@@ -287,6 +310,8 @@ pub fn leave() {
     }
     hover::note();
     let worker = NOW.with_borrow_mut(|all| all.last_mut().and_then(|now| {
+        now.eyes.take().map(Eyes::end);
+        now.seen();
         _ = keep(&now.call);
         now.orders.take().inspect(|orders| _ = orders.send(Order::End));
         now.worker.take()
@@ -304,6 +329,7 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
     let mut keeps = None;
     let is_it = change(id, |now| {
         now.seconds = seconds;
+        now.clock.store(seconds.to_bits(), Ordering::Relaxed);
         now.wave.push_back(levels[0].max(levels[1]));
         if now.wave.len() > WAVE {
             now.wave.pop_front();
@@ -321,6 +347,7 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
         if seconds - now.kept > KEEPS {
             now.kept = seconds;
             now.call.long = seconds;
+            now.seen();
             keeps = Some(now.call.clone());
         }
     });
@@ -337,7 +364,13 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
 fn keep(call: &Call) -> std::io::Result<()> {
     calls::change(&dir(), call.id, |old| {
         (old.lines, old.notes, old.long, old.end) = (call.lines.clone(), call.notes.clone(), call.long, call.end);
+        (old.turns, old.people) = (call.turns.clone(), call.people.clone());
     }).map(|_| ())
+}
+
+/// How the page of Meet was made during a call, without what stood on it.
+pub fn meet_log(dir: &Path, id: u32) -> PathBuf {
+    calls::folder(dir, id).join("meet.txt")
 }
 
 fn heard(id: u32, told: Told) {
@@ -388,6 +421,7 @@ fn read(id: u32, why: Option<String>) {
         }
         // The words can be over before the call is, when their program breaks.
         if now.stage == Stage::Reads && now.call.end > 0 {
+            now.seen();
             call = Some(now.call.clone());
         }
     });
@@ -412,12 +446,14 @@ fn after(id: u32) {
     let (dir, keeps) = (dir(), settings::with(|settings| settings.keeps_sound));
     let begun = std::thread::Builder::new().name("call over".into()).spawn(move || {
         let file = calls::folder(&dir, id).join("sound.wav");
-        if let Some(call) = calls::of(&dir, id) && call.guests.len() != 1 && call.lines.iter().any(|line| line.voice != Voice::Me) && file.is_file() {
+        if let Some(call) = calls::of(&dir, id) && (call.guests.len() != 1 || call.people.len() > 1) && call.lines.iter().any(|line| line.voice != Voice::Me) && file.is_file() {
             let turns = voices(&file);
             if !turns.is_empty() {
                 _ = calls::change(&dir, id, |call| call.lines = calls::tell_apart(&call.lines, &turns));
             }
         }
+        // Whose voice it is, where Meet has shown that.
+        _ = calls::change(&dir, id, names::settle);
         if !keeps {
             calls::drop_sound(&dir, id);
         } else if file.is_file() {
@@ -808,7 +844,7 @@ fn voices(file: &Path) -> Vec<(f32, f32, u16)> {
 pub fn pretend(now: Option<(Call, Stage, f32)>) {
     ASKS.set(None);
     NOW.set(now.into_iter().map(|(call, stage, seconds)| Now {
-        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], reads: true,
+        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
     }).collect());
     if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
 }

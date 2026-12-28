@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::brief::tidy;
 
 pub mod hear;
+pub mod names;
 pub mod watch;
 
 /// The sound goes after so many seconds, unless the person keeps it. The words stay.
@@ -111,6 +112,9 @@ pub struct Call {
     pub lines: Vec<Line>,
     /// Who a voice belongs to, when the person or the calendar says so.
     pub names: BTreeMap<u16, String>,
+    /// Who spoke when and who was there, as Google Meet has shown it.
+    pub turns: Vec<names::Turn>,
+    pub people: Vec<String>,
     /// What the person wrote during the call and after it.
     pub notes: String,
     pub summary: Summary,
@@ -129,7 +133,7 @@ impl Call {
                 Some(name) => name.clone(),
                 None => match &*self.guests {
                     // With one guest there is nobody else that it could be.
-                    [one] => called(one),
+                    [one] if n == 0 => called(one),
                     _ if n == 0 => "The others".into(),
                     _ => format!("Speaker {n}"),
                 },
@@ -139,9 +143,6 @@ impl Call {
 
     /// The voices of the others that nobody has named yet, the one who said most first.
     pub fn strangers(&self) -> Vec<u16> {
-        if self.guests.len() == 1 {
-            return vec![];
-        }
         let mut all: BTreeMap<u16, f32> = BTreeMap::new();
         for line in &self.lines {
             if let Voice::Other(n) = line.voice && n > 0 && !self.names.contains_key(&n) {
@@ -540,7 +541,7 @@ mod tests {
         call.names.insert(1, "Laura Chen".into());
         assert_eq!((call.name(Voice::Other(1)), call.strangers()), ("Laura Chen".into(), vec![2]));
         call.guests.truncate(1);
-        assert_eq!((call.name(Voice::Other(0)), call.strangers()), ("Laura Chen".into(), vec![]), "one guest is everybody else");
+        assert_eq!((call.name(Voice::Other(0)), call.strangers()), ("Laura Chen".into(), vec![2]), "one guest is everybody else, unless there was more than one voice");
         let spoken = call.spoken();
         assert_eq!(spoken.iter().map(|line| line.from).collect::<Vec<_>>(), [0.0, 3.5, 30.0, 35.0]);
         assert_eq!(spoken[1].words, "Morning. We went with the uncoated paper. And 150 copies.");
