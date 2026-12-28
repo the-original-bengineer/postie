@@ -14,7 +14,7 @@ use engine::worker::Event;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSSavePanel, NSView, NSWorkspace};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSSavePanel, NSView, NSWindow, NSWorkspace};
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::CGImage;
 use objc2_image_io::CGImageSource;
@@ -344,12 +344,16 @@ pub fn together(mail: u32, count: usize) -> Option<usize> {
 
 /// The cards of this file are drawn again only when they say something else.
 fn tell(mail: u32, n: usize, change: impl FnOnce(&mut Told)) {
-    let other = TOLD.with_borrow_mut(|told| {
+    let is_coming = |stage: Stage| matches!(stage, Stage::Coming(_));
+    let (other, turned) = TOLD.with_borrow_mut(|told| {
         let told = told.entry((mail, n)).or_default();
         let was = (told.stage, told.size);
         change(told);
-        was != (told.stage, told.size)
+        (was != (told.stage, told.size), is_coming(was.0) != is_coming(told.stage))
     });
+    if turned {
+        crate::papers::file_changed(mail, n);
+    }
     if other {
         crate::reader::all().iter().for_each(|reader| reader.paper.file_changed(mail, n));
         crate::with_window(|w| w.list.file_changed(mail));
@@ -485,7 +489,9 @@ thread_local! {
     /// The ones on their way, and what the person wants with each by now.
     static COMING: RefCell<HashMap<(u32, usize), Want>> = RefCell::default();
     /// The mail whose files the panel of Quick Look shows.
-    static SHOWN: RefCell<Option<(u32, Retained<Source>)>> = const { RefCell::new(None) };
+    static SHOWN: Cell<Option<u32>> = const { Cell::new(None) };
+    /// What gives them to the panel. The panel does not keep it, and asks for no other one while it stays open, so it stays the same.
+    static SOURCE: RefCell<Option<Retained<Source>>> = const { RefCell::new(None) };
 }
 
 /// What the person wants by now with a file that was asked for.
@@ -687,28 +693,30 @@ define_class!(
     impl Source {
         #[unsafe(method(numberOfPreviewItemsInPreviewPanel:))]
         fn count(&self, _panel: *mut AnyObject) -> isize {
-            SHOWN.with_borrow(|shown| shown.as_ref().map_or(0, |(mail, _)| beside(*mail).len() as isize))
+            SHOWN.get().map_or(0, |mail| beside(mail).len() as isize)
         }
 
         #[unsafe(method_id(previewPanel:previewItemAtIndex:))]
         fn item(&self, _panel: *mut AnyObject, n: isize) -> Option<Retained<NSURL>> {
-            SHOWN.with_borrow(|shown| shown.as_ref().and_then(|(mail, _)| beside(*mail).get(n as usize).map(|(_, path)| url(path))))
+            SHOWN.get().zip(usize::try_from(n).ok()).and_then(|(mail, n)| beside(mail).get(n).map(|(_, path)| url(path)))
         }
     }
 );
 
-/// Opens the panel of Quick Look with this file. The arrow keys go to the other files of the mail that are here. The panel asks the view that has the keyboard who fills it, and that one calls `fill`.
+/// Opens the panel of Quick Look with this file. The arrow keys go to the other files of the mail that are here. The panel asks the view that has the keyboard and what that one stands on who fills it, and the first that wants to calls `fill`.
 fn look(mail: u32, n: usize) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     // SAFETY: the usual way to make an object.
-    let source: Retained<Source> = unsafe { msg_send![Source::alloc(mtm), init] };
-    SHOWN.set(Some((mail, source)));
+    SOURCE.with_borrow_mut(|source| _ = source.get_or_insert_with(|| unsafe { msg_send![Source::alloc(mtm), init] }));
+    SHOWN.set(Some(mail));
     let at = beside(mail).iter().position(|(one, _)| *one == n).unwrap_or(0) as isize;
     crate::reader::with_front(|reader| {
-        if let Some(window) = reader.paper.window() {
+        // A page or a list that the file was opened from keeps the keyboard.
+        if let Some(window) = reader.paper.window().filter(|_| reader.paper.shows(mail)) {
             window.makeFirstResponder(Some(&reader.paper));
         }
     });
+    crate::with_front_window(|window| if !can_fill(window) { crate::with_window(crate::stead::take_keys) });
     // Quick Look stands alone since macOS 12 or so. Before that it was a part of Quartz.
     if !crate::library("QuickLookUI") && !crate::library("Quartz") {
         return;
@@ -718,9 +726,26 @@ fn look(mail: u32, n: usize) {
         let panel: Option<Retained<AnyObject>> = msg_send![class!(QLPreviewPanel), sharedPreviewPanel];
         if let Some(panel) = panel {
             let () = msg_send![&panel, makeKeyAndOrderFront: None::<&AnyObject>];
+            // It looks for who fills it by itself only when another window comes to the front.
+            let () = msg_send![&panel, updateController];
             let () = msg_send![&panel, reloadData];
             let () = msg_send![&panel, setCurrentPreviewItemIndex: at];
         }
+    }
+}
+
+/// Whether the view with the keyboard, or one that it stands on, fills the panel. Without one the panel would say that nothing is selected.
+fn can_fill(window: &NSWindow) -> bool {
+    // SAFETY: a responder stays as long as what it stands on, and each is held here while it is asked.
+    std::iter::successors(window.firstResponder(), |one| unsafe { one.nextResponder() }).any(|one| one.downcast_ref::<crate::Root>().is_some() || one.downcast_ref::<crate::paper::Paper>().is_some())
+}
+
+/// For trials: whether the panel of Quick Look shows a file.
+pub fn shows_one() -> bool {
+    // SAFETY: as in `looks`, which has seen that the panel is there.
+    looks() && unsafe {
+        let panel: Option<Retained<AnyObject>> = msg_send![class!(QLPreviewPanel), sharedPreviewPanel];
+        panel.is_some_and(|panel| { let item: Option<Retained<AnyObject>> = msg_send![&panel, currentPreviewItem]; item.is_some() })
     }
 }
 
@@ -745,7 +770,7 @@ pub fn stop_looking() {
 }
 
 pub fn fill(panel: &AnyObject) {
-    SHOWN.with_borrow(|shown| if let Some((_, source)) = shown {
+    SOURCE.with_borrow(|source| if let Some(source) = source {
         // SAFETY: the source has the two methods that the panel calls, and it is kept until another one takes its place.
         let () = unsafe { msg_send![panel, setDataSource: &**source] };
     });

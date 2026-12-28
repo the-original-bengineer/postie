@@ -121,6 +121,11 @@ impl Glide {
     }
 }
 
+thread_local! {
+    /// What a second click does now, on whichever page it lands.
+    static AGAIN: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
 #[derive(Default)]
 pub struct State {
     /// Each with the part of the page that it belongs to.
@@ -135,6 +140,8 @@ pub struct State {
     hits: RefCell<Vec<(CGRect, f64, Rc<dyn Fn()>)>>,
     /// Those of them that lie on a ground of the page, which would hide how they answer the pointer.
     raised: RefCell<Vec<usize>>,
+    /// What two clicks do, for those of them where that is something else.
+    twice: RefCell<HashMap<usize, Rc<dyn Fn()>>>,
     ears: RefCell<Vec<Retained<Ear>>>,
     /// The line that finds something on this page, and whether it was put there again since the page was cleared. It is never taken out, or whoever types in it would lose it.
     finds: RefCell<Option<(Retained<NSTextField>, bool)>>,
@@ -244,7 +251,11 @@ define_class!(
             if let Some(then) = self.ivars().keys.take() {
                 then(None);
             }
-            self.ivars().touch.down(self, self.at(event));
+            // The first click may have moved everything, so the second one means what the first one was on, wherever it lands.
+            if event.clickCount() != 2 {
+                AGAIN.set(None);
+            }
+            self.ivars().touch.down(self, if AGAIN.with_borrow(Option::is_some) { None } else { self.at(event) });
         }
 
         #[unsafe(method(mouseDragged:))]
@@ -254,7 +265,12 @@ define_class!(
 
         #[unsafe(method(mouseUp:))]
         fn up(&self, event: &NSEvent) {
-            let hit = self.ivars().touch.up(self, self.at(event)).and_then(|n| self.ivars().hits.borrow().get(n).map(|(_, _, then)| then.clone()));
+            let n = self.ivars().touch.up(self, self.at(event));
+            let again = AGAIN.take().filter(|_| event.clickCount() == 2);
+            if event.clickCount() == 1 {
+                AGAIN.set(n.and_then(|n| self.ivars().twice.borrow().get(&n).cloned()));
+            }
+            let hit = again.or_else(|| self.ivars().hits.borrow().get(n?).map(|(_, _, then)| then.clone()));
             if let Some(then) = hit {
                 then();
             }
@@ -492,6 +508,7 @@ impl Page {
         state.paints.borrow_mut().clear();
         state.hits.borrow_mut().clear();
         state.raised.borrow_mut().clear();
+        state.twice.borrow_mut().clear();
         state.ears.borrow_mut().clear();
         state.words.borrow_mut().clear();
         state.keys.replace(None);
@@ -568,6 +585,12 @@ impl<'a> Form<'a> {
         // The part of a page that lies over another one is asked first.
         self.page.ivars().raised.borrow_mut().push(n);
         self.hit(area, radius, then);
+    }
+
+    /// Two clicks on what was made last do this. The first of them does what one click does.
+    pub fn twice(&self, then: impl Fn() + 'static) {
+        let last = self.page.ivars().hits.borrow().len().checked_sub(1);
+        last.inspect(|n| _ = self.page.ivars().twice.borrow_mut().insert(*n, Rc::new(then)));
     }
 
     pub fn known(&self, words: &str, area: CGRect) {

@@ -242,6 +242,11 @@ fn give_keys(w: &Window) {
     if first.is_some_and(|first| first.downcast_ref::<NSText>().is_some_and(|text| text.window().is_some())) {
         return;
     }
+    take_keys(w);
+}
+
+/// The same, also when somebody types.
+pub fn take_keys(w: &Window) {
     let page = NOW.with_borrow(|now| now.as_ref().filter(|_| WIDE.get()).map(|now| now.1.clone()));
     let to: &NSResponder = match &page { Some(page) => page, None => &w.list };
     w.window.makeFirstResponder(Some(to));
