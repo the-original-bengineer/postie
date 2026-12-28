@@ -625,7 +625,7 @@ fn notes_what_was_agreed_with_one_client() {
     *trial.app.client.lock().unwrap() = Some(agreed::Client { place: place.clone(), name: "Their Name".into() });
     let read = say(&[("read_client", json!({}))]).remove(0).unwrap();
     assert!(read["client"] == *place && read["query"] == engine::firms::search(&place) && read["since"].is_null() && read["noted"].as_array().unwrap().is_empty());
-    let entry = |mail: u32| json!([{ "kind": "price", "what": "The print costs 4,800.", "mail": mail }]);
+    let entry = |mail: u32| json!([{ "kind": "price", "what": "Half of the print is paid up front.", "mail": mail }]);
     let done = say(&[
         ("note_agreed", json!({ "client": "other.example", "entries": entry(theirs) })), ("note_agreed", json!({ "client": place, "entries": entry(other) })), ("note_agreed", json!({ "client": place, "entries": [{ "kind": "mood", "what": "x", "mail": theirs }] })),
         ("write_draft", json!({ "reply_to": theirs, "body": "x" })), ("organise", json!({ "mails": [theirs], "action": "archive" })), ("read_meeting", json!({})), ("note_agreed", json!({ "client": place, "entries": entry(theirs) })),
@@ -636,7 +636,30 @@ fn notes_what_was_agreed_with_one_client() {
     assert!(page.entries.len() == 1 && page.entries[0].mail == theirs && page.entries[0].kind == agreed::Kind::Price);
     agreed::looked(&trial.app.dir, &place, when::now()).unwrap();
     let read = say(&[("read_client", json!({}))]).remove(0).unwrap();
-    assert!(read["since"].is_string() && read["noted"][0]["what"] == "The print costs 4,800.");
+    assert!(read["since"].is_string() && read["noted"][0]["what"] == "Half of the print is paid up front.");
+    // A figure that no mail of the conversation has is left out, and the rest is kept.
+    let mixed = json!([{ "kind": "price", "what": "The print costs 98,765,431.", "mail": theirs }, { "kind": "scope", "what": "The studio hangs the panels.", "mail": theirs }]);
+    let kept = say(&[("note_agreed", json!({ "client": place, "entries": mixed }))]).remove(0).unwrap();
+    assert_eq!(kept["left_out"], json!(["The print costs 98,765,431."]));
+    assert_eq!(agreed::of(&trial.app.dir, &place).entries.iter().map(|one| &*one.words).collect::<Vec<_>>(), ["Half of the print is paid up front.", "The studio hangs the panels."]);
+    // A mail that only says yes settles the price before it in the conversation, and not the one after it.
+    let known = trial.with(INBOX, 0);
+    for (n, words) in [(1, "The print costs 4,800."), (2, "Yes, go ahead."), (3, "Then it is 5,200.")] {
+        let mail = Mail { id: 0, account: 0, thread: 88, date: when::now() - 86_400 * (4 - n), flags: INBOX, labels: vec![] };
+        let head = Head { from: "Laura Chen <laura@chenandmoss.example>".into(), to: "ben@northlane.example".into(), subject: "The print".into(), preview: String::new(), files: String::new() };
+        let new = New { gmail: 96_000 + u64::from(n), history: 0, mail, head, event: Default::default(), unproven: false, unchecked: false, sizes: vec![], reply: String::new(), leave: String::new(), body: Some(format!("<p>{words}</p>")) };
+        trial.app.store.lock().unwrap().add(&mut vec![new]).unwrap();
+    }
+    let mut mails: Vec<u32> = trial.with(INBOX, 0).into_iter().filter(|mail| !known.contains(mail)).collect();
+    mails.sort_unstable();
+    let [_, yes, _] = mails[..] else { panic!("{mails:?}") };
+    let chen = "chenandmoss.example";
+    *trial.app.client.lock().unwrap() = Some(agreed::Client { place: chen.into(), name: "Chen & Moss".into() });
+    let prices = json!([{ "kind": "price", "what": "The print costs 4,800.", "mail": yes }, { "kind": "price", "what": "The print costs 5,200.", "mail": yes }]);
+    let kept = say(&[("note_agreed", json!({ "client": chen, "entries": prices }))]).remove(0).unwrap();
+    assert_eq!(kept["left_out"], json!(["The print costs 5,200."]));
+    assert_eq!(agreed::of(&trial.app.dir, chen).entries.iter().map(|one| (&*one.words, one.mail)).collect::<Vec<_>>(), [("The print costs 4,800.", yes)]);
+    *trial.app.client.lock().unwrap() = Some(agreed::Client { place: place.clone(), name: "Their Name".into() });
     // In the panel, where the person talks, there is no such thing.
     assert!(trial.call("read_client", json!({})).is_err() && trial.call("note_agreed", json!({ "client": place, "entries": entry(theirs) })).is_err());
 }

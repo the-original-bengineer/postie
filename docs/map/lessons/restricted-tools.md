@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: a5f692a06162dcd9
+Reviewed: 758423f3d9ab8001
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ Keep [Reach::has](../../../agent/src/lib.rs#L105-L124) aligned with [Line::may](
 
 ## Verification
 
-Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L818-L856) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L858) checks that no other caller sees a title or a guest, and [the one for calls](../../../agent/tests/whole.rs#L674) that samples are refused.
+Run `cargo test --locked -p agent gets_less_when_nobody_watches` and `cargo test --locked -p agent prepares_one_meeting_and_nothing_else`. The [regression](../../../agent/tests/whole.rs#L841-L879) compares listed tools with permitted and rejected calls, including extra recipients. [The one for meetings](../../../agent/tests/whole.rs#L881) checks that no other caller sees a title or a guest, and [the one for calls](../../../agent/tests/whole.rs#L697) that samples are refused.

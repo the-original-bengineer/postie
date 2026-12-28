@@ -45,4 +45,4 @@ The person reads and edits a call on [its page](../../../mac/src/calls/page.rs),
 
 ## Verification
 
-Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L645) and [its recap mail](../../../agent/tests/whole.rs#L674). Capture, permissions, the helper, the page of Meet and the windows need a Mac and a real call. `--sample` data does not record.
+Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L668) and [its recap mail](../../../agent/tests/whole.rs#L697). Capture, permissions, the helper, the page of Meet and the windows need a Mac and a real call. `--sample` data does not record.

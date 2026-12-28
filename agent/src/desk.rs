@@ -604,7 +604,7 @@ impl Desk {
         if text(given_, "client")? != client.place {
             return Err("That is not the client that read_client gives now. Call it again.".into());
         }
-        let mut new = vec![];
+        let (mut new, mut unbacked) = (vec![], vec![]);
         for one in given(given_, "entries", Value::as_array)?.into_iter().flatten().take(agreed::MOST) {
             let one = one.as_object().ok_or("Each entry has a \"kind\", \"what\" and a \"mail\".")?;
             let kind = agreed::Kind::read(text(one, "kind")?).ok_or("\"kind\" is price, date or scope.")?;
@@ -612,12 +612,29 @@ impl Desk {
             let all = self.conversation(mail).map_err(|trouble| format!("{trouble} It was {mail}, and nothing was saved."))?;
             let is_theirs = all.iter().any(|(_, head)| addresses(&head.from).iter().chain(&addresses(&head.to)).any(|(_, address)| engine::firms::place(address).as_deref() == Some(&client.place)));
             let (found, _) = all.iter().find(|(one, _)| one.id == mail && one.flags & DRAFT == 0).filter(|_| is_theirs).ok_or_else(|| format!("{mail} is no mail with this client, and nothing was saved."))?;
-            new.push(agreed::Entry { kind, words: brief::tidy(text(one, "what")?), mail, date: found.date, is_off: false });
+            let words = brief::tidy(text(one, "what")?);
+            // A mail that says yes seldom repeats the price, so what came before it in the conversation counts as well, and what came later does not.
+            let mut texts = vec![];
+            for (one, head) in all.iter().filter(|(one, _)| one.date <= found.date && one.flags & DRAFT == 0) {
+                texts.push(head.subject.clone());
+                texts.push(self.store.body(one.id).map_err(broken)?.map_or_else(|| head.preview.clone(), |html| compose::plain(&html)));
+                texts.extend(self.store.words_of_files(one.id).map_err(broken)?.into_iter().map(|(_, inside)| inside));
+            }
+            if agreed::is_backed(&words, &texts) {
+                new.push(agreed::Entry { kind, words, mail, date: found.date, is_off: false });
+            } else {
+                unbacked.push(words);
+            }
         }
         let count = agreed::add(&self.dir, &client.place, new).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.note(&format!("note_agreed: {count} new"));
         self.app.agreed();
-        Ok(json!({ "done": format!("Saved, {count} of them new. The person sees them on the page of this client.") }))
+        let mut answer = json!({ "done": format!("Saved, {count} of them new. The person sees them on the page of this client.") });
+        if !unbacked.is_empty() {
+            answer["left_out"] = unbacked.into();
+            answer["why"] = "These have a figure that does not stand in the conversation up to that mail. Read it again, and note them only with the figures and the mail that it has.".into();
+        }
+        Ok(answer)
     }
 
     /// The notes about how the person writes, and what they have sent when an agent is to make some.
