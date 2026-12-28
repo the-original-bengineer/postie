@@ -18,6 +18,7 @@ use objc2_quartz_core::{
     kCAFillRuleEvenOdd, kCAGradientLayerRadial, kCALineCapRound, kCALineJoinRound,
 };
 
+use crate::brief::ROUND as CORNER;
 use crate::draw::{Color, Pen, rect, rgb, rgba};
 use crate::icons::outline;
 use crate::touch::is_still;
@@ -238,7 +239,7 @@ pub struct Layers {
     rain: (Retained<CALayer>, Retained<CALayer>),
     snow: (Retained<CALayer>, Retained<CALayer>),
     splash: Retained<CALayer>,
-    /// Under the sheet of glass, and not through it.
+    /// Beside the sheet, and not under it.
     shade: Retained<CALayer>,
 }
 
@@ -297,6 +298,12 @@ impl Heaven {
         // The falling pictures are cut for the size of the page.
         self.ivars().made.borrow_mut().clear();
         self.ivars().drops.set(None);
+    }
+
+    /// The sheet ends here now. Only its shadow follows it, and the weather goes on.
+    pub fn under(&self, sheet: CGRect) {
+        let (Some(layers), shape) = (self.ivars().layers.get(), self.ivars().shape.get()) else { return };
+        changed(0.0, || layers.cast(rect(0.0, 0.0, shape.wide, shape.high), sheet));
     }
 
     /// Shows this sky with the sun at `sun`. The colours change over so many seconds, or at once.
@@ -396,6 +403,22 @@ impl Layers {
         Self { root, ground, stars, glow, banks, storm, bolts, streaks, hills, fog, wind, rain, snow, splash, shade }
     }
 
+    /// The shadow of the sheet falls beside it.
+    fn cast(&self, whole: CGRect, sheet: CGRect) {
+        self.shade.setFrame(whole);
+        // SAFETY: a null transform means none, and the name is one that Core Animation exports.
+        unsafe {
+            self.shade.setShadowPath(Some(&CGPath::with_rounded_rect(sheet, CORNER, CORNER, null())));
+            let (hole, mask) = (CGMutablePath::new(), CAShapeLayer::layer());
+            CGMutablePath::add_rect(Some(&hole), null(), whole);
+            CGMutablePath::add_rounded_rect(Some(&hole), null(), sheet, CORNER, CORNER);
+            mask.setFrame(whole);
+            mask.setPath(Some(&hole));
+            mask.setFillRule(kCAFillRuleEvenOdd);
+            self.shade.setMask(Some(&mask));
+        }
+    }
+
     fn lay(&self, shape: &Shape) {
         let Shape { wide, high, foot, sheet, words } = *shape;
         let whole = rect(0.0, 0.0, wide, high);
@@ -439,19 +462,7 @@ impl Layers {
             unsafe { whole.setMask(Some(&thin)) };
         }
         self.splash.setFrame(rect(sheet.origin.x + 18.0, sheet.origin.y - 6.0, (sheet.size.width - 36.0).max(1.0), 8.0));
-        // The shadow of the sheet falls beside it. Through the glass it would only make its words harder to read.
-        self.shade.setFrame(whole);
-        // SAFETY: a null transform means none, and the name is one that Core Animation exports.
-        unsafe {
-            self.shade.setShadowPath(Some(&CGPath::with_rounded_rect(sheet, 30.0, 30.0, null())));
-            let (hole, mask) = (CGMutablePath::new(), CAShapeLayer::layer());
-            CGMutablePath::add_rect(Some(&hole), null(), whole);
-            CGMutablePath::add_rounded_rect(Some(&hole), null(), sheet, 30.0, 30.0);
-            mask.setFrame(whole);
-            mask.setPath(Some(&hole));
-            mask.setFillRule(kCAFillRuleEvenOdd);
-            self.shade.setMask(Some(&mask));
-        }
+        self.cast(whole, sheet);
         self.shade.setShadowOffset(CGSize::new(0.0, 22.0));
         self.shade.setShadowRadius(32.0);
         self.shade.setShadowOpacity(1.0);
@@ -608,7 +619,7 @@ impl Layers {
         };
         Self::fall(turned, drops(if pale { "light drops" } else { "dark drops" }, 20, 21.0, (270.0, 320.0), 1.1, (12.0, 18.0), (0.3, 0.35)), (270.0, 320.0), room, 0.92, 0.0);
         Self::fall(turned, drops(if pale { "light near drops" } else { "dark near drops" }, 11, 33.0, (410.0, 320.0), 1.9, (30.0, 28.0), (0.4, 0.4)), (410.0, 320.0), room, 0.56, 0.0);
-        // And small rings where it hits the edge of the glass.
+        // And small rings where it hits the edge of the sheet.
         clear(&self.splash);
         if is_still() {
             return;
@@ -657,20 +668,6 @@ const LIGHTNING: [(f64, f64); 7] = [(0.0, 0.0), (0.014, 0.0), (0.018, 1.0), (0.0
 fn clear(layer: &CALayer) {
     // SAFETY: without anything under it a layer is as it was when it was made.
     unsafe { layer.setSublayers(None) };
-}
-
-/// Lets the glass light up with each strike, at the same moments as the sky over it.
-pub fn glint(layer: &CALayer) {
-    clear(layer);
-    for (n, x) in [0.92, 0.58].into_iter().enumerate() {
-        let light = radial();
-        let area = layer.bounds();
-        light.setFrame(rect(area.size.width * x - 760.0, -220.0, 1_520.0, 440.0));
-        colour(&light, &[(0.0, 0xffffff, 0.7), (0.6, 0xe2e8ff, 0.2), (1.0, 0xe2e8ff, 0.0)]);
-        light.setOpacity(0.0);
-        layer.addSublayer(&light);
-        flicker(&light, &LIGHTNING, STRIKES, [0.1, 7.2][n]);
-    }
 }
 
 /// How large the view of the sun is, and its disc in the middle of it.

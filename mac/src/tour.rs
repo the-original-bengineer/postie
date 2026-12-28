@@ -56,9 +56,9 @@ enum Of {
 }
 use Of::{Both, Cards, Front, Main, Nothing};
 
-const PAGES: [(&str, Tab); 13] = [
+const PAGES: [(&str, Tab); 16] = [
     ("general", Tab::General), ("notifications", Tab::Notifications), ("labels", Tab::Labels), ("accounts", Tab::Accounts), ("appearance", Tab::Appearance), ("actions", Tab::Actions),
-    ("shortcuts", Tab::Shortcuts), ("signatures", Tab::Signatures), ("templates", Tab::Templates), ("snooze", Tab::Snooze), ("schedule", Tab::Schedule), ("blocked", Tab::Blocked), ("rules", Tab::Rules),
+    ("shortcuts", Tab::Shortcuts), ("signatures", Tab::Signatures), ("templates", Tab::Templates), ("times", Tab::Times), ("blocked", Tab::Blocked), ("rules", Tab::Rules), ("brief", Tab::Brief), ("calendar", Tab::Calendar), ("calls", Tab::Calls), ("agents", Tab::Agents),
 ];
 
 fn app() -> Retained<NSApplication> {
@@ -473,7 +473,7 @@ fn swiping() -> (bool, bool) {
     now
 }
 
-const STEPS: [Step; 201] = [
+const STEPS: [Step; 202] = [
     ("start", || (), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),
     ("logos beside those who have one", logos, Here(|| crate::faces::face("harbor.goods@post.example", true).is_some() && crate::faces::face("harbor.goods@post.example", false).is_none()), Main),
     ("each row says how its mail begins", || (), Here(|| { let mut all = false; with_window(|w| { let rows = w.list.beginnings(); all = rows.len() > 3 && rows.iter().all(|row| !row.is_empty()); }); all }), Main),
@@ -618,8 +618,8 @@ const STEPS: [Step; 201] = [
     ("words typed into the search", || typed("invoice"), Here(|| { let mut some = false; with_window(|w| some = (1..200).contains(&w.list.len()) && w.header.told().contains("result")); some }), Main),
     ("no words in the search", || with_window(|w| w.header.search("")), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),
     ("subscriptions", || with_window(|w| { w.window.makeFirstResponder(Some(&w.list)); w.places.choose(Place { account: None, folder: Folder::Subscriptions }); }), Here(|| crate::subs::find("Unsubscribe").is_some()), Main),
-    ("auto-read", || tap_all(crate::subs::unread()), Gmail(|before, now| have(now, "UNREAD") < have(before, "UNREAD") && have(now, "INBOX") == have(before, "INBOX")), Main),
-    ("one of the senders", || choose(""), Here(|| crate::subs::find("Archive").is_some()), Main),
+    ("one of the senders", || tap_all(crate::subs::unread()), Here(|| crate::subs::find("Auto-Read").is_some()), Main),
+    ("auto-read", || choose("Auto-Read"), Gmail(|before, now| have(now, "UNREAD") < have(before, "UNREAD") && have(now, "INBOX") == have(before, "INBOX")), Main),
     ("unsubscribe", || choose("Unsubscribe"), Gmail(|before, now| sent(now) > sent(before)), Main),
     ("the mail of a sender that can be left", first_list, Here(|| leaves().is_some()), Main),
     ("unsubscribe in the mail", || tap_all(leaves()), Late(|| { let mut left = false; reader::with_front(|reader| left = reader.paper.has_left()); left }), Main),
@@ -635,6 +635,7 @@ const STEPS: [Step; 201] = [
     ("they are asked", answer_first, Here(|| crate::subs::above("Unsubscribed").is_some() && sheet().is_none()), Main),
     ("what came of it", || {}, Late(|| crate::subs::above("Done").is_some()), Main),
     ("who needs the person", || tap_all(crate::subs::above("Needs You")), Here(|| crate::subs::find("Open Page").is_some()), Main),
+    ("the first of them", || choose(""), Here(|| crate::subs::find("Block").is_some()), Nothing),
     ("block instead", || choose("Block"), Here(|| sheet().is_some()), Front),
     ("it is blocked", answer_first, Here(|| crate::subs::find("Unblock").is_some()), Main),
     ("who was left", || tap_all(crate::subs::above("Unsubscribed")), Here(|| crate::subs::ring(1).is_some()), Main),

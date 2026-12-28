@@ -1,5 +1,6 @@
 //! What the pages of the clients and of the files share: whose turn it is and its colour, the colour of a company, the capsules to choose a view, the line to find something, the bars of the last weeks,
 //! and a file as a picture of what is in it. A file is not fetched for that, so its cover says what kind it is and whom it is from.
+use dispatch2::DispatchQueue;
 use engine::firms::{PIECES, TALKED};
 use engine::papers::Kind;
 use engine::when;
@@ -97,7 +98,7 @@ pub fn hair(t: &Theme) -> Color {
 
 /// What a cover stands on.
 fn stage(t: &Theme) -> Color {
-    rgb(if t.dark { 0x33363d } else { 0xeceff4 })
+    if t.contrast { t.line.clone() } else { rgb(if t.dark { 0x33363d } else { 0xeceff4 }) }
 }
 
 pub fn pill_wide(words: &str) -> f64 {
@@ -140,6 +141,21 @@ pub fn views(form: &Form, x: f64, y: f64, all: &[(Pick, &'static str)], now: usi
             looks(|l| _ = pen.text(&l.bold, &dark, words, area.origin.x + 37.0, area.origin.y, high, area.size.width));
         });
         at += view_wide(name);
+    }
+}
+
+/// How wide the two arrows are together.
+pub const ARROWS: f64 = 72.0;
+
+/// Goes back and on, with two arrows in one capsule that `names` says for whoever listens.
+pub fn arrows(form: &Form, x: f64, y: f64, names: [&'static str; 2], act: impl Fn(isize) + Clone + Send + 'static) {
+    form.paint(rect(x, y, ARROWS, HIGH), |pen, t, area| pen.round(area, HIGH / 2.0, &button(t)));
+    let icons: [Pick; 2] = [|i| &i.back, |i| &i.next];
+    for (n, (name, icon)) in names.into_iter().zip(icons).enumerate() {
+        let (area, act) = (rect(x + 3.0 + n as f64 * 33.0, y + 3.0, 33.0, HIGH - 6.0), act.clone());
+        form.press(area, (HIGH - 6.0) / 2.0, move || DispatchQueue::main().exec_async({ let act = act.clone(); move || act(if n == 0 { -1 } else { 1 }) }));
+        form.known(name, area);
+        form.paint(area, move |pen, t, area| pen.icon(icon(&t.icons), area.origin.x + 9.0, area.origin.y + 8.5, 15.0, &ink(t, Ink::Dark)));
     }
 }
 

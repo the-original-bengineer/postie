@@ -141,6 +141,8 @@ pub struct Settings {
     /// `none`, `cc` or `cc+bcc`: the lines that a new mail shows.
     pub show_cc_and_bcc: String,
     pub send_sound: bool,
+    /// The window for writing shows the row with the looks of the text.
+    pub shows_format: bool,
     /// macOS puts signs and words right while a person types, and looks after the spelling.
     pub autocorrect: bool,
     pub spellcheck: bool,
@@ -308,6 +310,7 @@ impl Default for Settings {
             undo_send_delay: 5,
             show_cc_and_bcc: "cc".into(),
             send_sound: true,
+            shows_format: false,
             autocorrect: false,
             spellcheck: false,
             drop_as_attachment: true,

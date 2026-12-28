@@ -477,6 +477,11 @@ impl Page {
         self.ivars().ends.get().max(self.enclosingScrollView().map_or(0.0, |scroll| scroll.contentSize().height))
     }
 
+    /// How far down it goes that something stands on it.
+    pub fn ends(&self) -> f64 {
+        self.ivars().ends.get()
+    }
+
     /// Takes everything away.
     pub fn clear(&self) {
         let state = self.ivars();

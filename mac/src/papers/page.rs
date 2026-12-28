@@ -330,8 +330,8 @@ pub fn preview(page: &Page, one: &Item) {
     let from = if one.from.is_empty() { "You sent it".to_string() } else { format!("From {}", one.from) };
     y += paragraph(&form, |l| &l.plain, Ink::Grey, &format!("{}. {from}, {}.", one.firm.name, soft(&one.day)), x, y, 19.5, room) + 18.0;
     let show = capsule_wide("Show the mail", 14.0, Some(|i| &i.email));
-    capsule(&form, rect(x, y, room - show - 8.0, 36.0), None, "Open", true, move || open_file(mail, n));
-    capsule(&form, rect(x + room - show, y, show, 36.0), Some(|i| &i.email), "Show the mail", false, move || crate::claude::go_to(mail));
+    capsule(&form, rect(x, y, room - show - 8.0, 38.0), None, "Open", true, move || open_file(mail, n));
+    capsule(&form, rect(x + room - show, y, show, 38.0), Some(|i| &i.email), "Show the mail", false, move || crate::claude::go_to(mail));
     y += 54.0;
     if !one.older.is_empty() {
         page.part("older");

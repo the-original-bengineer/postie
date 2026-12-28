@@ -44,6 +44,8 @@ const LEAST: f64 = 140.0;
 const TITLE: f64 = 230.0;
 pub const SEARCH: &str = "Search anything";
 pub const CLAUDE: &str = "Ask Claude";
+/// The first button makes what the person is looking at: a mail, or an event in the calendar.
+const NEW: [&str; 2] = ["New Message", "New Event"];
 const DAY: &str = "My Day";
 const BRIEF: &str = "Your Brief";
 pub const WEATHER: &str = "Weather";
@@ -489,7 +491,7 @@ impl Strip {
         let mut buttons = vec![];
         let mut pill = |ours: &[(&str, Do, Pick)]| pill(mtm, &owner, ours, &mut buttons);
         let own = pill(&[("Show or Hide the Sidebar", Do::Sidebar, |i| &i.sidebar)]);
-        let write = pill(&[("New Message", Do::Compose, |i| &i.compose), (BRIEF, Do::Brief, |i| &i.sun)]);
+        let write = pill(&[(NEW[0], Do::Compose, |i| &i.compose), (BRIEF, Do::Brief, |i| &i.sun)]);
         let weather = pill(&[(WEATHER, Do::Weather, |i| &i.sun)]);
         let back = pill(&[("Back to the List", Do::Back, |i| &i.back)]);
         let beside = pill(&[(DAY, Do::Day, |i| &i.today), (CLAUDE, Do::Claude, |i| &i.spark)]);
@@ -678,6 +680,11 @@ impl Strip {
             button.is_off(calendar);
             button.is_on(!calendar && crate::side::open() == Some(crate::side::Side::Day));
         });
+        let makes = usize::from(crate::week::is_ready());
+        if let Some(button) = self.button(NEW[1 - makes]) {
+            button.setToolTip(Some(&NSString::from_str(NEW[makes])));
+            button.shows(if makes == 1 { |i| &i.plus } else { |i| &i.compose });
+        }
         let brief = crate::brief::is_shown();
         self.ground(!brief && !settings::is_sky());
         if brief {

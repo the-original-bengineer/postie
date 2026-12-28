@@ -21,7 +21,7 @@ const SUBSCRIBED: isize = 3;
 const BIRTHDAYS: isize = 4;
 const DECLINED: isize = 3;
 
-const OFF: &str = "The person has not let agents see when they are free. They can turn that on in Settings, General, Agent. Until then ask them for times.";
+const OFF: &str = "The person has not let agents see when they are free. They can turn that on in Settings, Claude and ChatGPT. Until then ask them for times.";
 
 /// The store of all calendars. The framework is only loaded for people who want this.
 fn store() -> Option<Retained<AnyObject>> {

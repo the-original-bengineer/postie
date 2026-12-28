@@ -22,6 +22,7 @@ use objc2_foundation::{NSArray, NSNotification, NSNotificationCenter, NSNumber, 
 
 use crate::blank::wrap;
 use crate::bulk::{Bulk, NARROW, Now};
+use crate::calls::page::{button, card};
 use crate::draw::{Pen, rect, themed};
 use crate::touch::{Touch, at_once, fade};
 use crate::{deed, grouped, leaving, panes, settings, tiles, toast, with_mails, with_window};
@@ -32,7 +33,7 @@ const TOP: f64 = 6.0;
 const DISC: f64 = SIDE + 30.0;
 const TEXT: f64 = DISC + 52.0;
 const ROW: f64 = 68.0;
-const BUTTON: f64 = 28.0;
+const BUTTON: f64 = 32.0;
 const GAP: f64 = 8.0;
 /// A line of buttons under the words.
 const LINE: f64 = BUTTON + 12.0;
@@ -139,8 +140,6 @@ struct Spot {
     press: Press,
     sender: usize,
     words: String,
-    /// What helps most stands in the accent colour.
-    main: bool,
 }
 
 #[derive(Default)]
@@ -455,28 +454,27 @@ fn facts(one: &Sender, how: How) -> String {
     said
 }
 
-/// Buttons, with the words on each.
-type Words = Vec<(Press, String)>;
+/// A button, with the words on it.
+type Words = (Press, String);
 
-/// The buttons beside a sender with the one that helps most at the right, and those that come when it is chosen.
-fn buttons(one: &Sender, how: How, chosen: bool) -> (Words, Words) {
+/// The one button beside a sender, which does what helps most, and those that come under its words when it is chosen.
+fn buttons(one: &Sender, how: How, chosen: bool) -> (Option<Words>, Vec<Words>) {
     let put = |press: Press, words: &str| Some((press, words.to_string()));
     let clean = (!one.inbox.is_empty()).then(|| (Press::Clean, format!("Archive {}", count(one.inbox.len()))));
     let (quiet, block) = (put(Press::Quiet, "Auto-Read"), put(Press::Block, "Block"));
     let (first, more) = match how {
-        How::Waits | How::Asks | How::Reads => (vec![], vec![]),
-        How::Open => (vec![quiet, put(Press::Leave, "Unsubscribe")], vec![clean, block]),
-        How::Fake => (vec![block], vec![clean, put(Press::Leave, "Unsubscribe")]),
-        How::Left(_) => (vec![clean], vec![block]),
-        How::Page(false) => (vec![block, put(Press::Open, "Open Page")], vec![clean]),
-        How::Page(true) => (vec![put(Press::Open, "Open Page"), put(Press::Finish, "Mark as Unsubscribed")], vec![clean, block]),
-        How::Failed(_) => (vec![block, put(Press::Leave, "Try Again")], vec![clean, quiet]),
-        How::Gone if one.still > 0 => (vec![put(Press::Leave, "Unsubscribe Again"), block], vec![clean]),
-        How::Gone => (vec![clean], vec![block, put(Press::Leave, "Unsubscribe Again")]),
-        How::Blocked => (vec![put(Press::Unblock, "Unblock")], vec![clean]),
+        How::Waits | How::Asks | How::Reads => (None, vec![]),
+        How::Open => (put(Press::Leave, "Unsubscribe"), vec![quiet, clean, block]),
+        How::Fake => (block, vec![clean, put(Press::Leave, "Unsubscribe")]),
+        How::Left(_) => (clean, vec![block]),
+        How::Page(false) => (put(Press::Open, "Open Page"), vec![clean, block]),
+        How::Page(true) => (put(Press::Finish, "Mark as Unsubscribed"), vec![put(Press::Open, "Open Page"), clean, block]),
+        How::Failed(_) => (put(Press::Leave, "Try Again"), vec![quiet, clean, block]),
+        How::Gone if one.still > 0 => (block, vec![put(Press::Leave, "Unsubscribe Again"), clean]),
+        How::Gone => (clean, vec![block, put(Press::Leave, "Unsubscribe Again")]),
+        How::Blocked => (put(Press::Unblock, "Unblock"), vec![clean]),
     };
-    let there = |all: Vec<Option<(Press, String)>>| all.into_iter().flatten().collect();
-    (there(first), if chosen { there(more) } else { vec![] })
+    (first, if chosen { more.into_iter().flatten().collect() } else { vec![] })
 }
 
 fn wide_of(press: Press, words: &str, on: bool) -> f64 {
@@ -565,28 +563,29 @@ impl Subs {
                 let one = &senders[n];
                 let (first, more) = buttons(one, hows[n], chosen.as_ref() == Some(&one.address));
                 let (quiet, mut high) = (is_quiet(one), ROW);
-                let mut put = |words: Vec<(Press, String)>, mut x: f64, y: f64, main: Option<usize>| {
-                    for (at, (press, words)) in words.into_iter().enumerate() {
+                let mut put = |words: Vec<(Press, String)>, mut x: f64, y: f64| {
+                    for (press, words) in words {
                         let area = rect(x, y, wide_of(press, &words, quiet), BUTTON);
                         x += area.size.width + GAP;
-                        spots.push(Spot { area, press, sender: n, words, main: main == Some(at) });
+                        spots.push(Spot { area, press, sender: n, words });
                     }
                 };
-                let last = first.len().checked_sub(1);
-                if narrow && !first.is_empty() {
-                    put(first, TEXT, y + high - 6.0, last);
-                    high += LINE - 6.0;
-                } else {
-                    let all: f64 = first.iter().map(|(press, words)| wide_of(*press, words, quiet) + GAP).sum();
-                    put(first, wide - SIDE - all + GAP, y + (ROW - BUTTON) / 2.0, last);
+                let mut under = more;
+                match first {
+                    Some(first) if narrow => under.insert(0, first),
+                    Some(first) => {
+                        let x = wide - SIDE - wide_of(first.0, &first.1, quiet);
+                        put(vec![first], x, y + (ROW - BUTTON) / 2.0);
+                    }
+                    None => {}
                 }
-                if !more.is_empty() {
-                    put(more, TEXT, y + high - 6.0, None);
+                if !under.is_empty() {
+                    put(under, TEXT, y + high - 6.0);
                     high += LINE - 6.0;
                 }
                 // Easy to hit: all the room before the picture belongs to the ring.
-                spots.push(Spot { area: rect(SIDE - 12.0, y, DISC - SIDE + 8.0, high), press: Press::Pick, sender: n, words: String::new(), main: false });
-                spots.push(Spot { area: rect(SIDE - 12.0, y, wide - 2.0 * SIDE + 24.0, high), press: Press::Row, sender: n, words: String::new(), main: false });
+                spots.push(Spot { area: rect(SIDE - 12.0, y, DISC - SIDE + 8.0, high), press: Press::Pick, sender: n, words: String::new() });
+                spots.push(Spot { area: rect(SIDE - 12.0, y, wide - 2.0 * SIDE + 24.0, high), press: Press::Row, sender: n, words: String::new() });
                 if matches!(hows[n], How::Asks | How::Reads) {
                     turning.push((one.address.clone(), rect(TEXT, y + 36.0, 16.0, 16.0)));
                 }
@@ -684,12 +683,12 @@ impl Subs {
             for (n, y, _) in rows.iter().copied().filter(|(_, y, high)| y + high > top && *y < end) {
                 let (one, how) = (&senders[n], how(&senders[n]));
                 let all: Vec<(usize, &Spot)> = spots.iter().enumerate().filter(|(_, spot)| spot.sender == n).collect();
-                let is_picked = picked.contains(&one.address);
+                let (is_picked, ground) = (picked.contains(&one.address), button(t));
                 if let Some((n, row)) = all.iter().find(|(_, spot)| spot.press == Press::Row) {
                     if is_picked {
                         pen.round(row.area, 12.0, &t.selected);
                     } else if chosen.as_ref() == Some(&one.address) {
-                        pen.round(row.area, 12.0, &t.idle);
+                        pen.round(row.area, 12.0, &card(t));
                     }
                     state.touch.draw(pen, t, *n, row.area, 12.0);
                     if state.keyed.get() && last.as_ref() == Some(&one.address) {
@@ -734,11 +733,11 @@ impl Subs {
                 pen.text(&t.note, if warns { &t.draft } else { &t.grey }, &facts(one, how), TEXT + ahead, y + 34.0, 20.0, room - ahead);
                 for (n, spot) in all.iter().filter(|(_, spot)| is_button(spot)) {
                     let (area, on) = (spot.area, spot.press == Press::Quiet && is_quiet(one));
-                    pen.round(area, BUTTON / 2.0, if on { &t.accent } else { &t.field });
+                    pen.round(area, BUTTON / 2.0, if on { &t.accent } else { &ground });
                     state.touch.draw(pen, t, *n, area, BUTTON / 2.0);
-                    let (color, mut x) = (if on { &t.on_accent } else if spot.main { &t.accent } else { &t.text }, area.origin.x + 13.0);
+                    let (color, mut x) = (if on { &t.on_accent } else { &t.text }, area.origin.x + 13.0);
                     if on {
-                        pen.icon(&t.icons.check, x - 2.0, area.origin.y + 7.0, 14.0, color);
+                        pen.icon(&t.icons.check, x - 2.0, area.origin.y + (BUTTON - 14.0) / 2.0, 14.0, color);
                         x += 18.0;
                     }
                     pen.text(&t.label, color, &spot.words, x, area.origin.y, BUTTON, area.size.width);
@@ -1097,9 +1096,9 @@ pub fn find(words: &str) -> Option<NSPoint> {
     spot(|spot, _| if words.is_empty() { spot.press == Press::Row } else { spot.words.starts_with(words) })
 }
 
-/// The same for the first button that has something to mark as read.
+/// The first sender that has something to mark as read.
 pub fn unread() -> Option<NSPoint> {
-    spot(|spot, one| spot.press == Press::Quiet && !one.unread.is_empty())
+    spot(|spot, one| spot.press == Press::Row && !one.unread.is_empty() && !is_quiet(one) && how(one) == How::Open)
 }
 
 /// How many are picked.

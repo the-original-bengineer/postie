@@ -204,7 +204,7 @@ fn head(form: &Form, of: &Whole, room: f64) -> f64 {
     // From the right: more, the invitation, a new message.
     let has_people = !firm.people.is_empty();
     let (new, ask) = (capsule_wide("New Message", 16.0, Some(|i| &i.pencil)), capsule_wide("Invite", 16.0, Some(|i| &i.today)));
-    let all = 36.0 + if has_people { new + 10.0 + if of.may_invite { ask + 10.0 } else { 0.0 } } else { 0.0 };
+    let all = 38.0 + if has_people { new + 10.0 + if of.may_invite { ask + 10.0 } else { 0.0 } } else { 0.0 };
     let is_beside = room > all + 70.0 + 200.0;
     let (left, wide) = (SIDE + 70.0, if is_beside { room - 70.0 - all - 14.0 } else { room - 70.0 });
     let (mut at, high) = if is_beside { (SIDE + room - all, y + 10.0) } else { (SIDE, y + 68.0) };
@@ -228,19 +228,19 @@ fn head(form: &Form, of: &Whole, room: f64) -> f64 {
     line(form, |l| &l.plain, Ink::Grey, &sums, rect(left, y + 36.0, wide, 18.0));
     if has_people {
         let to = firm.people[0].address.clone();
-        capsule(form, rect(at, high, new, 36.0), Some(|i| &i.pencil), "New Message", true, move || write(&to));
+        capsule(form, rect(at, high, new, 38.0), Some(|i| &i.pencil), "New Message", true, move || write(&to));
         at += new + 10.0;
         if of.may_invite {
-            capsule(form, rect(at, high, ask, 36.0), Some(|i| &i.today), "Invite", false, invite);
+            capsule(form, rect(at, high, ask, 38.0), Some(|i| &i.today), "Invite", false, invite);
             at += ask + 10.0;
         }
     }
-    let more = rect(at, high, 36.0, 36.0);
+    let more = rect(at, high, 38.0, 38.0);
     form.known("More", more);
-    form.press(more, 18.0, move || menu(more));
+    form.press(more, 19.0, move || menu(more));
     form.paint(more, |pen, t, area| {
-        pen.round(area, 18.0, &button(t));
-        pen.icon(&t.icons.more, area.origin.x + 10.0, area.origin.y + 10.0, 16.0, &ink(t, Ink::Dark));
+        pen.round(area, 19.0, &button(t));
+        pen.icon(&t.icons.more, area.origin.x + 11.0, area.origin.y + 11.0, 16.0, &ink(t, Ink::Dark));
     });
     if is_beside { y + 76.0 } else { high + 56.0 }
 }
@@ -311,7 +311,7 @@ fn stands(form: &Form, of: &Whole, y: f64, room: f64, now: u32) -> f64 {
     let words_of_button = match of.said { Said::Off => "Open the panel", Said::Nothing => "Ask Claude", Said::Reads => "Stop", Said::Told(..) => "" };
     if !words_of_button.is_empty() {
         let used = white_wide(words_of_button);
-        white(form, rect(SIDE + room - 20.0 - used, y + 15.0, used, 36.0), words_of_button, if of.said == Said::Reads { stop } else { ask });
+        white(form, rect(SIDE + room - 20.0 - used, y + 14.0, used, 38.0), words_of_button, if of.said == Said::Reads { stop } else { ask });
     }
     let top = y + 56.0;
     paragraph(form, if is_told { |l| &l.body } else { |l| &l.plain }, if is_told { Ink::Dark } else { Ink::Soft }, words, left, top, step, inner);

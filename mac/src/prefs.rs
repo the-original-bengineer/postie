@@ -37,35 +37,65 @@ use crate::{login, panes, place, with_mails};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
     General,
-    Notifications,
-    Labels,
     Accounts,
     Appearance,
-    Actions,
+    Notifications,
     Shortcuts,
+    Labels,
+    Actions,
+    Rules,
+    Blocked,
     Signatures,
     Templates,
-    Snooze,
-    Schedule,
-    Blocked,
-    Rules,
+    Times,
+    Brief,
+    Calendar,
+    Calls,
+    Agents,
 }
 
-const TABS: [(Tab, &str, Pick); 13] = [
+/// The pages in the order of the sidebar. Two of them have a second side, see `Tab::sides`.
+const TABS: [(Tab, &str, Pick); 14] = [
     (Tab::General, "General", |i| &i.general),
-    (Tab::Notifications, "Notifications", |i| &i.notifications),
-    (Tab::Labels, "Labels", |i| &i.labels),
     (Tab::Accounts, "Accounts", |i| &i.accounts),
     (Tab::Appearance, "Appearance", |i| &i.appearance),
-    (Tab::Actions, "Customize Actions", |i| &i.actions),
+    (Tab::Notifications, "Notifications", |i| &i.notifications),
     (Tab::Shortcuts, "Shortcuts", |i| &i.shortcuts),
-    (Tab::Signatures, "Signatures", |i| &i.signatures),
-    (Tab::Templates, "Templates", |i| &i.templates),
-    (Tab::Snooze, "Snooze Options", |i| &i.snooze),
-    (Tab::Schedule, "Schedule Options", |i| &i.schedule),
-    (Tab::Blocked, "Blocked Senders", |i| &i.blocked),
-    (Tab::Rules, "Rules", |i| &i.rules),
+    (Tab::Labels, "Labels", |i| &i.labels),
+    (Tab::Actions, "Quick Actions", |i| &i.actions),
+    (Tab::Rules, "Rules and Blocked", |i| &i.rules),
+    (Tab::Signatures, "Signatures, Templates", |i| &i.signatures),
+    (Tab::Times, "Snooze, Send Later", |i| &i.snooze),
+    (Tab::Brief, "Brief", |i| &i.sun),
+    (Tab::Calendar, "Calendar", |i| &i.today),
+    (Tab::Calls, "Calls", |i| &i.calls),
+    (Tab::Agents, "Claude and ChatGPT", |i| &i.spark),
 ];
+
+impl Tab {
+    /// The heading over the page in the sidebar.
+    fn group(self) -> &'static str {
+        match self {
+            Tab::General | Tab::Accounts | Tab::Appearance | Tab::Notifications | Tab::Shortcuts => "Mailwoot",
+            Tab::Labels | Tab::Actions | Tab::Rules | Tab::Blocked | Tab::Signatures | Tab::Templates | Tab::Times => "Mail",
+            Tab::Brief | Tab::Calendar | Tab::Calls | Tab::Agents => "Your Day",
+        }
+    }
+
+    /// The two sides of a page that has two lists, with their names. The first one stands in the sidebar for both.
+    fn sides(self) -> Option<[(Tab, &'static str); 2]> {
+        match self {
+            Tab::Rules | Tab::Blocked => Some([(Tab::Rules, "Rules"), (Tab::Blocked, "Blocked Senders")]),
+            Tab::Signatures | Tab::Templates => Some([(Tab::Signatures, "Signatures"), (Tab::Templates, "Templates")]),
+            _ => None,
+        }
+    }
+
+    /// The page in the sidebar that this one belongs to.
+    fn row(self) -> Tab {
+        self.sides().map_or(self, |sides| sides[0].0)
+    }
+}
 
 /// A page, and beside it the names of all pages under the search.
 const WIDE: f64 = 851.0;
@@ -73,6 +103,8 @@ const HIGH: f64 = 640.0;
 const SIDE: f64 = 220.0;
 const TOP: f64 = 46.0;
 const ROW: f64 = 32.0;
+/// The room of a heading over a group of pages.
+const GROUP: f64 = 28.0;
 /// Where the right half of a page with a list begins.
 const HALF: f64 = 306.0;
 /// Where the fields beside a list begin.
@@ -114,7 +146,7 @@ struct Prefs {
     /// The command that gets new keys.
     asking: Cell<Option<usize>>,
     /// All words of every page, for the search.
-    words: OnceCell<Vec<String>>,
+    words: OnceCell<Vec<(Tab, String)>>,
 }
 
 thread_local! {
@@ -153,8 +185,12 @@ define_class!(
         fn draw_rect(&self, _dirty: NSRect) {
             let (Some(pen), Some(prefs)) = (Pen::current(), self.ivars().prefs.borrow().upgrade()) else { return };
             themed(|t| {
-                for (row, (tab, name, icon)) in prefs.tabs().into_iter().enumerate() {
-                    let (y, mine) = (TOP + row as f64 * ROW, tab == prefs.tab.get());
+                let mut group = "";
+                for (row, (y, (tab, name, icon))) in placed(prefs.tabs()).into_iter().enumerate() {
+                    let mine = tab.row() == prefs.tab.get().row();
+                    if std::mem::replace(&mut group, tab.group()) != group {
+                        pen.text(&t.note, &t.grey, group, 20.0, y - 22.0, 18.0, SIDE - 40.0);
+                    }
                     let area = rect(10.0, y, SIDE - 20.0, ROW);
                     if mine {
                         pen.round(area, 9.0, &t.idle);
@@ -182,7 +218,7 @@ define_class!(
             };
             with(|prefs| {
                 let tabs = prefs.tabs();
-                let next = tabs.iter().position(|tab| tab.0 == prefs.tab.get()).map_or(Some(0), |at| at.checked_add_signed(by));
+                let next = tabs.iter().position(|tab| tab.0.row() == prefs.tab.get().row()).map_or(Some(0), |at| at.checked_add_signed(by));
                 if let Some((tab, ..)) = next.and_then(|at| tabs.get(at)) {
                     prefs.show(*tab, false);
                 }
@@ -214,9 +250,9 @@ define_class!(
         #[unsafe(method_id(accessibilityChildren))]
         fn children(&self) -> Option<Retained<NSArray>> {
             let mut rows = vec![];
-            with(|prefs| rows = prefs.tabs().iter().enumerate().map(|(n, (tab, name, _))| {
+            with(|prefs| rows = placed(prefs.tabs()).iter().map(|(y, (tab, name, _))| {
                 let tab = *tab;
-                About { words: (*name).into(), area: rect(8.0, TOP + n as f64 * ROW, SIDE - 16.0, ROW), is: Is::Pick(prefs.tab.get() == tab, Rc::new(move || with(|prefs| prefs.show(tab, false)))) }
+                About { words: (*name).into(), area: rect(8.0, *y, SIDE - 16.0, ROW), is: Is::Pick(prefs.tab.get().row() == tab.row(), Rc::new(move || with(|prefs| prefs.show(tab, false)))) }
             }).collect());
             Some(marks::all(self, rows))
         }
@@ -248,11 +284,22 @@ define_class!(
 impl Board {
     fn at(&self, event: &NSEvent) -> Option<usize> {
         let at = self.convertPoint_fromView(event.locationInWindow(), None);
-        let row = ((at.y - TOP) / ROW).floor();
-        let mut count = 0;
-        with(|prefs| count = prefs.tabs().len());
-        (at.x < SIDE && row >= 0.0 && (row as usize) < count).then_some(row as usize)
+        let mut row = None;
+        with(|prefs| row = placed(prefs.tabs()).iter().position(|(y, _)| (*y..*y + ROW).contains(&at.y)));
+        row.filter(|_| at.x < SIDE)
     }
+}
+
+/// Where each of these pages stands in the sidebar, with room for a heading before each group.
+fn placed<P>(tabs: Vec<(Tab, &'static str, P)>) -> Vec<(f64, (Tab, &'static str, P))> {
+    let (mut y, mut group) = (TOP, "");
+    tabs.into_iter().map(|tab| {
+        if std::mem::replace(&mut group, tab.0.group()) != group {
+            y += GROUP;
+        }
+        y += ROW;
+        (y - ROW, tab)
+    }).collect()
 }
 
 /// The page that was open last, also before the last start.
@@ -301,7 +348,7 @@ pub fn closed(window: &NSWindow) {
 pub fn renew() {
     with(|prefs| {
         let typing = prefs.window.firstResponder().is_some_and(|there| there.downcast::<objc2_app_kit::NSText>().is_ok());
-        if !typing && matches!(prefs.tab.get(), Tab::Labels | Tab::Accounts | Tab::Notifications) {
+        if !typing && matches!(prefs.tab.get(), Tab::Labels | Tab::Accounts | Tab::Notifications | Tab::Calendar) {
             again();
         }
     });
@@ -309,7 +356,7 @@ pub fn renew() {
 
 /// macOS lets the app hear calls now, so nothing asks for that any more.
 pub fn allowed() {
-    with(|prefs| if prefs.tab.get() == Tab::General { again() });
+    with(|prefs| if prefs.tab.get() == Tab::Calls { again() });
 }
 
 /// Builds the page once more, after the click that asks for it is over.
@@ -416,7 +463,7 @@ impl Prefs {
         window.setContentViewController(Some(&panes));
         let bar = Bar::new(&window, "settings", vec![Item::Side, Item::Stretch]);
         window.setContentSize(NSSize::new(SIDE + WIDE + 1.0, HIGH));
-        window.setContentMinSize(NSSize::new(SIDE + WIDE + 1.0, 420.0));
+        window.setContentMinSize(NSSize::new(SIDE + WIDE + 1.0, 600.0));
         window.setContentMaxSize(NSSize::new(SIDE + WIDE + 1.0, 4000.0));
         window.standardWindowButton(NSWindowButton::ZoomButton).inspect(|button| button.setEnabled(false));
         let this = Rc::new(Self {
@@ -435,13 +482,15 @@ impl Prefs {
         }
         let words = self.words.get_or_init(|| {
             let page = Page::new(self.page.mtm(), 800.0);
-            TABS.iter().map(|(tab, name, _)| {
+            TABS.iter().flat_map(|(tab, name, _)| tab.sides().map_or(vec![(*tab, *name)], Vec::from)).map(|(tab, name)| {
                 page.clear();
-                self.fill(*tab, &page);
-                name.to_lowercase() + "\n" + &page.words()
+                self.fill(tab, &page);
+                (tab, name.to_lowercase() + "\n" + &page.words())
             }).collect()
         });
-        TABS.iter().zip(words).filter(|(_, words)| words.contains(&sought)).map(|(tab, _)| *tab).collect()
+        // Of a page with two sides the one that is open stays, if it has the words too.
+        let fits = |tab: Tab| words.iter().filter(|(one, words)| one.row() == tab && words.contains(&sought)).map(|one| one.0).max_by_key(|one| *one == self.tab.get());
+        TABS.iter().filter_map(|(tab, name, icon)| fits(*tab).map(|tab| (tab, *name, *icon))).collect()
     }
 
     fn seek(self: &Rc<Self>) {
@@ -469,7 +518,7 @@ impl Prefs {
             self.asking.set(None);
         }
         self.tab.set(tab);
-        if let Some(n) = TABS.iter().position(|one| one.0 == tab) {
+        if let Some(n) = TABS.iter().position(|one| one.0 == tab.row()) {
             self.window.setTitle(&NSString::from_str(TABS[n].1));
             NSUserDefaults::standardUserDefaults().setInteger_forKey(n as isize, ns_string!("Settings page"));
         }
@@ -485,6 +534,9 @@ impl Prefs {
     fn fill(&self, tab: Tab, page: &Page) {
         let mut form = Form::new(page);
         let now = settings::with(Settings::clone);
+        if let Some(sides) = tab.sides() {
+            self.turns(&mut form, tab, sides);
+        }
         match tab {
             Tab::General => general(&mut form, &now),
             Tab::Notifications => self.notifications(&mut form, &now),
@@ -495,12 +547,33 @@ impl Prefs {
             Tab::Shortcuts => self.shortcuts(&mut form),
             Tab::Signatures => self.texts(&mut form, &now, false),
             Tab::Templates => self.texts(&mut form, &now, true),
-            Tab::Snooze => times(&mut form, "What the clock button of a message offers. A snoozed message leaves the Inbox and comes back at that time.", (now.snooze, now.snooze_day), |settings| (&mut settings.snooze, &mut settings.snooze_day)),
-            Tab::Schedule => times(&mut form, "What Send Later offers in a new message. The message leaves by itself at that time.", (now.later, now.later_day), |settings| (&mut settings.later, &mut settings.later_day)),
+            Tab::Times => {
+                times(&mut form, "Snooze", "What the clock button of a message offers. A snoozed message leaves the Inbox and comes back at that time.", (now.snooze, now.snooze_day), |settings| (&mut settings.snooze, &mut settings.snooze_day));
+                times(&mut form, "Send Later", "What Send Later offers in a new message. The message leaves by itself at that time.", (now.later, now.later_day), |settings| (&mut settings.later, &mut settings.later_day));
+            }
+            Tab::Brief => brief(&mut form, &now),
+            Tab::Calendar => calendar(&mut form, &now),
+            Tab::Calls => calls(&mut form, &now),
+            Tab::Agents => agents(&mut form, &now),
             Tab::Blocked => self.blocked(&mut form, &now),
             Tab::Rules => self.rules(&mut form, &now),
         }
         form.done();
+    }
+
+    /// The two sides of a page beside each other, one of them open.
+    fn turns(&self, form: &mut Form, open: Tab, sides: [(Tab, &'static str); 2]) {
+        let mut x = LEFT - 5.0;
+        for (tab, name) in sides {
+            let wide = themed(|t| t.chosen.width(name)).ceil() + 28.0;
+            let button = Button::new(form.page.mtm(), rect(x, form.y + 3.0, wide, 26.0), None, name, "", Style::Side, false, move || with(|prefs| prefs.show(tab, false)));
+            button.is_on(tab == open);
+            form.known(name, rect(x + 14.0, form.y + 5.0, wide - 28.0, 22.0));
+            form.add(&button);
+            x += wide;
+        }
+        form.paint(rect(LEFT - 8.0, form.y, x - LEFT + 11.0, 32.0), |pen, t, area| pen.round(area, 16.0, &t.pill));
+        form.y += 44.0;
     }
 
     /// The account that the page is about.
@@ -829,7 +902,7 @@ impl Prefs {
         }
         let mtm = form.page.mtm();
         let (one, about) = if templates {
-            ("Template", "Answers that you send often. In a new message, choose one with the button beside the paper clip. Changes are saved as you type.")
+            ("Template", "Answers that you send often. In a new message, choose one under More, Templates. Changes are saved as you type.")
         } else {
             ("Signature", "A signature stands at the end of your messages. Each account can have its own, or several accounts share one. Changes are saved as you type.")
         };
@@ -1470,7 +1543,7 @@ pub fn updated() {
 
 /// Whether an agent may work with the mail, and what the person gives it so that it finds the way.
 fn agents(form: &mut Form, now: &Settings) {
-    form.head("Agent");
+    form.part();
     form.check("Let agents on this Mac work with your mail", now.agents, |on| {
         set(|settings| settings.agents = on);
         crate::agents::settle();
@@ -1491,6 +1564,7 @@ fn agents(form: &mut Form, now: &Settings) {
             form.row();
             form.say("ChatGPT works through Codex on this Mac, with your own account and with the same limits as Claude. What it reads goes to OpenAI.", WIDE - 2.0 * LEFT);
         }
+        form.head("What Claude Does by Itself");
         let midnight = when::midnight(when::now(), 0);
         let clock = move |minutes: u16| when::at(midnight + u32::from(minutes) * 60);
         form.check("Claude sorts Needs You every morning", now.sorts_needs, |on| {
@@ -1506,6 +1580,19 @@ fn agents(form: &mut Form, now: &Settings) {
             form.row();
             form.say("It also notes what you promised in mail that you sent. New conversations in Needs You and your sent mail of the last days go to Anthropic then without you asking each time. Drafts wait for you to read, fix and send, and leave a gap in [brackets] where only you know the answer. It counts towards your Claude account.", WIDE - 2.0 * LEFT);
         }
+        form.check("Claude prepares your meetings", now.prepares_meetings, |on| {
+            set(|settings| settings.prepares_meetings = on);
+            if !on {
+                agent::brief::forget(&crate::brief::dir());
+            }
+            crate::brief::renew();
+            again();
+        });
+        if now.prepares_meetings {
+            form.row();
+            form.say("Before a meeting Claude gets its title, time and guests, and reads your mail with them. That goes to Anthropic without you asking each time, and counts towards your Claude account. Turning it off forgets what was found out.", WIDE - 2.0 * LEFT);
+        }
+        form.head("What They Know");
         form.check("Let agents see when you are free", now.sees_calendar, |on| {
             set(|settings| settings.sees_calendar = on);
             again();
@@ -1544,7 +1631,7 @@ fn agents(form: &mut Form, now: &Settings) {
 
 /// The calendars at Google, and the day of the person.
 fn calendar(form: &mut Form, now: &Settings) {
-    form.head("Calendar");
+    form.head("Google Calendar");
     let locked = crate::planner::book().locked.clone();
     for address in crate::planner::accounts() {
         form.row();
@@ -1560,6 +1647,7 @@ fn calendar(form: &mut Form, now: &Settings) {
         }
         form.y += STEP;
     }
+    form.head("Your Day");
     let halves: Vec<u16> = (0..48).map(|n| n * 30).collect();
     let names: Vec<String> = halves.iter().map(|minutes| when::at(when::by_clock(when::now(), (*minutes).into()))).collect();
     form.choice("Your day starts at", &names, among(&halves, &now.day_starts), |n| set(|settings| settings.day_starts = n as u16 * 30));
@@ -1582,8 +1670,10 @@ fn calendar(form: &mut Form, now: &Settings) {
             });
         }
     }
+    form.head("Meetings");
     let (minutes, names): (Vec<u16>, Vec<String>) = crate::planner::REMINDERS.iter().map(|(minutes, name)| (*minutes, name.to_string())).unzip();
     form.choice("Remind me of meetings", &names, among(&minutes, &now.event_reminder), |n| set(|settings| settings.event_reminder = crate::planner::REMINDERS.get(n).map_or(0, |one| one.0)));
+    form.check("Show a small card when a meeting begins", now.meeting_card, |on| set(|settings| settings.meeting_card = on));
 }
 
 thread_local! {
@@ -1596,9 +1686,9 @@ pub fn found(words: &str) {
     CITY.with_borrow(|label| if let Some(label) = label { label.setStringValue(&NSString::from_str(words)) });
 }
 
-/// The brief: the weather in it, the card over a meeting, and what Claude finds out for both.
+/// The brief: the weather in it, and the look back when the day is over.
 fn brief(form: &mut Form, now: &Settings) {
-    form.head("Brief");
+    form.part();
     form.check("Show the weather of your city", now.weather, |on| {
         set(|settings| settings.weather = on);
         crate::weather::renew();
@@ -1621,27 +1711,12 @@ fn brief(form: &mut Form, now: &Settings) {
         form.say("Without one it is the city that the clock of this Mac is set to. The weather comes from Open-Meteo.com, which gets the city and a place rounded to about a kilometre, and nothing about you or your mail.", WIDE - 2.0 * LEFT);
     }
     form.check("Say how your day went when it is over", now.wraps_up, |on| set(|settings| settings.wraps_up = on));
-    form.check("Show a small card when a meeting begins", now.meeting_card, |on| set(|settings| settings.meeting_card = on));
-    if now.agents {
-        form.check("Claude prepares your meetings", now.prepares_meetings, |on| {
-            set(|settings| settings.prepares_meetings = on);
-            if !on {
-                agent::brief::forget(&crate::brief::dir());
-            }
-            crate::brief::renew();
-            again();
-        });
-        if now.prepares_meetings {
-            form.row();
-            form.say("Before a meeting Claude gets its title, time and guests, and reads your mail with them. That goes to Anthropic without you asking each time, and counts towards your Claude account. Turning it off forgets what was found out.", WIDE - 2.0 * LEFT);
-        }
-    }
 }
 
 /// How a call begins to be recorded, and what stays of it.
 fn calls(form: &mut Form, now: &Settings) {
     use agent::calls::watch::Starts;
-    form.head("Calls");
+    form.part();
     let names: Vec<String> = Starts::ALL.iter().map(|one| one.2.to_string()).collect();
     let chosen = Starts::ALL.iter().position(|one| one.0 == Starts::read(&now.records_calls)).unwrap_or(0);
     form.choice("When you join a call", &names, chosen, |n| {
@@ -1673,10 +1748,6 @@ fn calls(form: &mut Form, now: &Settings) {
 
 fn general(form: &mut Form, now: &Settings) {
     updates(form, now);
-    agents(form, now);
-    calendar(form, now);
-    calls(form, now);
-    brief(form, now);
     if let Some(is_ours) = crate::is_default() {
         form.head("Default App");
         form.row();
@@ -1965,10 +2036,11 @@ fn actions(form: &mut Form, now: &Settings) {
     }
 }
 
-/// The page for coming back later, or the one for sending later.
-fn times(form: &mut Form, about: &str, (at, day): ([u16; 3], u8), of: fn(&mut Settings) -> (&mut [u16; 3], &mut u8)) {
+/// The times for coming back later, or the ones for sending later.
+fn times(form: &mut Form, title: &str, about: &str, (at, day): ([u16; 3], u8), of: fn(&mut Settings) -> (&mut [u16; 3], &mut u8)) {
+    form.head(title);
+    form.row();
     form.say(about, form.wide());
-    form.part();
     let midnight = when::midnight(when::now(), 0);
     // The clock of these fields follows our own setting, not the one of the Mac.
     let clock = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(if settings::with(|settings| settings.hours_24) { "en_GB" } else { "en_US" }));

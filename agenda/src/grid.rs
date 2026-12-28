@@ -126,6 +126,13 @@ pub fn week(time: u32, first: usize) -> u32 {
     when::midnight(time, ((when::weekday(time) + 7 - first % 7) % 7) as i32)
 }
 
+/// The number of the week that begins with this day, as calendars in Europe count: week 1 has the first Thursday of the year.
+pub fn number(first: u32) -> u32 {
+    let thursday = (0..7).map(|n| when::midnight(first, -n)).find(|day| when::weekday(*day) == 4).unwrap_or(first);
+    let year = |day: u32| when::month(day).rsplit(' ').next().map(str::to_string);
+    1 + (1..53).take_while(|n| year(when::midnight(thursday, 7 * n)) == year(thursday)).count() as u32
+}
+
 /// When something that takes so many minutes could be: on a workday, between these minutes of the clock, and while nothing else is. Never in the hour that has just begun.
 pub fn next(now: u32, busy: &[(u32, u32)], minutes: u32, (starts, ends): (u32, u32)) -> u32 {
     let soon = now + 1800;
@@ -209,6 +216,14 @@ mod tests {
     #[test]
     fn a_row_shows_work_and_the_event() {
         assert_eq!([hours((540, 1050), (600, 630)), hours((540, 1050), (435, 450)), hours((540, 1020), (1370, 1500))], [(540, 1080), (420, 1080), (540, 1440)]);
+    }
+
+    #[test]
+    fn counts_the_weeks() {
+        let of = |day: &str, first: usize| number(week(at(day), first));
+        assert_eq!([of("2026-12-28T10:00", 1), of("2027-01-03T10:00", 1), of("2027-01-04T10:00", 1), of("2026-09-14T10:00", 1)], [53, 53, 1, 38]);
+        // Where weeks begin on a Sunday, most of the week is the same one.
+        assert_eq!(of("2026-09-14T10:00", 0), 38);
     }
 
     #[test]

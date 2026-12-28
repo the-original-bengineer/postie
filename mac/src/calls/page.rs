@@ -99,10 +99,10 @@ pub enum Ink {
 
 pub fn ink(t: &Theme, ink: Ink) -> Color {
     match ink {
-        Ink::Dark if t.dark => t.text.clone(),
+        Ink::Dark if t.dark || t.contrast => t.text.clone(),
         Ink::Dark => rgb(0x1b1d21),
-        Ink::Soft => if t.dark { rgba(t.text_hex, 0.72) } else { rgb(0x5b6068) },
-        Ink::Grey => if t.dark { t.grey.clone() } else { rgb(0x62666d) },
+        Ink::Soft => if t.dark || t.contrast { rgba(t.text_hex, if t.contrast { 0.9 } else { 0.72 }) } else { rgb(0x5b6068) },
+        Ink::Grey => if t.contrast { rgba(t.text_hex, 0.78) } else if t.dark { t.grey.clone() } else { rgb(0x62666d) },
         Ink::Link => t.accent.clone(),
         Ink::Open => rgb(if t.dark { 0xffd09a } else { 0x855000 }),
         Ink::Own(light, dark) => rgb(if t.dark { dark } else { light }),
@@ -111,12 +111,12 @@ pub fn ink(t: &Theme, ink: Ink) -> Color {
 
 /// The ground of a card on the page, and of what the words of a call stand on beside the notes.
 pub fn card(t: &Theme) -> Color {
-    if t.dark { rgba(0xffffff, 0.06) } else { rgb(0xf5f6f8) }
+    if t.contrast { rgba(t.text_hex, 0.09) } else if t.dark { rgba(0xffffff, 0.06) } else { rgb(0xf5f6f8) }
 }
 
 /// The ground of a grey button.
 pub fn button(t: &Theme) -> Color {
-    if t.dark { t.pill.clone() } else { rgb(0xebecef) }
+    if t.dark || t.contrast { t.pill.clone() } else { rgb(0xebecef) }
 }
 
 /// White, or on a dark page a little lighter than what is under it.
@@ -397,7 +397,7 @@ fn nobody(form: &Form, x: f64, y: f64, room: f64) -> f64 {
     let name = if recorder::is_on() { "Stop recording" } else { "Record a call" };
     let wide = capsule_wide(name, 18.0, None);
     capsule(form, rect(x, y, wide, 38.0), None, name, true, record);
-    capsule(form, rect(x + wide + 8.0, y, capsule_wide("Settings", 18.0, None), 38.0), None, "Settings", false, || prefs::open(prefs::Tab::General, None));
+    capsule(form, rect(x + wide + 8.0, y, capsule_wide("Settings", 18.0, None), 38.0), None, "Settings", false, || prefs::open(prefs::Tab::Calls, None));
     y + 38.0
 }
 
@@ -622,9 +622,9 @@ fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
         at += paragraph(form, |l| &l.body, Ink::Dark, &words, left, at, 23.0, wide);
     }
     if asks && writer.is_some() {
-        capsule(form, rect(left, at + 14.0, capsule_wide("Write it up", 18.0, None), 36.0), None, "Write it up", true, move || _ = recorder::sum(id));
+        capsule(form, rect(left, at + 14.0, capsule_wide("Write it up", 18.0, None), 38.0), None, "Write it up", true, move || _ = recorder::sum(id));
     } else if asks {
-        capsule(form, rect(left, at + 14.0, capsule_wide("Open Settings", 18.0, None), 36.0), None, "Open Settings", true, || prefs::open(prefs::Tab::General, None));
+        capsule(form, rect(left, at + 14.0, capsule_wide("Open Settings", 18.0, None), 38.0), None, "Open Settings", true, || prefs::open(prefs::Tab::Calls, None));
     }
     y + high + 24.0
 }
@@ -906,8 +906,8 @@ fn mail_after(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
         line(form, |l| &l.plain, Ink::Soft, &format!("You sent the recap {}", moment(call.recap.sent, " at ")), rect(x + 26.0, y, room - 26.0, 26.0));
         return 26.0;
     }
-    capsule(form, rect(x, y, room, 42.0), None, "Read the recap email", true, move || follow_up(id, false));
-    42.0
+    capsule(form, rect(x, y, room, 38.0), None, "Read the recap email", true, move || follow_up(id, false));
+    38.0
 }
 
 fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
@@ -1103,7 +1103,7 @@ fn menu(id: u32, under: CGRect) {
     }
     menu.line();
     menu.add(if recorder::is_on() { "Stop Recording" } else { "Record a Call" }, "record.circle", record);
-    menu.add("Settings for Calls\u{2026}", "gearshape", || prefs::open(prefs::Tab::General, None));
+    menu.add("Settings for Calls\u{2026}", "gearshape", || prefs::open(prefs::Tab::Calls, None));
     if is_idle {
         menu.line();
         menu.add("Delete This Call", "trash", move || later(move || hide(id)));
