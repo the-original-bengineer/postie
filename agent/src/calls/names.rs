@@ -7,6 +7,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use super::watch::Room;
 use super::{Call, Line, Voice};
 
 /// The class of a tile, and the one that it has while its person speaks.
@@ -14,6 +15,13 @@ const TILE: &str = "oZRSLe";
 const SPEAKS: &str = "kssMZb";
 /// The button on a tile, for a page on which the tiles are called something else.
 const OPTIONS: &str = "More options for ";
+/// The button that is there for as long as somebody is in a call, by its name or by its icon.
+const LEAVE: [&str; 2] = ["Leave call", "call_end"];
+/// It has to be gone in so many looks at the whole page, and a page with fewer parts than this is still on its way.
+const GONE: u32 = 2;
+const PAGE: usize = 10;
+/// What the page has shown holds for so many seconds.
+const HOLDS: f32 = 30.0;
 /// What is larger than this is no tile.
 const LARGE: usize = 200;
 /// Between two looks at the tiles is about this much, and what is further apart are two turns.
@@ -161,12 +169,33 @@ pub struct Who {
     /// The classes of each tile the last time, and when they were others.
     tiles: HashMap<String, (BTreeMap<String, usize>, Vec<f32>)>,
     people: Vec<(String, u32)>,
+    /// When the button to leave was there last, and in how many looks since then it was not.
+    leave: Option<(f32, u32)>,
     log: String,
 }
 
 impl Who {
     pub fn new(me: Vec<String>) -> Self {
         Self { me, ..Self::default() }
+    }
+
+    /// The whole page, for whether the person is still in the call. Only where the button to leave was seen before does it say something that it is gone.
+    pub fn stay(&mut self, at: f32, parts: &[Part]) {
+        if parts.iter().flat_map(|part| &part.words).any(|words| LEAVE.contains(&words.trim())) {
+            self.leave = Some((at, 0));
+        } else if let Some(leave) = &mut self.leave && parts.len() >= PAGE && tiles(parts).is_empty() {
+            leave.1 += 1;
+        }
+    }
+
+    /// Whether the person is still in the call, as far as the page has shown it until now.
+    pub fn room(&self, now: f32) -> Room {
+        match self.leave {
+            Some((_, gone)) if gone >= GONE => Room::Left,
+            Some((at, _)) if now - at <= HOLDS => Room::In,
+            Some(_) => Room::Meet,
+            None => Room::Unseen,
+        }
     }
 
     /// The tiles as they are now, each with all of its parts.
@@ -345,6 +374,33 @@ mod tests {
         assert_eq!(who.turns(), [Turn { from: 0.0, till: 10.0, name: "Laura Chen".into() }, Turn { from: 14.0, till: 24.0, name: "Tomas Vega".into() }]);
         assert_eq!(who.people(), ["Laura Chen", "Tomas Vega"]);
         assert!(who.log().contains("person 2 +kssMZb") && !who.log().contains("Laura"));
+    }
+
+    #[test]
+    fn sees_that_the_person_has_left() {
+        let there = page(TILE, &["Laura Chen", "Ana Reyes"]);
+        let after: Vec<Part> = [part(0, "AXWebArea", &["Meet"], &[])].into_iter().chain(["You left the meeting", "Rejoin", "Return to home screen", "Submit feedback"].iter().flat_map(|words| [part(1, "AXGroup", &[], &[]), part(2, "AXGroup", &[], &[]), part(3, "AXStaticText", &[words], &[])])).collect();
+        let mut who = Who::default();
+        // The page before the call has no such button either, and says nothing.
+        who.stay(1.0, &after);
+        who.stay(2.0, &after);
+        assert_eq!(who.room(2.0), Room::Unseen);
+        who.stay(9.0, &there);
+        assert_eq!((who.room(10.0), who.room(60.0)), (Room::In, Room::Meet), "nobody could look for a while");
+        // While the page is made anew there is nearly nothing on it, and one look alone is not enough.
+        (0..5).for_each(|_| who.stay(61.0, &after[..3]));
+        who.stay(62.0, &after);
+        assert_ne!(who.room(62.0), Room::Left);
+        who.stay(65.0, &there);
+        who.stay(68.0, &after);
+        assert_eq!(who.room(68.0), Room::In);
+        who.stay(71.0, &after);
+        assert_eq!(who.room(71.0), Room::Left);
+        // The bar with the buttons is gone, but the people are still there.
+        let mut who = Who::default();
+        who.stay(1.0, &there);
+        (0..5).for_each(|_| who.stay(4.0, &there[..there.len() - 1]));
+        assert_eq!(who.room(4.0), Room::In);
     }
 
     #[test]
