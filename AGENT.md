@@ -166,7 +166,7 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 - **By client** has a shelf for each client from A to Z, those with a star first. **By date** has the newest first. **List** has a line for each, and a press on the name of a column sorts by it.
 - **Versions.** *Print agreement v1*, *Print agreement v2* and *Print agreement signed* are one document, with the newest on top. A file that somebody only passed on once more is no new version. Invoices, receipts, minutes and the like stand each for itself, and orders that come one after the other lie in one pile.
-- **Look.** Press a file, and beside the others stands more about it: who sent it, its older versions, **Open** and **Show the mail**.
+- **Look.** Press a file, and beside the others stands more about it: who sent it, its older versions, **Open** and **Show the mail**. Press it twice, and it opens at once in Quick Look.
 - **Kinds.** The buttons at the top show only contracts, quotes and invoices, orders, decks, sheets or documents, and only what came from them or from you.
 - **Find.** The field on the page looks through names, senders and clients. The search in the toolbar finds mail, and looks inside the files as well.
 - Whoever is no client stands under **Everyone else**. What came with newsletters is left out, and so are files between you and your own colleagues, unless a client was on the mail.

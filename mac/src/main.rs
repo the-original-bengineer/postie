@@ -119,7 +119,7 @@ use engine::changes::Action;
 use engine::place::Folder;
 use engine::worker::{Doing, Event};
 use objc2::rc::Retained;
-use objc2::runtime::{ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply, NSApplicationDidHideNotification, NSApplicationDidUnhideNotification, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSEvent, NSEventModifierFlags as Held, NSLayoutConstraint, NSMenu,
@@ -1151,6 +1151,20 @@ define_class!(
                 keys::run(keys::What::Undo);
             }
         }
+
+        /// The panel of Quick Look goes from the view with the keyboard up to its window, and the first one that says so fills it. Every page and list stands on one of these.
+        #[unsafe(method(acceptsPreviewPanelControl:))]
+        fn takes_panel(&self, _panel: Option<&AnyObject>) -> bool {
+            true
+        }
+
+        #[unsafe(method(beginPreviewPanelControl:))]
+        fn begin_panel(&self, panel: Option<&AnyObject>) {
+            panel.inspect(|panel| files::fill(panel));
+        }
+
+        #[unsafe(method(endPreviewPanelControl:))]
+        fn end_panel(&self, _panel: Option<&AnyObject>) {}
     }
 );
 

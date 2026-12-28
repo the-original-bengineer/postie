@@ -1,7 +1,7 @@
 //! All files as pictures of what they are: in shelves by client, by date, or as a list that can be sorted. A press opens more about one beside them, with the mail that it came with and what was before it.
 use engine::papers::Kind;
 
-use super::{close_look, look, looked, open_file, show_kind, show_who, sort_by, turn_to, typed, whole};
+use super::{close_look, look, looked, open_file, open_twice, show_kind, show_who, sort_by, turn_to, typed, whole};
 use crate::button::Pick;
 use crate::calls::page::{Ink, capsule, capsule_wide, card, line, link, looks, paragraph, width};
 use crate::client::{logo, open as open_client, page::soft};
@@ -150,6 +150,7 @@ fn tiles(form: &Form, all: &[&Item], x: f64, y: f64, room: f64, least: f64, abou
         let (mail, file) = (one.mail, one.n);
         let own = Tile { about: about(one), is_on: looked() == Some((mail, file)), ..one.tile.clone() };
         tile(form, x + (n % count) as f64 * (wide + ACROSS), y + (n / count) as f64 * (TILE + DOWN), wide, &own, move || look(mail, file));
+        form.twice(move || open_twice(mail, file));
     }
     y + all.len().div_ceil(count) as f64 * (TILE + DOWN) - DOWN
 }
@@ -159,6 +160,7 @@ pub fn small(form: &Form, one: &Item, x: f64, y: f64, wide: f64) {
     let (mail, n) = (one.mail, one.n);
     let own = Tile { is_on: looked() == Some((mail, n)), ..one.tile.clone() };
     form.press(rect(x, y, wide, 104.0 + 24.0), 14.0, move || look(mail, n));
+    form.twice(move || open_twice(mail, n));
     form.paint(rect(x, y, wide, 104.0), move |pen, t, area| stand(pen, t, &own, area, 0.7, 0.78));
     line(form, |l| &l.small, Ink::Dark, &one.tile.name, rect(x, y + 108.0, wide, 17.0));
 }
@@ -274,6 +276,7 @@ fn list(form: &Form, mut all: Vec<&Item>, sort: Option<(usize, bool)>, y: f64, r
             form.paint(area, |pen, t, area| pen.round(area, 9.0, &rgb(if t.dark { 0x1c3f66 } else { 0xd9eaff })));
         }
         form.hit(area, 9.0, move || look(mail, n));
+        form.twice(move || open_twice(mail, n));
         let (kind, color) = (one.tile.kind, one.tile.color);
         form.paint(rect(at[0], y + 7.0, 26.0, 32.0), move |pen: &Pen, _, area| {
             let (w, h) = if kind == Kind::Deck { (26.0, 16.0) } else { (24.6, 32.0) };
@@ -330,7 +333,7 @@ pub fn preview(page: &Page, one: &Item) {
     let from = if one.from.is_empty() { "You sent it".to_string() } else { format!("From {}", one.from) };
     y += paragraph(&form, |l| &l.plain, Ink::Grey, &format!("{}. {from}, {}.", one.firm.name, soft(&one.day)), x, y, 19.5, room) + 18.0;
     let show = capsule_wide("Show the mail", 14.0, Some(|i| &i.email));
-    capsule(&form, rect(x, y, room - show - 8.0, 38.0), None, "Open", true, move || open_file(mail, n));
+    capsule(&form, rect(x, y, room - show - 8.0, 38.0), None, if matches!(crate::files::stage(mail, n).0, crate::files::Stage::Coming(_)) { "Opening\u{2026}" } else { "Open" }, true, move || open_file(mail, n));
     capsule(&form, rect(x + room - show, y, show, 38.0), Some(|i| &i.email), "Show the mail", false, move || crate::claude::go_to(mail));
     y += 54.0;
     if !one.older.is_empty() {

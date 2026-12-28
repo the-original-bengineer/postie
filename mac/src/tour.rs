@@ -559,7 +559,7 @@ const STEPS: [Step; 202] = [
     ("files over the text", || first_of("winter menu"), Here(|| (1..14).contains(&files()) && more_files().is_some()), Main),
     ("photos on their cards", || (), Here(|| (1..14).contains(&photos())), Main),
     ("all of the files", || tap_all(more_files()), Here(|| files() == 14 && drawn_out(5)), Main),
-    ("a card in the list", || with_window(|w| tap_all(w.list.first_card(0))), Here(|| crate::files::looks() && is_here()), Main),
+    ("a card in the list", || with_window(|w| tap_all(w.list.first_card(0))), Here(|| crate::files::shows_one() && is_here()), Main),
     ("the preview closed", crate::files::stop_looking, Here(|| !crate::files::looks()), Nothing),
     ("an answer to everybody", || press("Reply All"), Here(other), Front),
     // SAFETY: `goToBcc:` takes any sender or none.

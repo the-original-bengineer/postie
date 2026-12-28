@@ -506,6 +506,9 @@ fn moment(form: &Form, one: &Moment, y: f64, room: f64, now: u32) -> f64 {
     let high = 11.0 + 19.5 * lines as f64 + 18.0 + 14.0;
     let to = one.to;
     form.hit(rect(SIDE, y, room, high), 12.0, move || super::follow(to));
+    if let super::To::File(mail, n) = to {
+        form.twice(move || crate::papers::open_twice(mail, n));
+    }
     let (kind, stand) = (one.kind, one.stand);
     form.paint(rect(SIDE, y, 34.0, high), move |pen, t, area| {
         let (x, y) = (area.origin.x, area.origin.y);

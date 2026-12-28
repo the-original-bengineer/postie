@@ -188,6 +188,20 @@ fn open_file(mail: u32, n: usize) {
     files::get(mail, n, Want::Look);
 }
 
+/// Two clicks open a file. The first of them may have taken away what stood beside it, and that comes back.
+pub fn open_twice(mail: u32, n: usize) {
+    STATE.with_borrow_mut(|state| state.look = Some((mail, n)));
+    stead::renew();
+    open_file(mail, n);
+}
+
+/// A file is on its way now, or not any more, and the button beside the others says so.
+pub fn file_changed(mail: u32, n: usize) {
+    if looked() == Some((mail, n)) {
+        stead::renew();
+    }
+}
+
 fn change(change: impl FnOnce(&mut State)) {
     STATE.with_borrow_mut(change);
     stead::glide();
@@ -236,6 +250,12 @@ pub fn pretend(words: &str) {
     let found = items().iter().find(|one| one.tile.name.to_lowercase().contains(words)).map(|one| (one.mail, one.n));
     STATE.with_borrow_mut(|state| state.look = found);
     stead::renew();
+}
+
+/// Trial only: two clicks on that file.
+pub fn open_first(words: &str) {
+    let found = items().iter().find(|one| one.tile.name.to_lowercase().contains(words)).map(|one| (one.mail, one.n));
+    found.inspect(|(mail, n)| open_twice(*mail, *n));
 }
 
 /// Trial only: another way to see them.

@@ -189,6 +189,8 @@ pub fn steps() -> Vec<Step> {
         ("clients who are quiet", || { client::show_as(0); with_window(|w| w.header.search("")); missed::pretend(&[("casaoliva.example", 23, 6.0), ("weber-messebau.example", 41, 12.0)]); }, Late(|| stead::is(stead::What::Client) && client::chosen().is_none() && !missed::all().is_empty()), Main),
         ("all files", || { with_window(|w| w.places.choose(Place { account: None, folder: Folder::Files })); }, Late(|| stead::is(stead::What::Files) && papers::told().1 > 1), Main),
         ("a look at a file", || papers::pretend("contract"), Late(|| stead::is(stead::What::Files) && papers::has_look()), Main),
+        ("that file opened", || papers::open_first("contract"), Late(crate::files::shows_one), Main),
+        ("the file closed again", crate::files::stop_looking, Here(|| !crate::files::looks()), Nothing),
         ("all files by date", || { papers::close_look(); papers::show(1); }, Late(|| stead::is(stead::What::Files)), Main),
         ("all files in a list", || papers::show(2), Late(|| stead::is(stead::What::Files)), Main),
         ("only contracts in the dark", || { papers::show(0); stead::choose("Contracts"); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
