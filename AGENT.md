@@ -392,6 +392,23 @@ An app that `tools/mac/local.sh` installed keeps itself up to date. It looks at 
 - What is on `main` runs on your Mac. Whoever can write there can change your app, so keep that to yourself.
 - After an update macOS may ask about the Keychain and the calendars again, as after each new build. If you installed with `MAC_SIGNER`, updates carry the same signature.
 
+## Hand it out
+
+`tools/mac/staff.sh` makes an installer for people who have no Rust and no terminal: they open `Postie.dmg`, drag Postie into Applications and sign in with Google. **Restart to Update** then fetches finished versions instead of building them. The script runs on your Mac, takes the very version that you have installed, and publishes nothing.
+
+`tools/mac/staff.sh look` shows how it will be, without any account. The real one needs, once:
+
+1. A membership in the [Apple Developer Program](https://developer.apple.com/programs/enroll/), and with it a certificate of the kind **Developer ID Application** in Keychain Access. Without that macOS stops people from opening the app.
+2. The sign-in for Apple's check of each version: `xcrun notarytool store-credentials postie`. It asks for your Apple account, the number of your team and an [app-specific password](https://support.apple.com/102654).
+3. The Google file from [Set it up](#set-it-up) as `google.json` in the folder `Postie for staff` in your home folder. It goes into the app. With the audience **Internal** everybody in your Google Workspace can sign in, nobody else can, and Google does not have to check the app. An administrator may have to turn on **Trust internal apps** under Security, API controls.
+
+Then run `tools/mac/staff.sh`. It leaves three files in that folder: `Postie.dmg` to install from, a zip and `update.json`. People get them when you put them where the app looks, which is the newest release of the place that the code came from. The script opens the page for it. Another place goes into `updates.txt` in the same folder, before you make the first one.
+
+- This Postie has a name of its own for macOS and keeps its mail apart, so it can stand on the same Mac as the one that you build.
+- Everybody signs in to their own mail, and to their own Claude or ChatGPT if they want the panel. Nothing of yours is in the app but the Google client.
+- It needs a Mac with an M-series chip and macOS 14 or newer.
+- Keep the certificate. An app takes a new version only with the same signature.
+
 ## Licence
 
 GPL-3.0, like the original. You can use and change it as you like. Whoever gets a copy of the app from you also has to get its source under the same licence.

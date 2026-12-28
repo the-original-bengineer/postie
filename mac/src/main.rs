@@ -2206,8 +2206,11 @@ pub fn menu() {
 }
 
 /// Who the app is for macOS. The same as in `Info.plist`. This fork has a name of its own, so it has its own mail, settings and keys, and can stand
-/// beside the Mailwoot that it came from.
-pub const ID: &str = "local.bengineer.mailwoot";
+/// beside the Mailwoot that it came from. The one that tools/mac/staff.sh makes to hand out has another one again, so both can be on one Mac.
+pub const ID: &str = match option_env!("POSTIE_ID") {
+    Some(id) => id,
+    None => "local.bengineer.mailwoot",
+};
 /// Who it was until 23 December 2026. What was kept under this name moves over once.
 pub const OLD_ID: &str = "local.email";
 
