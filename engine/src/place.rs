@@ -67,8 +67,8 @@ impl Folder {
         }
     }
 
-    /// The ones that gather the mail of all accounts, under "All Inboxes". Edison has them under the last account.
-    pub const GATHERED: [Self; 11] = [Self::Needs, Self::Waits, Self::Clients, Self::Calls, Self::Files, Self::Unread, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
+    /// The ones that gather the mail of all accounts, under "All Inboxes". Edison has them under the last account. Unread is no line of its own (28 December 2026): a key and the menu lead there.
+    pub const GATHERED: [Self; 10] = [Self::Needs, Self::Waits, Self::Clients, Self::Calls, Self::Files, Self::Drafts, Self::Spam, Self::Trash, Self::Sent, Self::Subscriptions];
 
     /// What a person may write after `in:`.
     pub fn named(name: &str) -> Option<Self> {

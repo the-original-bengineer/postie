@@ -34,12 +34,12 @@ A [Task](../../../agent/src/calls/mod.rs#L82) of the person is a promise, and it
 
 ## If you change this
 
-- **Hits** — the floating bar and notes, the Calls page, the promises in the brief and beside the assistant, the client page, the mark on a [mail row](window.md), the menu bar, the [assistant's reach](assistant.md) and what the person shares.
+- **Hits** — the floating bar and notes, the Calls page, the promises in the brief, the client page, the mark on a [mail row](window.md), the menu bar, the [assistant's reach](assistant.md) and what the person shares.
 - **Does not hit** — mail storage, sync or delivery. A shared call opens as a draft that the person sends.
 
 ## Surfaces
 
-The person reads and edits a call on [its page](../../../mac/src/calls/page.rs), which [calls](../../../mac/src/calls.rs) keeps. The list lies over the list of mail and the player at the foot of the page, both as a [Stead](../../../mac/src/stead.rs). A conversation shows its calls as a [Card](../../../mac/src/calls/page.rs#L1275). While it is recorded, [keep](../../../mac/src/recorder.rs#L514) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary and its recap mail. It never gets the sound, other mails or a way to send. The recap stands on the same Card until the person deals with it. [follow_up](../../../mac/src/calls.rs#L558) opens it in the window for writing, and [may_answer](../../../agent/src/calls/recap.rs#L44) lets it answer only a mail that every guest was on, because that mail is quoted under it.
+The person reads and edits a call on [its page](../../../mac/src/calls/page.rs), which [calls](../../../mac/src/calls.rs) keeps. The list lies over the list of mail and the player at the foot of the page, both as a [Stead](../../../mac/src/stead.rs). A conversation shows its calls as a [Card](../../../mac/src/calls/page.rs#L1275). While it is recorded, [keep](../../../mac/src/recorder.rs#L514) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary and its recap mail. It never gets the sound, other mails or a way to send. The recap stands on the same Card until the person deals with it. [follow_up](../../../mac/src/calls.rs#L563) opens it in the window for writing, and [may_answer](../../../agent/src/calls/recap.rs#L44) lets it answer only a mail that every guest was on, because that mail is quoted under it.
 
 ## See
 

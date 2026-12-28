@@ -103,8 +103,7 @@ impl Deed {
             Pin if all & PINNED != 0 => "Unpin",
             Pin => "Pin",
             Snooze => "Snooze\u{2026}",
-            Remind if any & WAITS != 0 => "Cancel Reminder",
-            Remind => "Remind Me if Nobody Answers\u{2026}",
+            Remind => "Cancel Reminder",
             Unchase => "No More Nudges",
             Chase => "Have a Nudge Ready\u{2026}",
             Move => "Move to Folder\u{2026}",
@@ -185,12 +184,9 @@ impl Deed {
             _ if all & DRAFT != 0 => matches!(self, Trash | Pin | Print | Pdf | Original | Find | Popout | CopyLink),
             Archive => any & INBOX != 0 || all & (TRASH | SPAM) != 0 || crate::follows_up(),
             Snooze => all & (TRASH | SPAM) == 0,
+            // A nudge does what a reminder did. One that is there already, or that an agent has set, can still be taken back.
+            Remind => any & WAITS != 0 && all & (TRASH | SPAM) == 0,
             // Only where the last word is the person's own.
-            Remind => {
-                let mut mine = any & WAITS != 0;
-                with_mails(|all| mine |= all.is_mine(mails[0]));
-                mine && all & (TRASH | SPAM) == 0
-            }
             Chase | Unchase => {
                 let mut mine = false;
                 with_mails(|all| mine = all.is_mine(mails[0]));
@@ -508,8 +504,7 @@ pub fn run(deed: Deed, mails: &[u32]) {
             let mails = mails.to_vec();
             with_window(|w| moment::ask(&w.window, "Snooze", "Snooze", settings::with(|settings| when::choices(when::now(), settings.snooze, settings.snooze_day)), move |until| act(&mails, Action::Snooze(until))));
         }
-        Remind if any & WAITS != 0 => act(mails, Action::Unremind),
-        Remind => with_window(|w| moment::ask(&w.window, "Remind Me if Nobody Answers", "Remind Me", answer_times(), move |until| act(&[first], Action::Remind(until)))),
+        Remind => act(mails, Action::Unremind),
         Unchase => crate::chase::stop(&[first]),
         Chase => crate::chase::ask(first),
         Move => picker::open(picker::Kind::Move, mails, account),

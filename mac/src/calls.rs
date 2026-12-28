@@ -144,7 +144,6 @@ fn loaded(all: Vec<Call>) {
     if STATE.with_borrow_mut(|state| { let is_new = state.tasks != tasks; state.tasks = tasks; is_new }) {
         // What was promised in a call stands there too.
         crate::brief::renew();
-        crate::claude::news();
     }
     reader::all().iter().for_each(|reader| reader.paper.called());
     with_window(|w| {
@@ -171,8 +170,14 @@ fn chosen() -> Option<Arc<Call>> {
     STATE.with_borrow(|state| state.chosen).and_then(one_of)
 }
 
-/// How many there are, for the sidebar.
-pub fn count() -> u32 {
+/// Whether this meeting was recorded. Its notes and the mail after it belong to that call then.
+pub fn has(event: &str) -> bool {
+    want_all();
+    !event.is_empty() && shown().iter().any(|call| call.event == event)
+}
+
+/// How many there are.
+fn count() -> u32 {
     STATE.with_borrow(|state| state.all.iter().filter(|call| !state.hidden.contains(&call.id)).count() as u32)
 }
 

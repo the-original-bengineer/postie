@@ -863,6 +863,11 @@ impl Mails {
         all
     }
 
+    /// The companies of everybody on this mail.
+    pub fn places(&self, mail: u32) -> Vec<String> {
+        self.store.head(mail).map(|head| engine::firms::places(&head)).unwrap_or_default()
+    }
+
     /// One of those lines, as the brief says it.
     pub fn told(&self, row: Row) -> Option<Told> {
         let mails = self.around(row.mail);
