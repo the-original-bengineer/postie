@@ -14,6 +14,7 @@ use crate::button::{Button, Style};
 use crate::draw::{Font, Pen, Theme, account, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::icons::{Icon, Icons};
+use crate::recorder::{self, Offer};
 use crate::{faces, plan, planner, with_window};
 
 const WIDE: f64 = 360.0;
@@ -122,6 +123,18 @@ impl Lines<'_> {
         label.setFrame(rect(x - 2.0, self.y, wide, high));
         self.form.add(&label);
         self.y += high;
+    }
+
+    /// A button as wide as the card. It does its work and closes the card.
+    fn press(&mut self, icon: (crate::button::Pick, f64), words: &str, style: Style, event: &Event, act: impl Fn(&Event) + 'static) {
+        self.y += 16.0;
+        let own = event.clone();
+        let button = Button::new(self.form.page.mtm(), rect(LEFT, self.y, ROOM, 38.0), Some(icon), words, "", style, false, move || {
+            act(&own);
+            close();
+        });
+        self.form.add(&button);
+        self.y += 38.0;
     }
 
     fn rule(&mut self) {
@@ -270,17 +283,30 @@ fn fill(page: &Retained<Page>, event: &Event, color: u32, all: bool) -> f64 {
     if !more.is_empty() {
         lines.say(&more.join(" \u{b7} "), |t| &t.side, true, 19.0, 2);
     }
+    let offer = recorder::offer(event);
+    if offer == Offer::Runs {
+        lines.y += 12.0;
+        lines.say("Mailwoot is recording this call", |t| &t.side, true, 19.0, 1);
+    }
+    if offer == Offer::Here {
+        lines.press((|i| &i.record, 17.0), "Record This Call", Style::Full, event, recorder::here);
+    }
     if !event.call.is_empty() && event.end > now.saturating_sub(3600) {
-        lines.y += 16.0;
-        let (kind, own) = (day::place(event), event.clone());
-        // It only calls for a press when it is time.
-        let style = if event.start < now + 3600 { Style::Full } else { Style::Framed };
-        let button = Button::new(page.mtm(), rect(LEFT, lines.y, ROOM, 38.0), Some((|i| &i.call, 17.0)), &format!("Join {}", if kind == "Video call" { "Video Call" } else { &kind }), "", style, false, move || {
-            planner::join(&own);
-            close();
-        });
-        lines.form.add(&button);
-        lines.y += 38.0;
+        let kind = day::place(event);
+        let words = format!("Join {}", if kind == "Video call" { "Video Call" } else { &kind });
+        if offer == Offer::Join {
+            // Whoever goes there from here says at once whether it is recorded, and nobody asks them later.
+            lines.press((|i| &i.call, 17.0), "Join and Record", Style::Full, event, |event| recorder::join(event, true));
+            lines.y -= 8.0;
+            lines.press((|i| &i.call, 17.0), "Join Without Recording", Style::Framed, event, |event| recorder::join(event, false));
+        } else {
+            // It only calls for a press when it is time.
+            let is_main = offer == Offer::Nothing && event.start < now + 3600;
+            if offer == Offer::Here {
+                lines.y -= 8.0;
+            }
+            lines.press((|i| &i.call, 17.0), &words, if is_main { Style::Full } else { Style::Framed }, event, planner::join);
+        }
     }
     if !event.place.is_empty() {
         lines.y += 14.0;

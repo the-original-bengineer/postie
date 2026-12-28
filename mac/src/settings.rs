@@ -222,6 +222,8 @@ pub struct Settings {
     pub records_calls: String,
     /// The sound of a call stays for 30 days. Without it only the words are kept.
     pub keeps_sound: bool,
+    /// The build for which macOS was last asked whether it may hear calls.
+    pub asked_sound: String,
     /// The panel for notes comes with the bar of a call.
     pub call_notes: bool,
     /// Whether the names of those who speak are read from the page of Google Meet.
@@ -345,6 +347,7 @@ impl Default for Settings {
             meeting_card: true,
             records_calls: "alone".into(),
             keeps_sound: true,
+            asked_sound: String::new(),
             call_notes: true,
             reads_meet: true,
             theme: "light".into(),

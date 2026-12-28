@@ -307,6 +307,11 @@ pub fn renew() {
     });
 }
 
+/// macOS lets the app hear calls now, so nothing asks for that any more.
+pub fn allowed() {
+    with(|prefs| if prefs.tab.get() == Tab::General { again() });
+}
+
 /// Builds the page once more, after the click that asks for it is over.
 fn again() {
     DispatchQueue::main().exec_async(|| with(|prefs| prefs.show(prefs.tab.get(), true)));
@@ -1653,6 +1658,13 @@ fn calls(form: &mut Form, now: &Settings) {
         press(form, WIDE - LEFT, form.y - 3.0, true, "Allow\u{2026}", crate::meet::ask);
         form.y += STEP;
         form.say("Turn Mailwoot on under Privacy & Security, Accessibility. While a call is recorded it reads the names and who speaks from the page of the call, and nothing from other pages.", WIDE - 2.0 * LEFT);
+    }
+    if matches!(crate::sound::leave(), crate::sound::Leave::Open | crate::sound::Leave::Refused) {
+        form.row();
+        form.before("macOS has to let Mailwoot hear the others");
+        press(form, WIDE - LEFT, form.y - 3.0, true, "Allow\u{2026}", crate::recorder::allow);
+        form.y += STEP;
+        form.say("Without that a recording has only your side. macOS lists it under Privacy & Security, Screen & System Audio Recording, in the lower list with the name System Audio Recording Only.", WIDE - 2.0 * LEFT);
     }
     form.check("Keep the sound for 30 days", now.keeps_sound, |on| set(|settings| settings.keeps_sound = on));
     form.row();

@@ -529,8 +529,9 @@ fn about(form: &Form, call: &Call, is_on: bool, x: f64, y: f64, room: f64) -> f6
 /// macOS kept the sound of the others back. Gives where the next part begins.
 fn one_sided(form: &Form, x: f64, y: f64, room: f64) -> f64 {
     form.page.part("one side");
-    let words = "Only your side was heard in this call. To hear the others next time, turn Mailwoot on in System Settings, under Screen & System Audio Recording.";
-    let button = capsule_wide("Allow\u{2026}", 16.0, None);
+    let is_allowed = recorder::may_hear();
+    let words = if is_allowed { "Only your side was heard in this call. macOS lets Mailwoot hear the others now, so your next one has both." } else { "Only your side was heard in this call. To have the others in your next one, press Allow, and macOS asks whether Mailwoot may hear them." };
+    let button = if is_allowed { 0.0 } else { capsule_wide("Allow\u{2026}", 16.0, None) };
     let wide = room - 44.0 - button - 26.0;
     let high = (looks(|l| Pen::lines(&l.plain, words, wide)) as f64 * 19.0 + 24.0).max(54.0);
     form.paint(rect(x, y, room, high), |pen, t, area| {
@@ -538,7 +539,9 @@ fn one_sided(form: &Form, x: f64, y: f64, room: f64) -> f64 {
         pen.icon(&t.icons.warning, area.origin.x + 16.0, area.origin.y + (area.size.height - 16.0) / 2.0, 16.0, &t.flagged);
     });
     paragraph(form, |l| &l.plain, Ink::Dark, words, x + 44.0, y + 12.0, 19.0, wide);
-    capsule(form, rect(x + room - button - 12.0, y + (high - 32.0) / 2.0, button, 32.0), None, "Allow\u{2026}", true, recorder::allow);
+    if !is_allowed {
+        capsule(form, rect(x + room - button - 12.0, y + (high - 32.0) / 2.0, button, 32.0), None, "Allow\u{2026}", true, recorder::allow);
+    }
     y + high + 20.0
 }
 

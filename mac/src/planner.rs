@@ -539,6 +539,7 @@ fn tick() {
 
 /// Goes to the video call of an event, in the browser or in the app that belongs to it.
 pub fn join(event: &Event) {
+    crate::recorder::goes(event);
     if let Some(url) = NSURL::URLWithString(&NSString::from_str(&event.call)).filter(|_| event.call.starts_with("https://")) {
         NSWorkspace::sharedWorkspace().openURL(&url);
     }

@@ -16,20 +16,20 @@ use std::time::{Duration, Instant};
 use agenda::Event;
 use agent::calls::hear::{self, Cut, Echo, Levels, Pace, Piece, RATE, Rate, Tape};
 use agent::calls::names::{self, Who};
-use agent::calls::watch::{self, Do, Starts, Used, Watch};
+use agent::calls::watch::{self, Do, Room, Starts, Used, Watch};
 use agent::calls::{self, Call, Line, Voice};
 use agent::claude::{Question, Said, Stop};
 use agent::{Helper, Reach};
 use dispatch2::DispatchQueue;
 use engine::{firms, when};
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSString, NSURL};
+use objc2_foundation::{NSBundle, NSString, NSURL};
 use serde_json::Value;
 
-use crate::brief::dir;
+use crate::brief::{dir, meeting_of};
 use crate::meet::{self, Eyes};
-use crate::sound::{self, Source};
-use crate::{agents, claude, hover, planner, settings, toast, with_mails};
+use crate::sound::{self, Leave, Source};
+use crate::{agents, claude, hover, planner, settings, toast, update, with_mails};
 
 /// It looks every so often who uses the microphone.
 const LOOKS: Duration = Duration::from_secs(2);
@@ -42,7 +42,7 @@ const DEAF: f32 = 30.0;
 /// And the tap is made anew when it gave only zeros for so long.
 const STILL: Duration = Duration::from_secs(15);
 /// What the person reads then. It goes once the others are heard.
-pub const ONE_SIDED: &str = "Mailwoot hears only you, not the others. Turn it on in System Settings under Screen & System Audio Recording.";
+pub const ONE_SIDED: &str = "Mailwoot hears only you, not the others. Press Allow, and macOS asks whether it may.";
 /// What was said so far is written down after so many seconds.
 const KEEPS: f32 = 10.0;
 /// A recording that is shorter and has no words was none.
@@ -77,6 +77,10 @@ pub struct Now {
     worker: Option<JoinHandle<()>>,
     kept: f32,
     heard: [bool; 2],
+    /// Since when the others could be heard, in seconds of the recording.
+    open: f32,
+    /// The meeting has its call on Google Meet.
+    on_meet: bool,
     /// How loud it was from the beginning.
     levels: Levels,
     /// Words may still come.
@@ -110,6 +114,8 @@ thread_local! {
     static ASKS: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// Which apps were at it when it was looked last.
     static USED: RefCell<Vec<Used>> = const { RefCell::new(vec![]) };
+    /// The meeting that the person went to last from here, and when.
+    static GOES: RefCell<Option<(Event, u32)>> = const { RefCell::new(None) };
     /// The call that a helper writes up now, and those that wait for it.
     static SUMS: RefCell<(Option<(u32, Helper)>, VecDeque<(u32, Helper)>)> = RefCell::default();
     /// Calls whose words are read once more from their sound.
@@ -142,6 +148,15 @@ impl Now {
 
     pub fn reads(&self) -> bool {
         self.reads
+    }
+
+    /// What the page of the call says about whether the person is still there. While it rests nobody looks at it.
+    fn room(&self) -> Room {
+        match meet::locked(&self.who).room(self.seconds) {
+            Room::In if self.stage == Stage::Rests => Room::Meet,
+            Room::Unseen if self.on_meet => Room::Meet,
+            room => room,
+        }
     }
 }
 
@@ -193,9 +208,26 @@ pub fn start() {
     }
     let dir = dir();
     calls::clear_sounds(&dir, when::now());
-    for call in calls::all(&dir).into_iter().filter(|call| call.end == 0) {
+    let all = calls::all(&dir);
+    if !all.is_empty() {
+        ask_early();
+    }
+    for call in all.into_iter().filter(|call| call.end == 0) {
         cut_short(&dir, call);
     }
+}
+
+/// To macOS a new build of a home-made app can be another app, and it asks again about the microphone and the others. Better now than in the middle of a call, and once for each build.
+fn ask_early() {
+    let (starts, asked) = settings::with(|settings| (Starts::read(&settings.records_calls), settings.asked_sound.clone()));
+    let is_open = matches!(sound::leave(), Leave::Open | Leave::Refused);
+    if starts == Starts::Never || asked == update::own_version() || sound::is_allowed().is_some() && !is_open {
+        return;
+    }
+    settings::change(|settings| settings.asked_sound = update::own_version().into());
+    let others = move || if is_open { _ = std::thread::Builder::new().name("allow".into()).spawn(sound::ask_others) };
+    // One question after the other.
+    if sound::is_allowed().is_none() { sound::ask(move |_| others()) } else { others() }
 }
 
 fn looked(used: Vec<Used>) {
@@ -204,7 +236,8 @@ fn looked(used: Vec<Used>) {
     let starts = settings::with(|settings| Starts::read(&settings.records_calls));
     let book = planner::book();
     let event = watch::meeting(&book.events, now);
-    match WATCH.with_borrow_mut(|watch| watch.look(now, &used, starts, event.is_some())) {
+    let room = with(Now::room).unwrap_or_default();
+    match WATCH.with_borrow_mut(|watch| watch.look(now, &used, starts, event.is_some(), room)) {
         Do::Nothing => {}
         Do::Begin(_) => begin(),
         Do::Ask(app) => {
@@ -219,11 +252,103 @@ fn looked(used: Vec<Used>) {
     }
 }
 
-/// Opens the page of System Settings on which the person lets the others be heard.
-pub fn allow() {
-    if let Some(page) = NSURL::URLWithString(&NSString::from_str("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")) {
-        NSWorkspace::sharedWorkspace().openURL(&page);
+/// The person goes to this meeting from here, so a recording that begins now belongs to it.
+pub fn goes(event: &Event) {
+    GOES.set(Some((event.clone(), when::now())));
+}
+
+/// What can be done about recording a meeting now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    Nothing,
+    /// The person can go there, and say whether it is to be recorded.
+    Join,
+    /// They are in the call already.
+    Here,
+    /// It is being recorded.
+    Runs,
+}
+
+pub fn offer(event: &Event) -> Offer {
+    let now = when::now();
+    if !watch::is_near(event, now) {
+        return Offer::Nothing;
     }
+    if is_on() && with(|now| now.call.event == meeting_of(event).key) == Some(true) {
+        return Offer::Runs;
+    }
+    // Another meeting that goes on at the same time may be the one that they are in.
+    let is_it = || watch::meeting(&planner::book().events, now).is_some_and(|one| one.id == event.id && one.start == event.start);
+    if !is_on() && USED.with_borrow(|used| used.iter().any(|one| one.hears)) && is_it() {
+        return Offer::Here;
+    }
+    if event.call.is_empty() { Offer::Nothing } else { Offer::Join }
+}
+
+/// Goes to a meeting whose recording the person has decided about already. It begins once they are in the call, and nobody asks them again.
+pub fn join(event: &Event, records: bool) {
+    // That is another call, or the card would not offer it.
+    if records {
+        end();
+    }
+    planner::join(event);
+    ASKS.set(None);
+    WATCH.with_borrow_mut(|watch| watch.means(when::now(), records));
+    hover::renew();
+}
+
+/// Records the call that the person is in as this meeting.
+pub fn here(event: &Event) {
+    goes(event);
+    begin();
+}
+
+/// Whether macOS says that the others may be heard.
+pub fn may_hear() -> bool {
+    sound::leave() == Leave::Given
+}
+
+/// Has macOS ask whether the others may be heard.
+pub fn allow() {
+    // They are allowed, and it was an earlier call that has only one side.
+    if may_hear() && with(|now| now.trouble == ONE_SIDED) != Some(true) {
+        return toast::show("Mailwoot can hear the others in your next call", None, 6.0);
+    }
+    _ = std::thread::Builder::new().name("allow".into()).spawn(|| {
+        let is_given = sound::ask_others();
+        DispatchQueue::main().exec_async(move || allowed(is_given));
+    });
+}
+
+fn allowed(is_given: bool) {
+    if !is_given {
+        return by_hand();
+    }
+    NOW.with_borrow_mut(|all| if let Some(now) = all.last_mut() {
+        now.open = now.seconds;
+        if now.trouble == ONE_SIDED {
+            now.trouble.clear();
+        }
+    });
+    hover::renew();
+    crate::calls::renew();
+    crate::prefs::allowed();
+    toast::show("Mailwoot can hear the others now", None, 6.0);
+}
+
+/// macOS did not ask, or the person has said no. They can change it in System Settings, where the app may still be missing.
+fn by_hand() {
+    let place = NSBundle::mainBundle().bundlePath().to_string();
+    let folder = Path::new(&place).parent().unwrap_or(Path::new("/Applications")).to_string_lossy().into_owned();
+    let folder = std::env::var("HOME").ok().and_then(|home| folder.strip_prefix(&home).map(|rest| format!("~{rest}"))).unwrap_or(folder);
+    let words = format!("Scroll to the lower list, System Audio Recording Only, and turn Mailwoot on there. If it is not in that list, press + under it, press Shift+Cmd+G, type {folder} and choose Mailwoot.");
+    // The bar floats over the app of the call, and the question would open behind that.
+    crate::bring();
+    crate::ask("macOS has to let Mailwoot hear the others", &words, &["Open System Settings".into()], |_| {
+        if let Some(page) = NSURL::URLWithString(&NSString::from_str("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")) {
+            NSWorkspace::sharedWorkspace().openURL(&page);
+        }
+    });
 }
 
 /// The person does not want this call.
@@ -244,14 +369,16 @@ pub fn begin() {
     ASKS.set(None);
     let (dir, id) = (dir(), when::now());
     let book = planner::book();
-    let event = watch::meeting(&book.events, id).map(planner::named);
+    let went = GOES.take().filter(|(event, at)| id.saturating_sub(*at) < watch::WAITS && event.end > id).map(|one| one.0);
+    let event = went.as_ref().or_else(|| watch::meeting(&book.events, id)).map(planner::named);
     let call = call_of(id, event.as_ref());
+    let on_meet = event.as_ref().is_some_and(|event| event.call.contains("meet.google.com"));
     if let Err(trouble) = calls::save(&dir, &call) {
         return toast::warn(&format!("The call is not being recorded. {trouble}"));
     }
     let (orders, told) = channel();
     let words = listen(move |told| DispatchQueue::main().exec_async(move || heard(id, told)));
-    let (reads, trouble) = match &words { Err(why) => (false, why.clone()), Ok(_) => (true, String::new()) };
+    let (reads, trouble) = match &words { Err(why) => (false, why.clone()), Ok(_) if sound::leave() == Leave::Refused => (true, ONE_SIDED.into()), Ok(_) => (true, String::new()) };
     let file = calls::folder(&dir, id).join("sound.wav");
     let worker = std::thread::Builder::new().name("recorder".into()).spawn(move || {
         let end = record(&file, &told, words.ok(), |seconds, levels, trouble| DispatchQueue::main().exec_async(move || rolled(id, seconds, levels, trouble)));
@@ -266,7 +393,7 @@ pub fn begin() {
     } else { None };
     NOW.with_borrow_mut(|all| {
         all.retain(|now| now.stage == Stage::Reads);
-        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], levels: Levels::default(), reads, who, eyes, clock });
+        all.push(Now { call, stage: Stage::Records, seconds: 0.0, wave: VecDeque::new(), loading: None, trouble, orders: Some(orders), worker: Some(worker), kept: 0.0, heard: [false; 2], open: 0.0, on_meet, levels: Levels::default(), reads, who, eyes, clock });
     });
     crate::meeting::rest();
     hover::begin();
@@ -276,7 +403,7 @@ pub fn begin() {
 /// What is known of a call when it begins: its meeting, who comes, and which client that is.
 fn call_of(id: u32, event: Option<&Event>) -> Call {
     let Some(event) = event else { return Call { id, title: format!("Call at {}", when::at(id)), ..Call::default() } };
-    let meeting = crate::brief::meeting_of(event);
+    let meeting = meeting_of(event);
     let own = firms::place(&event.account);
     let mut addresses = vec![];
     with_mails(|mails| addresses.extend(mails.accounts.borrow().iter().map(|one| one.address.clone())));
@@ -360,7 +487,7 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
         }
         now.levels.add(levels[0].max(levels[1]));
         let plays = USED.with_borrow(|used| used.iter().any(|one| one.plays));
-        if now.trouble.is_empty() && seconds > DEAF && !now.heard[1] && plays {
+        if now.trouble.is_empty() && seconds - now.open > DEAF && !now.heard[1] && plays {
             now.trouble = ONE_SIDED.into();
         } else if now.heard[1] && now.trouble == ONE_SIDED {
             now.trouble.clear();
@@ -922,7 +1049,7 @@ fn voices(file: &Path) -> Vec<(f32, f32, u16)> {
 pub fn pretend(now: Option<(Call, Stage, f32)>) {
     ASKS.set(None);
     NOW.set(now.into_iter().map(|(call, stage, seconds)| Now {
-        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], levels: Levels::default(), reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
+        call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], open: 0.0, on_meet: false, levels: Levels::default(), reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
     }).collect());
     if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
 }
