@@ -325,6 +325,7 @@ pub fn back() -> bool {
 }
 
 fn choose(id: Option<u32>) {
+    id.into_iter().for_each(crate::tray::opened);
     keep_notes();
     let old = STATE.with_borrow_mut(|state| {
         if state.chosen != id {

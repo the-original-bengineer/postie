@@ -1787,6 +1787,15 @@ fn calls(form: &mut Form, now: &Settings) {
         set(|settings| settings.records_calls = Starts::ALL[n].1.into());
         crate::calls::renew();
     });
+    form.check(&format!("Start or stop recording from any app with {}", keys::words(crate::tray::RECORD)), now.record_key, |on| {
+        set(|settings| settings.record_key = on);
+        crate::hotkey::settle();
+        again();
+    });
+    if crate::hotkey::is_taken() {
+        form.row();
+        form.say("macOS does not give these keys to Mailwoot, perhaps because another app has them. You can still start a recording from the menu bar.", WIDE - 2.0 * LEFT);
+    }
     form.check("Read who is speaking from Google Meet", now.reads_meet, |on| {
         set(|settings| settings.reads_meet = on);
         again();
@@ -1835,7 +1844,10 @@ fn general(form: &mut Form, now: &Settings) {
         again();
     });
     if now.menu_bar_icon {
-        form.check("Show the number of unread messages beside it", now.menu_bar_count, |on| set(|settings| settings.menu_bar_count = on));
+        use agent::menu::Beside;
+        let names: Vec<String> = Beside::ALL.iter().map(|one| one.2.to_string()).collect();
+        let chosen = Beside::ALL.iter().position(|one| one.0 == Beside::read(&now.menu_bar_beside)).unwrap_or(0);
+        form.choice("Beside the icon:", &names, chosen, |n| set(|settings| settings.menu_bar_beside = Beside::ALL[n].1.into()));
     }
     form.check("Mark messages that Gmail thinks are important", now.show_important, |on| set(|settings| settings.show_important = on));
     form.check("Show labels", now.show_labels, |on| set(|settings| settings.show_labels = on));

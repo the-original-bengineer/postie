@@ -30,6 +30,8 @@ SYMBOLS = {
         _AXUIElementSetAttributeValue _AXUIElementSetMessagingTimeout''',
     'AVFoundation': '''
         _AVMediaTypeAudio''',
+    'Carbon': '''
+        _GetApplicationEventTarget _InstallEventHandler _RegisterEventHotKey _UnregisterEventHotKey''',
     'CoreAudio': '''
         _AudioDeviceCreateIOProcID _AudioDeviceDestroyIOProcID _AudioDeviceStart _AudioDeviceStop _AudioHardwareCreateAggregateDevice
         _AudioHardwareDestroyAggregateDevice _AudioObjectGetPropertyData _AudioObjectGetPropertyDataSize''',

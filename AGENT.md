@@ -129,7 +129,7 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 `G` then `V`, or **Calls** in the sidebar. Postie records your calls, turns them into words on your Mac and writes them up. Nobody joins the call, and it stays in the browser or the app where it is. Postie does not tell the others that you record, so ask them yourself.
 
-**It starts by itself** when a meeting in your calendar is on and an app such as Chrome, Safari, Zoom, Teams, Slack or FaceTime uses the microphone. About any other call it asks first. **Settings, Calls** changes that to asking each time or to never, and **Record a Call** in the menu View and in the menu bar starts one by hand.
+**It starts by itself** when a meeting in your calendar is on and an app such as Chrome, Safari, Zoom, Teams, Slack or FaceTime uses the microphone. About any other call it asks first. **Settings, Calls** changes that to asking each time or to never, and **Record a Call** in the menu View, [the menu bar](#the-menu-bar) and `⌃⌥⌘R` in any app start one by hand.
 
 **From the calendar.** The card of a meeting that is on, or begins within a quarter of an hour, has **Join and Record** and **Join Without Recording**. Whichever you press counts, whatever the settings say, and Postie does not ask again when the call begins. If you are in the call already, the card has **Record This Call**.
 
@@ -159,6 +159,16 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 - The first call fetches the speech model, about 630 MB, from huggingface.co. Until it is there the call is recorded, and the words follow.
 - macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, the bar and the page of the call say so, and **Allow…** has macOS ask you again, also in the middle of a call. If macOS does not ask, Postie leads you to System Settings, Privacy & Security, **Screen & System Audio Recording**. Postie belongs in the lower list there, **System Audio Recording Only**. If it is missing, press **+** under that list and choose it in the folder that Postie names. Of a call with one side the summary has only your side, and it says so instead of guessing the rest.
 - After a new build or an update macOS may ask for both again. Once you have recorded a call, it does so when the new version starts and not in the middle of your next call. An update waits until a call is recorded and written up.
+
+## The menu bar
+
+The envelope in the menu bar opens a menu that changes with the moment, also while Postie has no window.
+
+**Recording.** **Record Now** takes any call, or a talk in the room, with or without a meeting in the calendar. When a meeting with a call is near, **Join and Record** and **Join Without Recording** stand first, and in a call it says **Record This Call**. `⌃⌥⌘R` begins and ends a recording while any other app is in front. **Settings, Calls** turns that off, and says so if macOS does not give Postie the key.
+
+**While it records** the icon is red with the time beside it, and the menu has only **Stop Recording**, **Pause Recording** and the bar. No other meetings, people or mail stand there, because you may be sharing your screen. Afterwards your last call is at the top until you open it, and says when its summary is ready.
+
+**The rest** is what is left of today, up to three people who need you today, and a new message, a new event, the search and Claude. The envelope has a dot while somebody needs you today. **Settings, General** chooses what stands beside it: the minutes to a meeting in the last ten, how many need you today, or nothing.
 
 ## Files
 
