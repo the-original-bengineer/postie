@@ -350,7 +350,7 @@ pub fn list(page: &Page) {
         }
         form.hit(area, 12.0, move || later(move || pick(Some(id))));
         let (left, right) = (x + 14.0, x + wide - 14.0);
-        let day = on_day(id, now);
+        let day = on_day(call.start(), now);
         let used = width(|l| &l.small, &day);
         line(&form, |l| &l.small, Ink::Grey, &day, rect(right - used, y + 12.0, used + 2.0, 20.0));
         text(&form, rect(left, y + 12.0, right - used - 8.0 - left, 20.0), &call.title, |pen, t, area, words| _ = pen.text(&t.strong, &t.text, words, area.origin.x, area.origin.y, 20.0, area.size.width));
@@ -461,7 +461,7 @@ fn one(form: &Form, call: &Arc<Call>, x: f64, room: f64) -> f64 {
         y += 26.0;
     }
     let mut right = x + room;
-    if !is_on && !(call.lines.is_empty() && call.summary.is_empty()) {
+    if !is_on && (!call.lines.is_empty() || call.summary.shareable()) {
         let icon: Pick = |i| &i.share;
         let wide = capsule_wide("Share", 16.0, Some(icon));
         let area = rect(right - wide, y, wide, 36.0);
@@ -519,7 +519,7 @@ fn sentence(call: &Call, is_on: bool, names: &[String]) -> String {
     let with = if names.is_empty() { String::new() } else { format!(" with {}", day::list(&names.iter().map(String::as_str).collect::<Vec<_>>(), 4)) };
     let mut long = if is_on { "recording now".into() } else { calls::length(call.long) };
     long[..1].make_ascii_uppercase();
-    format!("{}. {long}{with}", when::in_mail(call.id, when::now()))
+    format!("{}. {long}{with}", when::in_mail(call.start(), when::now()))
 }
 
 /// The same under the title of a call. Gives how high it is.
@@ -581,7 +581,7 @@ fn written(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
 /// The card with the call in two or three sentences, and who writes them.
 fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     let (id, own, doing) = (call.id, &call.summary, recorder::doing(call.id));
-    let has_words = !(call.lines.is_empty() && call.notes.trim().is_empty());
+    let has_words = !call.lines.is_empty();
     let (writer, both) = (recorder::writer(), settings::with(|settings| settings.agents && settings.chatgpt));
     form.page.part("summary");
     let (left, wide) = (x + 20.0, (room - 40.0).min(620.0));
@@ -589,12 +589,13 @@ fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
         _ if is_on(id) => "The summary comes here when the call is over.".to_string(),
         Some(doing) if doing.starts_with("Writing") => format!("{} is writing it again", recorder::sums(id).or(writer).unwrap_or_default().name()),
         Some(doing) => doing.trim_end_matches('\u{2026}').into(),
+        None if !own.is_empty() && !own.shareable() => format!("{}\nThis older summary may include private notes. Write it again from the transcript before sharing it.", own.short),
         None if !own.short.is_empty() => own.short.clone(),
         None if !own.is_empty() => String::new(),
         None if !has_words => "Nothing was heard in this call, so there is nothing to write up.".into(),
         None => match writer {
             None => "Claude or ChatGPT can write up every call when it is over: what was decided, and who does what. Turn that on in Settings. The words of the call go to them then, and never its sound.".into(),
-            Some(helper) => format!("{} can write up this call. Its words and your notes go there, and never its sound.", helper.name()),
+            Some(helper) => format!("{} can write up this call. Only the transcript and meeting details go there. Your notes stay on this Mac.", helper.name()),
         },
     };
     let (works, asks) = (doing.is_some() && !is_on(id), doing.is_none() && own.is_empty() && has_words);
@@ -604,7 +605,7 @@ fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     form.paint(rect(x, y, room, high), |pen, t, area| spark::wash(pen, area, 18.0, if t.dark { 0.2 } else { 0.115 }));
     form.paint(rect(left, y + 24.0, 18.0, 18.0), |pen, _, area| spark::draw(pen, (area.origin.x, area.origin.y), 18.0, Play::Reads, 0.0));
     line(form, |l| &l.strong, Ink::Dark, "Summary", rect(left + 28.0, y + 16.0, 120.0, 34.0));
-    if both && !own.is_empty() {
+    if both && has_words && !own.is_empty() {
         let names = Helper::ALL.map(Helper::name);
         let widths = names.map(|name| width(|l| &l.chip, name) + 26.0);
         let all = widths.iter().sum::<f64>() + 6.0;
@@ -886,7 +887,7 @@ fn rail(form: &Form, call: &Arc<Call>, is_on: bool, x: f64, y: f64, room: f64) -
         y = promises(form, call, &call.summary.tasks, x, y, room) + 24.0;
     }
     y = linked(form, call, x, y, room) + 24.0;
-    if !is_on && !call.summary.is_empty() {
+    if !is_on && call.summary.shareable() {
         y += mail_after(form, call, x, y, room);
     }
     y
@@ -1080,7 +1081,7 @@ fn menu(id: u32, under: CGRect) {
         STATE.with_borrow_mut(|state| state.renames = true);
         stead::glide();
     });
-    if is_idle && recorder::writer().is_some() && !(call.lines.is_empty() && call.notes.trim().is_empty()) {
+    if is_idle && recorder::writer().is_some() && !call.lines.is_empty() {
         menu.add(if call.summary.is_empty() { "Write It Up" } else { "Write It Again" }, "sparkles", move || _ = recorder::sum(id));
     }
     if is_idle && has_sound && recorder::can_read() {
@@ -1094,7 +1095,7 @@ fn menu(id: u32, under: CGRect) {
     }
     if has_sound {
         menu.line();
-        let (month, day) = when::leaf(id + SOUND_KEPT);
+        let (month, day) = when::leaf(call.end.saturating_add(SOUND_KEPT));
         let is_kept = call.is_kept;
         let item = menu.add(&if is_kept { "Keep the Sound".to_string() } else { format!("Keep the Sound after {day} {month}") }, "speaker.wave.2", move || change(id, |call| call.is_kept = !is_kept));
         if is_kept {
@@ -1205,7 +1206,7 @@ fn ways(page: &Page, id: u32) -> f64 {
     let (form, part) = (Form::new(page), part_of(&call));
     page.setFrameSize(NSSize::new(CARD, 10.0));
     let mut y = 12.0;
-    if !call.lines.is_empty() && !call.summary.is_empty() {
+    if !call.lines.is_empty() && call.summary.shareable() {
         let all = [Share::Both, Share::Transcript, Share::Summary];
         segments(&form, 14.0, y, 30.0, &[(CARD - 34.0) / 3.0; 3], &["Both", "Transcript", "Summary"], all.iter().position(|one| *one == part).unwrap_or(0), false, move |n| turn_share(all[n]));
         y += 36.0 + 8.0;
@@ -1238,7 +1239,7 @@ pub fn of_client(form: &Form, place: &str, x: f64, y: f64, room: f64) -> f64 {
     line(form, |l| &l.strong, Ink::Dark, &if count > FEW { format!("Calls, the newest {FEW} of {count}") } else { "Calls".into() }, rect(x, y, room, 20.0));
     let (y, high) = (y + 30.0, 8.0 + OF_CLIENT * count.min(FEW) as f64);
     form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 16.0, &card(t)));
-    for (n, (id, title, about)) in all.iter().take(FEW).enumerate() {
+    for (n, (id, started, title, about)) in all.iter().take(FEW).enumerate() {
         let (id, top) = (*id, y + 4.0 + OF_CLIENT * n as f64);
         form.press(rect(x + 6.0, top, room - 12.0, OF_CLIENT), 11.0, move || later(move || super::open(id)));
         form.paint(rect(x + 14.0, top + 11.0, 36.0, 36.0), |pen, t, area| {
@@ -1252,7 +1253,7 @@ pub fn of_client(form: &Form, place: &str, x: f64, y: f64, room: f64) -> f64 {
             looks(|l| _ = pen.text(&l.half, &ink(t, Ink::Dark), words, area.origin.x + 14.0, area.origin.y, 30.0, area.size.width));
         });
         line(form, |l| &l.bold, Ink::Dark, title, rect(x + 62.0, top + 10.0, inner - used - 12.0, 20.0));
-        line(form, |l| &l.small, Ink::Grey, &format!("{}, {about}", on_day(id, now)), rect(x + 62.0, top + 30.0, inner - used - 12.0, 18.0));
+        line(form, |l| &l.small, Ink::Grey, &format!("{}, {about}", on_day(*started, now)), rect(x + 62.0, top + 30.0, inner - used - 12.0, 18.0));
     }
     y + high + 26.0
 }
@@ -1307,7 +1308,7 @@ impl Card {
     pub fn new(call: &Call, is_newest: bool) -> Self {
         let names: Vec<String> = call.guests.iter().map(|guest| call.short(&called(guest))).collect();
         let (about, short) = match recorder::doing(call.id) {
-            Some(doing) => (format!("{}. {doing}", when::in_mail(call.id, when::now())), String::new()),
+            Some(doing) => (format!("{}. {doing}", when::in_mail(call.start(), when::now())), String::new()),
             None => (sentence(call, false, &names), if is_newest { call.summary.short.trim().into() } else { String::new() }),
         };
         let recap = (is_newest && recorder::doing(call.id).is_none() && call.offers_recap(when::now())).then(|| Recap::new(call));

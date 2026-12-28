@@ -366,10 +366,7 @@ fn send(mut wish: Wish, mut flight: Flight) {
 
 /// Takes events without guests out of the calendar at once, and says this when Google has done so too.
 pub fn free(events: Vec<Event>, words: Option<String>) {
-    let mut ahead = (*book()).clone();
-    ahead.events.retain(|one| !events.iter().any(|gone| is_same(one, gone)));
-    BOOK.set(Arc::new(ahead));
-    crate::week::renew();
+    // Occupied until the calendar worker confirms deletion.
     ask(Ask::Free { events, words });
 }
 

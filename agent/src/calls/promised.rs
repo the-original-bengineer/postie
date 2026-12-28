@@ -26,6 +26,7 @@ const HAND: &str = "send";
 #[serde(default)]
 pub struct Said {
     pub id: u32,
+    pub started: u32,
     pub end: u32,
     pub guests: Vec<(String, String)>,
     pub client: String,
@@ -35,6 +36,10 @@ pub struct Said {
 }
 
 impl Said {
+    pub fn start(&self) -> u32 {
+        if self.started == 0 { self.id } else { self.started }
+    }
+
     pub fn has(&self, address: &str) -> bool {
         self.guests.iter().any(|guest| !guest.1.is_empty() && guest.1.eq_ignore_ascii_case(address))
     }
@@ -56,7 +61,7 @@ impl Known {
         let mut ids: Vec<u32> = names.filter(|id| *id >= since).collect();
         ids.sort_unstable();
         self.0.retain(|id, _| ids.binary_search(id).is_ok());
-        ids.into_iter().filter_map(|id| {
+        let mut calls: Vec<_> = ids.into_iter().filter_map(|id| {
             let file = folder(dir, id).join("call.json");
             let about = std::fs::metadata(&file).ok()?;
             let (time, long) = (about.modified().ok()?, about.len());
@@ -66,7 +71,9 @@ impl Known {
             let said: Arc<Said> = Arc::new(serde_json::from_slice::<Said>(&std::fs::read(&file).ok()?).ok().filter(|said| said.id == id)?);
             self.0.insert(id, (time, long, said.clone()));
             Some(said)
-        }).collect()
+        }).filter(|call| call.start() >= since).collect();
+        calls.sort_by_key(|call| (call.start(), call.id));
+        calls
     }
 }
 
@@ -185,7 +192,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agent-promised-{}", std::process::id()));
         let task = Task { words: "send the last page.".into(), is_mine: true, ..Task::default() };
         for id in [100, 200, 300] {
-            calls::save(&dir, &Call { id, end: id + 50, summary: Summary { tasks: vec![task.clone()], ..Summary::default() }, ..Call::default() }).unwrap();
+            calls::create(&dir, Call { id, end: id + 50, summary: Summary { tasks: vec![task.clone()], ..Summary::default() }, ..Call::default() }).unwrap();
         }
         let mut known = Known::default();
         let first = known.since(&dir, 200);

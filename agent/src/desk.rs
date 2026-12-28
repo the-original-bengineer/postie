@@ -314,7 +314,7 @@ impl Desk {
             answer["picked"] = before.picked.into();
         }
         if let Some(call) = before.call.and_then(|id| calls::of(&self.dir, id)) {
-            answer["open_call"] = json!({ "call": call.id, "title": call.title, "when": clock::written(call.id) });
+            answer["open_call"] = json!({ "call": call.id, "title": call.title, "when": clock::written(call.start()) });
         }
         Ok(answer)
     }

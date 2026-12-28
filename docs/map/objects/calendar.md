@@ -10,8 +10,8 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: c4de43b93e2fa83d
-Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`
+Reviewed: ff6a67adff224f85
+Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`, `agent/src/holds.rs`, `mac/src/holds.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
 
@@ -21,11 +21,11 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L175) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L36-L85) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L188) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L36-L85) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L167) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience. The book tracks confirmed coverage separately for each account and calendar. Automatic holds require permission for the sending account’s primary calendar and confirmed free time.
+The [Mac planner](../../../mac/src/planner.rs#L167) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience. The book tracks confirmed coverage separately for each account and calendar. Automatic holds require permission for the sending account’s primary calendar and confirmed free time. [Reserve the provider IDs](../../../agent/src/holds.rs#L113) in the offer before dispatch. [Reconciliation](../../../agent/src/holds.rs#L127) checks the calendar, account, time and version before a release, including after an interrupted save. See [lost hold receipts](../lessons/hold-receipts.md).
 
 ## If you change this
 
@@ -46,4 +46,4 @@ A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L1
 
 ## Verification
 
-Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L296), [RSVPs](../../../agenda/tests/whole.rs#L370) and [missing access](../../../agenda/tests/whole.rs#L425).
+Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L296), [RSVPs](../../../agenda/tests/whole.rs#L389) and [missing access](../../../agenda/tests/whole.rs#L444).

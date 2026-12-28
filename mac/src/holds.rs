@@ -26,14 +26,20 @@ pub fn is_hold(event: &Event) -> bool {
 
 /// Looks whether something was offered or taken. `planner` does so each half minute, and when mail came.
 pub fn look() {
-    if !settings::with(|settings| settings.holds_times) || !crate::has_accounts() || LOOKS.replace(true) {
+    if !crate::has_accounts() || LOOKS.replace(true) {
+        return;
+    }
+    // Finish earlier releases even after the person turns off new automatic holds.
+    reconcile();
+    if !settings::with(|settings| settings.holds_times) {
+        LOOKS.set(false);
         return;
     }
     with_mails(|mails| mails.offers(|news| DispatchQueue::main().exec_async(move || {
         LOOKS.set(false);
         for one in news {
             match one {
-                News::Offered(hold) => if let Err(why) = offered(&hold) { toast::warn(why) },
+                News::Offered(hold) => if let Err(why) = offered(&hold, |wishes| holds::reserve(&dir(), &hold, wishes)) { toast::warn(why) },
                 News::Picked(hold, n) => picked(&hold, n),
             }
         }
@@ -46,7 +52,15 @@ pub fn begin() {
     _ = holds::begin(&dir(), when::now());
 }
 
-fn offered(hold: &Hold) -> Result<(), &'static str> {
+fn reconcile() {
+    match holds::reconcile(&dir(), &planner::book().events) {
+        Ok(events) if !events.is_empty() => planner::free(events, None),
+        Ok(_) => {}
+        Err(why) => toast::warn(&format!("Could not confirm the held times. {why}")),
+    }
+}
+
+fn offered(hold: &Hold, reserve: impl FnOnce(&[Option<(Wish, String)>]) -> std::io::Result<()>) -> Result<(), &'static str> {
     let book = planner::book();
     let place = book.hold_calendar(&hold.account).ok_or("No times held. Allow holds on the sending account’s primary calendar in Calendar settings.")?;
     let mut unknown = false;
@@ -63,6 +77,7 @@ fn offered(hold: &Hold) -> Result<(), &'static str> {
         });
     }
     if wishes.iter().any(Option::is_some) {
+        reserve(&wishes).map_err(|_| "Could not save the offer on this Mac. No times held.")?;
         planner::ask(Ask::Hold { offer: hold.mail, wishes });
     }
     if unknown { return Err("Skipped times where your availability could not be confirmed."); }
@@ -71,14 +86,11 @@ fn offered(hold: &Hold) -> Result<(), &'static str> {
 
 /// The calendar has them now.
 pub fn held(offer: u32, events: &[Option<Event>]) {
-    let names = events.iter().map(|event| event.as_ref().map(|event| (event.account.clone(), event.calendar.clone(), event.id.clone(), event.etag.clone())).unwrap_or_default()).collect();
-    if let Err(trouble) = holds::put(&dir(), offer, names) {
-        return toast::warn(&format!("The held times could not be noted: {trouble}"));
-    }
+    reconcile();
     let count = events.iter().flatten().count();
     let Some(hold) = holds::open(&dir()).into_iter().find(|one| one.mail == offer) else { return };
     match count {
-        0 => toast::warn("The times that you offered could not be put into your calendar."),
+        0 => toast::warn("No held times confirmed yet. Check your calendar before offering them again."),
         _ => toast::show(&format!("Holding {} for {}", if count == 1 { "1 time".into() } else { format!("{count} times") }, name(&hold)), Some(("Undo", Box::new(move || free_all(offer, "The times are free again")))), 12.0),
     }
 }
@@ -97,11 +109,9 @@ fn picked(hold: &Hold, n: usize) {
     let events = standing(hold);
     let others: Vec<Event> = events.iter().enumerate().filter(|(at, _)| *at != n).filter_map(|(_, event)| event.clone()).collect();
     let mine = events.get(n).cloned().flatten();
-    let names = hold.events.iter().enumerate().map(|(at, name)| if at == n { name.clone() } else { Default::default() }).collect();
-    _ = holds::put(&dir(), hold.mail, names);
     let (start, end) = hold.times[n];
     let when = format!("{}, {}", when::on_which_day(start, when::now()), when::at(start));
-    let rest = match others.len() { 0 => String::new(), 1 => " The other time is free again.".into(), count => format!(" The other {count} times are free again.") };
+    let rest = match others.len() { 0 => String::new(), 1 => " Releasing the other time.".into(), count => format!(" Releasing the other {count} times.") };
     if !others.is_empty() {
         planner::free(others, None);
     }
@@ -147,7 +157,9 @@ fn met() {
 /// Takes everything out again that is held for this offer.
 pub fn free_all(offer: u32, words: &str) {
     let hold = holds::open(&dir()).into_iter().find(|one| one.mail == offer);
-    _ = holds::end(&dir(), offer);
+    if let Err(why) = holds::end(&dir(), offer) {
+        return toast::warn(&format!("Could not save this change. The times are still held. {why}"));
+    }
     let events: Vec<Event> = hold.iter().flat_map(standing).flatten().collect();
     if !events.is_empty() {
         planner::free(events, Some(words.into()));
@@ -177,7 +189,7 @@ mod tests {
         let rx = planner::review_queue(book);
         let hold = Hold { account: WORK.into(), mail: 12, to: ("Customer".into(), "customer@example.org".into()), title: "Confidential subject".into(),
             times: vec![(1_800_000_000, 1_800_003_600)], ..Default::default() };
-        let sent = offered(&hold);
+        let sent = offered(&hold, |_| Ok(()));
         match rx.try_recv() {
             Ok(Ask::Hold { wishes, .. }) => { assert!(sent.is_ok()); wishes.into_iter().flatten().next().map(|one| one.0) }
             _ => { assert!(sent.is_err()); None }

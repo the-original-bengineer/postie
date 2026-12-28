@@ -1816,7 +1816,7 @@ fn calls(form: &mut Form, now: &Settings) {
     }
     form.check("Keep the sound for 30 days", now.keeps_sound, |on| set(|settings| settings.keeps_sound = on));
     form.row();
-    form.say("Calls are recorded and turned into words on this Mac. The first one fetches the speech model, about 630 MB. When a call is over, the assistant that you use here writes the summary, if it may read your mail. It gets the words and your notes, and never the sound.", WIDE - 2.0 * LEFT);
+    form.say("Calls are recorded and turned into words on this Mac. The first one fetches the speech model, about 630 MB. When a call is over, the assistant that you use here writes the summary, if it may read your mail. It gets the transcript, title and guests. Your notes and the sound stay on this Mac.", WIDE - 2.0 * LEFT);
 }
 
 fn general(form: &mut Form, now: &Settings) {

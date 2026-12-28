@@ -350,7 +350,7 @@ fn is_unseen() -> bool {
 
 fn take_over() {
     // A call that is recorded goes on without a window, and it must not lose its other half.
-    if !crate::recorder::is_busy() && !crate::composer::busy() && !crate::drafts::is_coming() && install() {
+    if crate::recorder::can_restart() && !crate::composer::busy() && !crate::drafts::is_coming() && install() {
         quiet::start_over(true);
     }
 }
@@ -389,7 +389,7 @@ fn hush() {
 /// The new version is on this Mac.
 fn arrived(version: &str) {
     // Nobody is surprised by it: it is the first moment, or the toast has said so.
-    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() && !crate::recorder::is_busy() {
+    if !BY_HAND.get() && settings::with(|settings| settings.auto_update) && (is_opening(Duration::from_secs(3)) && toast::window().is_none() || is_opening(OPENING) && is_said()) && is_at_rest() && crate::recorder::can_restart() {
         return restart();
     }
     hush();
@@ -437,7 +437,7 @@ pub fn say_here(version: &str) {
 
 /// Lets the new version take over and shows the person where they were.
 pub fn restart() {
-    if crate::recorder::is_busy() {
+    if !crate::recorder::can_restart() {
         return toast::warn("A call is still being recorded or written up. Update when it is done.");
     }
     let mut along = vec!["--updated".into(), own_version().into()];
@@ -553,6 +553,7 @@ fn build(dir: &Path, source: &Source, by_hand: bool) -> Result<Option<String>, &
 
 /// Lets the two apps change places in one step, so that there is a whole one at any moment. Says whether that happened.
 pub fn install() -> bool {
+    if !crate::recorder::can_restart() { return false; }
     let State::Ready(_) = state() else { return false };
     let (Some(app), new) = (bundle(), app_in(&folder())) else { return false };
     if obstacle().is_some() || successor(&new).is_none() {

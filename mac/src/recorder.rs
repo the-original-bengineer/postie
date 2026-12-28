@@ -117,7 +117,7 @@ thread_local! {
     /// The meeting that the person went to last from here, and when.
     static GOES: RefCell<Option<(Event, u32)>> = const { RefCell::new(None) };
     /// The call that a helper writes up now, and those that wait for it.
-    static SUMS: RefCell<(Option<(u32, Helper)>, VecDeque<(u32, Helper)>)> = RefCell::default();
+    static SUMS: RefCell<Summaries> = RefCell::default();
     /// Calls whose words are read once more from their sound.
     static READS: RefCell<Vec<u32>> = const { RefCell::new(vec![]) };
 }
@@ -165,9 +165,10 @@ pub fn is_on() -> bool {
     with(|now| matches!(now.stage, Stage::Records | Stage::Rests)) == Some(true)
 }
 
-/// Whether a restart would disturb a call: it is recorded, or its words and its summary are still on their way.
-pub fn is_busy() -> bool {
-    NOW.with_borrow(|all| all.iter().any(|now| now.stage != Stage::Done)) || !READS.with_borrow(Vec::is_empty) || SUMS.with_borrow(|(now, _)| now.is_some())
+/// All automatic restarts, including memory reclamation, use the same decision.
+pub fn can_restart() -> bool {
+    NOW.with_borrow(|all| all.iter().all(|now| now.stage == Stage::Done))
+        && READS.with_borrow(Vec::is_empty) && SUMS.with_borrow(Summaries::idle)
 }
 
 /// The app in which the person has a call now.
@@ -196,15 +197,10 @@ pub fn doing(id: u32) -> Option<&'static str> {
 /// Begins to look for calls, once, and goes on with what was cut short when the app ended.
 pub fn start() {
     let begun = std::thread::Builder::new().name("calls".into()).spawn(|| {
-        let mut last = vec![];
         loop {
             std::thread::sleep(LOOKS);
             let used = sound::used();
-            // While nobody has a call the window is left in peace.
-            if used.is_empty() && last.is_empty() {
-                continue;
-            }
-            last.clone_from(&used);
+            // Silence is an input. Watch owns both the grace period and the decision to stop.
             DispatchQueue::main().exec_async(move || looked(used));
         }
     });
@@ -212,7 +208,7 @@ pub fn start() {
         eprintln!("Nobody looks for calls: {trouble}");
     }
     let dir = dir();
-    calls::clear_sounds(&dir, when::now());
+    clean_sounds();
     let all = calls::all(&dir);
     if !all.is_empty() {
         ask_early();
@@ -235,16 +231,33 @@ fn ask_early() {
     if sound::is_allowed().is_none() { sound::ask(move |_| others()) } else { others() }
 }
 
+fn clean_sounds() {
+    let dir = dir();
+    let _ = std::thread::Builder::new().name("audio expiry".into()).spawn(move || {
+        if let Err(why) = calls::clear_sounds(&dir, when::now()) {
+            DispatchQueue::main().exec_async(move || toast::warn(&format!("Some expired recordings could not be removed. {why}")));
+        }
+    });
+    crate::later(3_600_000, clean_sounds);
+}
+
+fn discard(dir: &Path, id: u32) {
+    if let Err(why) = calls::drop_sound(dir, id) {
+        DispatchQueue::main().exec_async(move || toast::warn(&format!("The recording could not be removed. {why}")));
+    }
+}
+
 fn looked(used: Vec<Used>) {
     let now = when::now();
     USED.set(used.clone());
     let starts = settings::with(|settings| Starts::read(&settings.records_calls));
     let book = planner::book();
-    let event = watch::meeting(&book.events, now);
+    let event = (!used.is_empty() && !is_on()).then(|| watch::meeting(&book.events, now)).flatten();
     let room = with(Now::room).unwrap_or_default();
     match WATCH.with_borrow_mut(|watch| watch.look(now, &used, starts, event.is_some(), room)) {
         Do::Nothing => {}
-        Do::Begin(_) => begin(),
+        Do::Begin(app) => if let Some(event) = event { begin_for(Start::Automatic(app, event.clone())) },
+        Do::Joined(app) => if let Some((event, at)) = GOES.take() { begin_for(Start::Joined(app, event, at)) },
         Do::Ask(app) => {
             ASKS.set(Some(app));
             hover::renew();
@@ -283,7 +296,7 @@ pub fn offer(event: &Event) -> Offer {
         return Offer::Runs;
     }
     // Another meeting that goes on at the same time may be the one that they are in.
-    let is_it = || watch::meeting(&planner::book().events, now).is_some_and(|one| one.id == event.id && one.start == event.start);
+    let is_it = || watch::meeting(&planner::book().events, now).is_some_and(|one| one.account == event.account && one.id == event.id && one.start == event.start);
     if !is_on() && USED.with_borrow(|used| used.iter().any(|one| one.hears)) && is_it() {
         return Offer::Here;
     }
@@ -365,22 +378,56 @@ pub fn decline() {
 
 /// Begins to record, by itself or because the person says so. macOS asks for the microphone the first time.
 pub fn begin() {
+    begin_for(Start::Manual);
+}
+
+#[derive(Clone)]
+enum Start {
+    Manual,
+    Joined(&'static str, Event, u32),
+    Automatic(&'static str, Event),
+}
+
+fn begin_for(request: Start) {
     if is_on() || !crate::has_accounts() {
         return;
     }
     if sound::is_allowed().is_none() {
-        return sound::ask(|_| DispatchQueue::main().exec_async(begin));
+        return sound::ask(move |allowed| {
+            let expected = request.clone();
+            DispatchQueue::main().exec_async(move || if allowed { begin_for(expected) } else { decline() });
+        });
     }
     ASKS.set(None);
-    let (dir, id) = (dir(), when::now());
-    let book = planner::book();
-    let went = GOES.take().filter(|(event, at)| id.saturating_sub(*at) < watch::WAITS && event.end > id).map(|one| one.0);
-    let event = went.as_ref().or_else(|| watch::meeting(&book.events, id)).map(planner::named);
-    let call = call_of(id, event.as_ref());
-    let on_meet = event.as_ref().is_some_and(|event| event.call.contains("meet.google.com"));
-    if let Err(trouble) = calls::save(&dir, &call) {
-        return toast::warn(&format!("The call is not being recorded. {trouble}"));
+    if sound::is_allowed() != Some(true) {
+        hover::renew();
+        return toast::warn("Allow microphone access in System Settings before recording a call.");
     }
+    let (dir, started) = (dir(), when::now());
+    let book = planner::book();
+    let hears = |app: &str| USED.with_borrow(|used| used.iter().any(|one| one.app == app && one.hears));
+    let current = || watch::meeting(&book.events, started);
+    let event = match request {
+        Start::Manual => GOES.take().filter(|(event, at)| started.saturating_sub(*at) < watch::WAITS && event.end > started)
+            .map(|one| one.0).or_else(|| current().cloned()),
+        Start::Joined(app, event, at) => {
+            if !hears(app) || started.saturating_sub(at) >= watch::WAITS || event.end <= started { return; }
+            Some(event)
+        }
+        Start::Automatic(app, expected) => {
+            if !hears(app) || current() != Some(&expected) || !settings::with(|s| Starts::read(&s.records_calls) == Starts::Alone) { return; }
+            GOES.take();
+            Some(expected)
+        }
+    }.as_ref().map(planner::named);
+    let on_meet = event.as_ref().is_some_and(|event| event.call.contains("meet.google.com"));
+    let mut call = call_of(started, event.as_ref());
+    call.discard_sound = !settings::with(|s| s.keeps_sound);
+    let call = match calls::create(&dir, call) {
+        Ok(call) => call,
+        Err(trouble) => return toast::warn(&format!("The call is not being recorded. {trouble}")),
+    };
+    let id = call.id;
     let (orders, told) = channel();
     let words = listen(move |told| DispatchQueue::main().exec_async(move || heard(id, told)));
     let (reads, trouble) = match &words { Err(why) => (false, why.clone()), Ok(_) if sound::leave() == Leave::Refused => (true, ONE_SIDED.into()), Ok(_) => (true, String::new()) };
@@ -389,8 +436,8 @@ pub fn begin() {
         let end = record(&file, &told, words.ok(), |seconds, levels, trouble| DispatchQueue::main().exec_async(move || rolled(id, seconds, levels, trouble)));
         DispatchQueue::main().exec_async(move || taped(id, end));
     });
-    let Ok(worker) = worker else { return toast::warn("The call is not being recorded. This Mac is too busy.") };
-    WATCH.with_borrow_mut(|watch| watch.began(id));
+    let Ok(worker) = worker else { _ = calls::remove(&dir, id); return toast::warn("The call is not being recorded. This Mac is too busy.") };
+    WATCH.with_borrow_mut(|watch| watch.began(started));
     let (who, clock) = (Arc::new(Mutex::new(Who::new(crate::brief::own_names()))), Arc::new(AtomicU32::new(0)));
     let eyes = if settings::with(|settings| settings.reads_meet) && meet::is_allowed() {
         let clock = clock.clone();
@@ -519,6 +566,7 @@ fn rolled(id: u32, seconds: f32, levels: [f32; 2], trouble: Option<String>) {
 /// Writes down what the recording knows. The person may have given the call another name or client on its page meanwhile, and that stays.
 fn keep(call: &Call) -> std::io::Result<()> {
     calls::change(&dir(), call.id, |old| {
+        old.discard_sound |= call.discard_sound;
         (old.lines, old.notes, old.long, old.end) = (call.lines.clone(), call.notes.clone(), call.long, call.end);
         (old.turns, old.people, old.levels) = (call.turns.clone(), call.people.clone(), call.levels.clone());
     }).map(|_| ())
@@ -582,7 +630,7 @@ fn read(id: u32, why: Option<String>) {
             call = Some(now.call.clone());
         }
     });
-    let Some(call) = call else { return hover::renew() };
+    let Some(mut call) = call else { return hover::renew() };
     let dir = dir();
     // The person did not want it, and its folder is gone already.
     if crate::calls::is_gone(id) {
@@ -594,13 +642,19 @@ fn read(id: u32, why: Option<String>) {
         crate::calls::renew();
         return toast::show("The call was too short to keep", None, 6.0);
     }
-    _ = keep(&call);
+    call.discard_sound |= !settings::with(|s| s.keeps_sound);
+    if let Err(why) = keep(&call) {
+        if call.discard_sound { discard(&dir, id); }
+        toast::warn(&format!("The call could not be saved. {why}"));
+        return done(id);
+    }
     after(id);
 }
 
 /// What takes a while when a call is over: whose voice is whose, and a smaller file. Then comes the summary.
 fn after(id: u32) {
-    let (dir, keeps) = (dir(), settings::with(|settings| settings.keeps_sound));
+    let dir = dir();
+    let keeps = calls::of(&dir, id).is_some_and(|call| !call.discard_sound);
     let begun = std::thread::Builder::new().name("call over".into()).spawn(move || {
         let file = calls::folder(&dir, id).join("sound.wav");
         if let Some(call) = calls::of(&dir, id) && (call.guests.len() != 1 || call.people.len() > 1) && call.lines.iter().any(|line| line.voice != Voice::Me) && file.is_file() {
@@ -612,13 +666,14 @@ fn after(id: u32) {
         // Whose voice it is, where Meet has shown that.
         _ = calls::change(&dir, id, names::settle);
         if !keeps {
-            calls::drop_sound(&dir, id);
+            discard(&dir, id);
         } else if file.is_file() {
             shrink(&file);
         }
         DispatchQueue::main().exec_async(move || settled(id));
     });
     if begun.is_err() {
+        if !keeps { discard(&crate::brief::dir(), id); }
         settled(id);
     }
 }
@@ -685,7 +740,7 @@ pub fn writer() -> Option<Helper> {
 
 /// Who writes the summary of this call right now, or will as soon as another one is done.
 pub fn sums(id: u32) -> Option<Helper> {
-    SUMS.with_borrow(|(now, next)| now.iter().chain(next).find(|one| one.0 == id).map(|one| one.1))
+    SUMS.with_borrow(|sums| sums.helper(id))
 }
 
 /// Has the helper write the summary of a call. Says whether it will.
@@ -693,32 +748,74 @@ pub fn sum(id: u32) -> bool {
     writer().is_some_and(|helper| sum_by(id, helper))
 }
 
-/// The same with the one that the person has picked for this call.
-pub fn sum_by(id: u32, helper: Helper) -> bool {
-    if writer().is_none() || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty() && call.notes.trim().is_empty()) {
-        return false;
-    }
-    if sums(id).is_none() {
-        SUMS.with_borrow_mut(|(_, next)| next.push_back((id, helper)));
-    }
-    next();
-    crate::calls::renew();
-    true
+fn may_summarize(helper: Helper) -> bool {
+    settings::with(|settings| settings.agents && (helper != Helper::ChatGpt || settings.chatgpt))
 }
 
-/// One after the other, because the tools give the one call that is written up now.
-fn next() {
-    let one = SUMS.with_borrow_mut(|(now, next)| if now.is_some() { None } else { *now = next.pop_front(); *now });
-    let Some((id, helper)) = one else { return };
-    // The person has shut the helpers out since.
-    if writer().is_none() {
-        SUMS.take();
-        return;
+#[derive(Default)]
+struct Summaries {
+    running: Option<(u32, Helper, Stop)>,
+    waiting: VecDeque<(u32, Helper)>,
+}
+
+impl Summaries {
+    fn idle(&self) -> bool {
+        self.running.is_none() && self.waiting.is_empty()
     }
-    let (dir, app, taste, stop) = (dir(), agents::way(), claude::taste(helper), Stop::default());
+
+    fn helper(&self, id: u32) -> Option<Helper> {
+        self.running.as_ref().filter(|one| one.0 == id).map(|one| one.1)
+            .or_else(|| self.waiting.iter().find(|one| one.0 == id).map(|one| one.1))
+    }
+
+    fn enqueue(&mut self, id: u32, helper: Helper) {
+        if self.helper(id).is_none() { self.waiting.push_back((id, helper)); }
+    }
+
+    fn claim(&mut self) -> Option<(u32, Helper, Stop)> {
+        if self.running.is_some() { return None; }
+        let (id, helper) = self.waiting.pop_front()?;
+        let job = (id, helper, Stop::default());
+        self.running = Some(job.clone());
+        Some(job)
+    }
+
+    fn revoke(&mut self) -> VecDeque<(u32, Helper)> {
+        // Keep the running slot until its process exits. Another helper must never inherit its call.
+        if let Some((_, _, stop)) = &self.running { stop.now(); }
+        std::mem::take(&mut self.waiting)
+    }
+}
+
+pub fn revoke_summaries() {
+    agents::sums(None);
+    for (id, _) in SUMS.with_borrow_mut(Summaries::revoke) { done(id); }
+}
+
+/// Use the selected helper for this call even if another call is still being written up.
+pub fn sum_by(id: u32, helper: Helper) -> bool {
+    if !may_summarize(helper) || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty()) {
+        return false;
+    }
+    SUMS.with_borrow_mut(|sums| sums.enqueue(id, helper));
+    next();
+    crate::calls::renew();
+    sums(id).is_some()
+}
+
+/// Only claim a job after checking the current permission.
+fn next() {
+    if writer().is_none() { return revoke_summaries(); }
+    let Some((id, helper, stop)) = SUMS.with_borrow_mut(Summaries::claim) else { return };
+    if !may_summarize(helper) || crate::calls::is_hidden(id) || calls::of(&dir(), id).is_none_or(|call| call.lines.is_empty()) {
+        SUMS.with_borrow_mut(|sums| sums.running = None);
+        done(id);
+        return next();
+    }
+    let (dir, app, taste) = (dir(), agents::way(), claude::taste(helper));
     agents::sums(Some(id));
     let late = stop.clone();
-    crate::later(PATIENCE, move || _ = std::thread::spawn(move || late.now()));
+    crate::later(PATIENCE, move || late.now());
     let begun = std::thread::Builder::new().name("summary".into()).spawn(move || {
         let before = calls::of(&dir, id).map(|call| call.summary.made);
         let mut wrong = None;
@@ -735,19 +832,61 @@ fn next() {
             _ = calls::change(&dir, id, |call| call.summary.by = helper.name().into());
         }
         DispatchQueue::main().exec_async(move || {
-            SUMS.with_borrow_mut(|sums| sums.0 = None);
+            SUMS.with_borrow_mut(|sums| sums.running = None);
             agents::sums(None);
             change(id, |now| if let Some(call) = calls::of(&crate::brief::dir(), id) { now.call = call });
             done(id);
-            if !is_new && !crate::calls::is_hidden(id) {
+            if !is_new && !crate::calls::is_hidden(id) && writer().is_some() {
                 toast::warn(&format!("{} could not write up your call. {}", helper.name(), wrong.unwrap_or_else(|| "Try again from the page of the call.".into())));
             }
             next();
         });
     });
     if begun.is_err() {
-        SUMS.with_borrow_mut(|sums| sums.0 = None);
+        SUMS.with_borrow_mut(|sums| sums.running = None);
         agents::sums(None);
+        done(id);
+        toast::warn("The call summary could not start. Try again on the Calls page.");
+        next();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revoking_permission_does_not_occupy_the_next_slot() {
+        let mut queue = Summaries::default();
+        queue.enqueue(11, Helper::Claude);
+        let (id, helper, token) = queue.claim().unwrap();
+        assert_eq!((id, helper), (11, Helper::Claude));
+        queue.enqueue(11, Helper::ChatGpt);
+        queue.enqueue(12, Helper::ChatGpt);
+        assert_eq!(queue.revoke(), [(12, Helper::ChatGpt)]);
+        assert!(token.is_stopped());
+        queue.enqueue(13, Helper::Claude);
+        assert!(queue.claim().is_none());
+        queue.running = None;
+        assert_eq!(queue.claim().unwrap().0, 13);
+        queue.running = None;
+        assert!(queue.idle());
+    }
+
+    #[test]
+    fn background_restart_waits_for_recording_and_processing() {
+        for stage in [Stage::Records, Stage::Rests, Stage::Reads, Stage::Writes, Stage::Done] {
+            set_trial_call(Some((Call::default(), stage, 1.0)));
+            assert_eq!(can_restart(), stage == Stage::Done);
+        }
+        set_trial_call(None);
+        READS.set(vec![1]);
+        assert!(!can_restart());
+        READS.set(vec![]);
+        SUMS.with_borrow_mut(|sums| sums.enqueue(1, Helper::Claude));
+        assert!(!can_restart());
+        SUMS.set(Summaries::default());
+        assert!(can_restart());
     }
 }
 
@@ -759,9 +898,17 @@ fn cut_short(dir: &Path, mut call: Call) {
         _ = calls::remove(dir, call.id);
         return;
     }
-    call.end = call.id + call.long as u32;
-    _ = calls::save(dir, &call);
-    read_again(call.id);
+    call.end = call.start().saturating_add(call.long as u32);
+    call.discard_sound |= !settings::with(|s| s.keeps_sound);
+    let saved = calls::change(dir, call.id, |old| {
+        (old.long, old.end, old.discard_sound) = (call.long, call.end, call.discard_sound);
+    });
+    if call.discard_sound || !call.is_kept && call.end.saturating_add(calls::SOUND_KEPT) <= when::now() {
+        discard(dir, call.id);
+    } else if saved.is_ok() {
+        read_again(call.id);
+    }
+    if let Err(why) = saved { toast::warn(&format!("The interrupted call could not be saved. {why}")); }
 }
 
 /// Reads the words of a call from its sound, once more or for the first time.
@@ -1053,9 +1200,13 @@ fn voices(file: &Path) -> Vec<(f32, f32, u16)> {
 
 /// Trial only: a call that goes on, with nobody who records it.
 pub fn pretend(now: Option<(Call, Stage, f32)>) {
+    set_trial_call(now);
+    if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
+}
+
+fn set_trial_call(now: Option<(Call, Stage, f32)>) {
     ASKS.set(None);
     NOW.set(now.into_iter().map(|(call, stage, seconds)| Now {
         call, stage, seconds, wave: (0..WAVE).map(|n| 0.02 + 0.06 * ((n * 7 % 11) as f32 / 11.0)).collect(), loading: None, trouble: String::new(), orders: None, worker: None, kept: 0.0, heard: [true; 2], open: 0.0, on_meet: false, levels: Levels::default(), reads: true, who: Arc::default(), eyes: None, clock: Arc::default(),
     }).collect());
-    if with(|_| ()).is_some() { hover::begin() } else { hover::shut() }
 }

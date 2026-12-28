@@ -360,7 +360,7 @@ impl Default for Settings {
             city_found: Default::default(),
             prepares_meetings: false,
             meeting_card: true,
-            records_calls: "alone".into(),
+            records_calls: "asks".into(),
             keeps_sound: true,
             asked_sound: String::new(),
             call_notes: true,

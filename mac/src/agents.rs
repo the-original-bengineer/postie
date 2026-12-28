@@ -60,7 +60,8 @@ pub fn talk() {
 pub fn settle() {
     let on = settings::with(|settings| settings.agents);
     IS_OPEN.store(on, Ordering::Relaxed);
-    if !on || HAS_DOOR.get() {
+    if !on { return crate::recorder::revoke_summaries(); }
+    if HAS_DOOR.get() {
         return;
     }
     with_mails(|mails| match door::open(mails.dir(), Arc::new(Mac)) {

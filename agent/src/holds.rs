@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use agenda::offer;
+use agenda::{Event, Wish, offer};
 use engine::index::{DRAFT, GONE, Index, SENT, SPAM, TRASH};
 use engine::people::{addresses, groups};
 use engine::store::Store;
@@ -31,6 +31,8 @@ pub struct Hold {
     pub times: Vec<(u32, u32)>,
     /// Account, calendar, event and version for each time. An empty entry cannot be released automatically.
     pub events: Vec<(String, String, String, String)>,
+    /// Slots to release, even if the create receipt arrives after the answer or after restart.
+    pub release: Vec<usize>,
     /// Nothing is held for this any more.
     pub is_over: bool,
 }
@@ -70,6 +72,7 @@ fn read(dir: &Path) -> All {
         times: one["times"].as_array()?.iter().filter_map(two).collect(),
         // Older records lack the actual destination account. Never guess it from the sending address.
         events: one["events"].as_array()?.iter().map(|one| serde_json::from_value(one.clone()).unwrap_or_default()).collect(), is_over: one["over"] == true,
+        release: serde_json::from_value(one["release"].clone()).unwrap_or_default(),
     });
     let all: Value = std::fs::read(file(dir)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
     All { since: number(&all["since"]).unwrap_or(0), seen: all["seen"].as_array().into_iter().flatten().filter_map(two).collect(), holds: all["holds"].as_array().into_iter().flatten().filter_map(hold).collect() }
@@ -79,7 +82,7 @@ fn write(dir: &Path, mut all: All) -> std::io::Result<()> {
     let (seen, holds) = (all.seen.len().saturating_sub(KEPT), all.holds.len().saturating_sub(KEPT));
     all.seen.drain(..seen);
     all.holds.drain(..holds);
-    let holds: Value = all.holds.iter().map(|one| json!({ "mail": one.mail, "date": one.date, "to": one.to, "account": one.account, "title": one.title, "times": one.times, "events": one.events, "over": one.is_over })).collect();
+    let holds: Value = all.holds.iter().map(|one| json!({ "mail": one.mail, "date": one.date, "to": one.to, "account": one.account, "title": one.title, "times": one.times, "events": one.events, "release": one.release, "over": one.is_over })).collect();
     let new = file(dir).with_extension("new");
     std::fs::write(&new, json!({ "since": all.since, "seen": all.seen, "holds": holds }).to_string())?;
     std::fs::rename(&new, file(dir))
@@ -106,6 +109,38 @@ pub fn open(dir: &Path) -> Vec<Hold> {
     read(dir).holds.into_iter().filter(|one| !one.is_over).collect()
 }
 
+/// Reserve each provider ID in the offer before the calendar worker can post it.
+pub fn reserve(dir: &Path, hold: &Hold, wishes: &[Option<(Wish, String)>]) -> std::io::Result<()> {
+    change(dir, |all| {
+        let Some(saved) = all.holds.iter_mut().find(|one| one.mail == hold.mail && one.date == hold.date && !one.is_over) else { return false };
+        if saved.times != hold.times || wishes.len() != saved.times.len() || saved.events.iter().any(|one| !one.2.is_empty()) {
+            return false;
+        }
+        saved.events = wishes.iter().map(|slot| slot.as_ref().map(|(wish, random)| {
+            (wish.account.clone(), wish.calendar.clone(), agenda::event_id(random), String::new())
+        }).unwrap_or_default()).collect();
+        true
+    })?.then_some(()).ok_or_else(|| std::io::Error::other("The offer has changed."))
+}
+
+/// Accept an exact receipt once. A later edit, a guest or an unrelated account must never authorise deletion.
+pub fn reconcile(dir: &Path, events: &[Event]) -> std::io::Result<Vec<Event>> {
+    change(dir, |all| {
+        let mut release = vec![];
+        for hold in &mut all.holds {
+            for (n, ((account, calendar, id, version), &(start, end))) in hold.events.iter_mut().zip(&hold.times).enumerate() {
+                if id.is_empty() || !account.eq_ignore_ascii_case(&hold.account) { continue; }
+                if !version.is_empty() && !hold.release.contains(&n) { continue; }
+                let Some(event) = events.iter().find(|event| (&event.account, &event.calendar, &event.id) == (account, calendar, id)) else { continue };
+                if !event.matches_hold(start, end) { continue; }
+                if version.is_empty() { version.clone_from(&event.etag); }
+                if hold.release.contains(&n) && *version == event.etag { release.push(event.clone()); }
+            }
+        }
+        release
+    })
+}
+
 /// These stand in the calendar now for an offer.
 pub fn put(dir: &Path, mail: u32, events: Vec<(String, String, String, String)>) -> std::io::Result<()> {
     change(dir, |all| if let Some(one) = all.holds.iter_mut().find(|one| one.mail == mail) { one.events = events })
@@ -113,7 +148,7 @@ pub fn put(dir: &Path, mail: u32, events: Vec<(String, String, String, String)>)
 
 /// Nothing is held for this offer any more.
 pub fn end(dir: &Path, mail: u32) -> std::io::Result<()> {
-    change(dir, |all| if let Some(one) = all.holds.iter_mut().find(|one| one.mail == mail) { one.is_over = true })
+    change(dir, |all| if let Some(one) = all.holds.iter_mut().find(|one| one.mail == mail) { one.is_over = true; one.release = (0..one.times.len()).collect(); })
 }
 
 /// The offer that this event is held for, and which of its times it is.
@@ -151,7 +186,7 @@ pub fn look(store: &Store, index: &Index, dir: &Path, now: u32) -> Result<Vec<Ne
         let Some(to) = to else { continue };
         // A new offer in the same conversation takes the place of the one before.
         let talk = index.conversation(mail);
-        let hold = Hold { mail, date, to, account, title: engine::compose::bare(&head.subject).to_string(), events: vec![Default::default(); times.len()], times, is_over: false };
+        let hold = Hold { mail, date, to, account, title: engine::compose::bare(&head.subject).to_string(), events: vec![Default::default(); times.len()], times, is_over: false, release: vec![] };
         if all.holds.iter().any(|one| !one.is_over && talk.contains(&one.mail)) {
             continue;
         }
@@ -175,13 +210,26 @@ pub fn look(store: &Store, index: &Index, dir: &Path, now: u32) -> Result<Vec<Ne
             let Some(html) = store.body(mail).map_err(|trouble| trouble.to_string())? else { continue };
             all.seen.push((mail, index.date(mail)));
             if let Some(n) = offer::picked(&style::own_words(&html), &one.times, index.date(mail)) {
+                one.release = (0..one.times.len()).filter(|slot| *slot != n).collect();
                 news.push(News::Picked(one.clone(), n));
                 break;
             }
         }
     }
     if all != before {
-        change(dir, |now| *now = all).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        change(dir, |now| {
+            // The calendar may have acknowledged a hold while the mail scan was running.
+            for hold in &mut all.holds {
+                if let Some(live) = now.holds.iter().find(|one| (one.mail, one.date) == (hold.mail, hold.date)) {
+                    hold.events.clone_from(&live.events);
+                    if live.is_over {
+                        hold.is_over = true;
+                        hold.release.clone_from(&live.release);
+                    }
+                }
+            }
+            *now = all;
+        }).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
     }
     Ok(news)
 }
@@ -191,10 +239,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_late_receipt_survives_restart_but_never_adopts_a_later_edit() {
+        let dir = std::env::temp_dir().join(format!("holds-recovery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hold = Hold { account: "one@example.org".into(), mail: 1, date: 5, times: vec![(60, 120)], ..Hold::default() };
+        write(&dir, All { holds: vec![hold.clone()], ..All::default() }).unwrap();
+        let wish = Wish { account: hold.account.clone(), calendar: "main".into(), ..Wish::default() };
+        reserve(&dir, &hold, &[Some((wish.clone(), "abc".into()))]).unwrap();
+        assert!(reserve(&dir, &hold, &[Some((wish, "def".into()))]).is_err());
+        end(&dir, 1).unwrap();
+        assert!(reconcile(&dir, &[]).unwrap().is_empty());
+        let event = Event { account: hold.account, calendar: "main".into(), id: "eabc".into(), etag: "1".into(),
+            start: 60, end: 120, title: agenda::HOLD_TITLE.into(), is_mine: true, ..Event::default() };
+        for other in [Event { account: "two@example.org".into(), ..event.clone() },
+            Event { start: 90, ..event.clone() }, Event { about: "edited".into(), ..event.clone() }] {
+            assert!(reconcile(&dir, &[other]).unwrap().is_empty());
+        }
+        assert_eq!(reconcile(&dir, std::slice::from_ref(&event)).unwrap(), [event.clone()]);
+        assert!(reconcile(&dir, &[Event { etag: "2".into(), ..event }]).unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn comes_back_from_its_file() {
         let dir = std::env::temp_dir().join(format!("agent-holds-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let one = Hold { mail: 7, date: 100, to: ("Bram".into(), "bram@cafedewit.example".into()), account: "ana@studionorte.example".into(), title: "Tasting".into(), times: vec![(200, 300), (400, 500)], events: vec![Default::default(); 2], is_over: false };
+        let one = Hold { mail: 7, date: 100, to: ("Bram".into(), "bram@cafedewit.example".into()), account: "ana@studionorte.example".into(), title: "Tasting".into(), times: vec![(200, 300), (400, 500)], events: vec![Default::default(); 2], is_over: false, release: vec![] };
         change(&dir, |all| *all = All { since: 50, seen: vec![(7, 100)], holds: vec![one.clone()] }).unwrap();
         assert_eq!((read(&dir).since, open(&dir)), (50, vec![one.clone()]));
         put(&dir, 7, vec![(one.account.clone(), "main".into(), "a".into(), "v1".into()), Default::default()]).unwrap();

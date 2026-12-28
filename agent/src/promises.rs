@@ -372,9 +372,9 @@ impl Promises {
                 if words.is_empty() || seen.iter().any(|(other, same)| other.is_with(&call) && promised::is_same(same, &words)) {
                     continue;
                 }
-                let (mut is_kept, mut day) = (task.is_done, promised::day(task, call.id));
+                let (mut is_kept, mut day) = (task.is_done, promised::day(task, call.start()));
                 all.retain(|(one, was_kept)| {
-                    let (Place::Mail(mail), is_later) = (one.place, one.date >= call.id) else { return true };
+                    let (Place::Mail(mail), is_later) = (one.place, one.date >= call.start()) else { return true };
                     let to: Vec<String> = one.to.iter().map(|to| to.1.clone()).collect();
                     // One that was kept before the call was another time.
                     if *was_kept && !is_later || !is_here(mail, to.iter()) || !promised::is_same(&one.words, &words) {
@@ -386,7 +386,7 @@ impl Promises {
                     }
                     false
                 });
-                for &mail in mails.iter().take_while(|mail| index.date(**mail) > call.end.max(call.id)) {
+                for &mail in mails.iter().take_while(|mail| index.date(**mail) > call.end.max(call.start())) {
                     // The mail about the call says everything again.
                     let is_recap = index.date(mail).abs_diff(call.recap.sent) <= RECAP;
                     if is_kept || !is_recap && self.sent(store, index, mail)?.is_some_and(|sent| is_here(mail, sent.to.iter()) && sent.keeps(&words)) {
@@ -396,8 +396,8 @@ impl Promises {
                 }
                 if !is_kept {
                     let day = Some(task.waits).filter(|day| *day > 0).or(day);
-                    let due = day.unwrap_or_else(|| when::midnight(call.id, -UNDATED));
-                    said.push(Promise { place: Place::Call(call.id), date: call.id, n, words: words.clone(), to: call.guests.clone(), due, is_dated: day.is_some(), at: task.at });
+                    let due = day.unwrap_or_else(|| when::midnight(call.start(), -UNDATED));
+                    said.push(Promise { place: Place::Call(call.id), date: call.start(), n, words: words.clone(), to: call.guests.clone(), due, is_dated: day.is_some(), at: task.at });
                 }
                 seen.push((call.clone(), words));
             }

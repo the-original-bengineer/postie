@@ -69,10 +69,15 @@ pub fn front() -> Option<Retained<NSWindow>> {
     app().keyWindow()
 }
 
-/// AppKit has no key window for a background app. Still check and photograph the requested window.
+/// Floating call panels never have to take focus. Ordinary windows must be key when the app is active.
 fn visible_window(is_it: fn(&NSWindow) -> bool) -> Option<Retained<NSWindow>> {
     if app().isActive() {
-        return front().filter(|window| window.isVisible() && is_it(window));
+        if let Some(key) = front().filter(|window| window.isVisible() && is_it(window)) {
+            return Some(key);
+        }
+        return app().windows().to_vec().into_iter().find(|window| {
+            window.styleMask().contains(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel) && window.isVisible() && is_it(window)
+        });
     }
     app().windows().to_vec().into_iter().find(|window| window.isVisible() && is_it(window))
 }

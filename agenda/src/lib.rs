@@ -170,6 +170,19 @@ impl Repeat {
 
 pub const HOLD_TITLE: &str = "Time held";
 
+/// The same identity is written to the local offer before posting and used for Google reconciliation.
+pub fn event_id(random: &str) -> String {
+    format!("e{random}")
+}
+
+impl Event {
+    pub fn matches_hold(&self, start: u32, end: u32) -> bool {
+        self.start == start && self.end == end && self.is_mine && self.title == HOLD_TITLE && !self.etag.is_empty()
+            && self.others().next().is_none() && !self.whole_day && self.about.is_empty() && self.place.is_empty()
+            && self.series.is_empty() && self.call.is_empty() && !self.is_free
+    }
+}
+
 /// What the person wants to stand in a calendar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wish {

@@ -298,7 +298,7 @@ fn gather(now: u32) -> Vec<One> {
         let silence = missed::of(&firm.place);
         let (stand, line, who) = stands(open.get(&firm.place).map_or(&[], |open| open), silence.as_ref(), next.as_ref(), firm.last, now);
         let mut bars = talks.get(&firm.place).copied().unwrap_or(all::NONE);
-        calls::of(&firm.place).iter().filter_map(|call| firms::piece(call.0, now)).for_each(|n| bars[n] = bars[n].saturating_add(1));
+        calls::of(&firm.place).iter().filter_map(|call| firms::piece(call.1, now)).for_each(|n| bars[n] = bars[n].saturating_add(1));
         One { stand, line, who, is_first: first.contains(&firm.place), files: files.get(&firm.place).copied().unwrap_or_default(), bars, quiet: silence.map(|silence| silence.long()), next, firm }
     }).collect()
 }
@@ -365,15 +365,15 @@ fn settled(page: &agreed::Page, files: &[Item]) -> Vec<Settled> {
 }
 
 /// Everything that happened: what comes first, with the next one at its top, and then what was, the newest first.
-fn moments(mails: &[Last], open: &[Due], meetings: &[Event], agreed: &[Settled], files: &[Item], calls: &[(u32, String, String)], now: u32) -> Vec<Moment> {
+fn moments(mails: &[Last], open: &[Due], meetings: &[Event], agreed: &[Settled], files: &[Item], calls: &[(u32, u32, String, String)], now: u32) -> Vec<Moment> {
     let from = |name: &str| if name.is_empty() || name == "You" { "From you".to_string() } else { format!("From {name}") };
     let mut all: Vec<Moment> = mails.iter().map(|one| {
         let stand = open.iter().find(|due| due.mail == one.mail).map(|due| if due.is_yours { Stand::Yours } else { Stand::Theirs });
         Moment { kind: Kind::Mail, time: one.date, title: one.subject.clone(), about: from(&one.name), stand, to: To::Mail(one.mail, one.date) }
     }).collect();
-    all.extend(calls.iter().map(|(id, title, about)| Moment { kind: Kind::Call, time: *id, title: title.clone(), about: format!("Call, {about}"), stand: None, to: To::Call(*id) }));
+    all.extend(calls.iter().map(|(id, started, title, about)| Moment { kind: Kind::Call, time: *started, title: title.clone(), about: format!("Call, {about}"), stand: None, to: To::Call(*id) }));
     // A meeting that was recorded is there as its call.
-    let is_call = |event: &Event| calls.iter().any(|call| call.0 + 600 > event.start && call.0 < event.start + SAME);
+    let is_call = |event: &Event| calls.iter().any(|call| call.1 + 600 > event.start && call.1 < event.start + SAME);
     let coming = meetings.iter().filter(|event| event.end > now).take(COMING);
     all.extend(coming.chain(meetings.iter().filter(|event| event.end <= now && !is_call(event))).map(|event| Moment { kind: Kind::Meeting, time: event.start, title: event.title.clone(), about: if event.whole_day { "Meeting".into() } else { format!("Meeting, {} \u{2013} {}", when::at(event.start), when::at(event.end)) }, stand: None, to: To::Day(event.start) }));
     all.extend(agreed.iter().filter(|one| one.entry.is_some()).map(|one| Moment { kind: Kind::Agreed, time: one.date, title: one.words.clone(), about: format!("Agreed, {}", one.kind.to_lowercase()), stand: None, to: To::Mail(one.mail, one.date) }));
@@ -714,7 +714,7 @@ mod tests {
         let meetings = [event(NOW - 90_000, "Recorded"), event(NOW - 50_000, "Lunch"), event(NOW + 9_000, "Next"), event(NOW + 99_000, "Later")];
         let mail = Last { mail: 7, date: NOW - 10, name: "You".into(), subject: "Offer".into(), preview: String::new() };
         let due = Due { mail: 7, ..open(false, "Offer") };
-        let all = moments(&[mail], &[due], &meetings, &[], &[], &[(NOW - 89_900, "Kick-off".into(), "32 min".into())], NOW);
+        let all = moments(&[mail], &[due], &meetings, &[], &[], &[(NOW - 89_900, NOW - 89_900, "Kick-off".into(), "32 min".into())], NOW);
         assert_eq!(all.iter().map(|one| &*one.title).collect::<Vec<_>>(), ["Next", "Later", "Offer", "Lunch", "Kick-off"]);
         assert_eq!((all[2].stand, &*all[2].about), (Some(Stand::Theirs), "From you"));
     }

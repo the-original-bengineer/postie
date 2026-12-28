@@ -332,7 +332,7 @@ fn open_notes() {
     });
     let button = chip_wide("Hide");
     line(&form, |l| &l.title, Ink::Dark, &call.title, rect(LEFT, 13.0, WIDE - LEFT - button - 26.0, 24.0));
-    let from = when::in_list(call.id, call.id);
+    let from = when::in_list(call.start(), call.start());
     let since = if call.event.is_empty() { format!("recorded since {from}") } else { format!("from your {from} invite") };
     let under = match crate::calls::client_of(&call) { Some(client) => format!("{client}, {since}"), None => since[..1].to_uppercase() + &since[1..] };
     line(&form, |l| &l.plain, Ink::Grey, &under, rect(LEFT, 38.0, WIDE - LEFT - button - 26.0, 19.0));

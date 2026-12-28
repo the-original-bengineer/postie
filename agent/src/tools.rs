@@ -57,7 +57,7 @@ fn all() -> Value {
     let second = json!({ "type": "integer", "minimum": 0, "description": "The second in brackets where it was said" });
     let said = json!({ "type": "object", "required": ["words"], "additionalProperties": false, "properties": {
         "words": { "type": "string", "maxLength": 400, "description": "One thing in one or two plain sentences. Such as: They take 150 copies on uncoated paper" },
-        "note": { "type": "string", "maxLength": 400, "description": "The line of the person's own notes that this fills out, exactly as they wrote it. Left out where they wrote nothing about it." }, "at": second,
+        "at": second,
     } });
     let people = |what: &str| json!({ "type": "array", "items": { "type": "string" }, "description": what });
     json!([
@@ -109,7 +109,7 @@ fn all() -> Value {
             &["meeting"], false,
         ),
         tool(
-            "read_call", "Read the call", "The one recorded call to write a summary of: its title, the guests, what the person noted, and what was said, each paragraph with its second in brackets and who said it. A long call comes in parts.",
+            "read_call", "Read the call", "The one recorded call to write a summary of: its title, the guests and what was said, each paragraph with its second in brackets and who said it. A long call comes in parts.",
             json!({ "from": { "type": "integer", "minimum": 0, "description": "The \"next\" of the part before. 0 if left out." } }), &[], true,
         ),
         tool(
@@ -169,7 +169,7 @@ fn all() -> Value {
         tool(
             "search_calls", "Search recorded calls",
             "Finds calls that the person has recorded in the app, newest first, each with when it was, with whom, a short summary and the paragraphs that fit, with the second at which each was said. \
-             Words are looked for in what was said, in the summary and in the person's notes. Give few and simple ones, because speech is often misheard, and try others if nothing fits. Without any it lists the calls.",
+             Words are looked for in what was said, and in transcript-only summaries. Give few and simple ones, because speech is often misheard, and try others if nothing fits. Without any it lists the calls.",
             json!({
                 "query": { "type": "string", "description": "Words that were said, such as: price oak" }, "with": { "type": "string", "description": "A name, an address or a company of somebody who was in it" },
                 "since": { "type": "string", "description": "From this day on, such as 2026-12-01" }, "before": { "type": "string", "description": "Only before this day" },
@@ -179,7 +179,7 @@ fn all() -> Value {
         ),
         tool(
             "read_past_call", "Read a recorded call",
-            "One recorded call: its summary, who does what, the person's own notes, and what was said, each paragraph with its second in brackets and who said it. \"You\" is the person. A long call comes in pages: call it again with \"from\" as \"next\" says.",
+            "One recorded call: its summary, who does what, and what was said, each paragraph with its second in brackets and who said it. \"You\" is the person. A long call comes in pages: call it again with \"from\" as \"next\" says.",
             json!({ "call": { "type": "integer", "minimum": 0, "description": "The number in \"call\"" }, "from": { "type": "integer", "minimum": 0, "description": "The paragraph to go on from" } }),
             &["call"], true,
         ),

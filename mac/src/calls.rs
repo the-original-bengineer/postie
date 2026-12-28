@@ -233,10 +233,10 @@ pub fn with(mails: &[u32]) -> Vec<Card> {
     is_of.iter().enumerate().map(|(n, call)| Card::new(call, n == 0)).collect()
 }
 
-/// All with this client, the newest first: which one, which is also when it was, its title and how long it took.
-pub fn of(place: &str) -> Vec<(u32, String, String)> {
+/// Calls for this client, with their recording IDs and actual start times.
+pub fn of(place: &str) -> Vec<(u32, u32, String, String)> {
     want();
-    shown().into_iter().filter(|call| call.client == place).map(|call| (call.id, call.title.clone(), page::how_long(&call))).collect()
+    shown().into_iter().filter(|call| call.client == place).map(|call| (call.id, call.start(), call.title.clone(), page::how_long(&call))).collect()
 }
 
 /// Does what the person has pressed on that card.
@@ -563,7 +563,7 @@ fn give(id: u32, act: fn(&Call)) {
 /// What goes along when the person shares this call. Without a summary it is the transcript.
 fn part_of(call: &Call) -> Share {
     let part = STATE.with_borrow(|state| state.share);
-    match (call.summary.is_empty(), call.lines.is_empty()) {
+    match (!call.summary.shareable(), call.lines.is_empty()) {
         (true, _) => Share::Transcript,
         (_, true) => Share::Summary,
         _ => part,
@@ -571,7 +571,7 @@ fn part_of(call: &Call) -> Share {
 }
 
 fn words(call: &Call, part: Share) -> String {
-    calls::text(call, part, &when::in_full(call.id), &own_name())
+    calls::text(call, part, &when::in_full(call.start()), &own_name())
 }
 
 /// Opens a mail to the others. The summary is in it, and the transcript hangs on it. The person reads it and sends it.
@@ -584,6 +584,7 @@ fn mail(call: &Call) {
 fn follow_up(id: u32, at_once: bool) {
     keep_notes();
     let Some(call) = calls::of(&dir(), id) else { return };
+    if !call.summary.shareable() { return; }
     let marker = &call.recap.marker;
     // Two presses are one mail. The first of them may have had to wait for the text of the mail that this one answers.
     if !marker.is_empty() && (at_once || is_sent(&call) || composer::go_on(marker)) {
@@ -755,7 +756,7 @@ pub fn pretend() {
                 Topic { name: "Delivery".into(), points: vec![point("The panels come on 12 January, before ten in the morning.", "", 54.0)] },
             ],
             tasks: vec![task("", "Send the new price", "tomorrow", 40.0, true), task("Owen Moss", "Confirm the oak frame", "", 26.0, false)],
-            by: "Claude".into(), made: now - 3_400, ..Summary::default()
+            by: "Claude".into(), transcript_only: true, made: now - 3_400, ..Summary::default()
         },
         recap: Recap {
             text: "Hi Laura, hi Owen,\n\nThank you for the call.\n\n- The big panel is 3.40 m wide now, as wide as the wall.\n- The frame is oak, if the price stays under 6,000.\n- The panels come on 12 January, before ten in the morning.\n\n\
@@ -765,9 +766,9 @@ pub fn pretend() {
         ..Call::default()
     };
     let second = Call { id: now - 90_000, end: now - 89_000, title: "Call at 14:05".into(), long: 760.0, lines: vec![line(1.0, 6.0, Voice::Other(0), "Can you hear me now?")], ..Call::default() };
-    let third = Call { id: now - 180_000, end: now - 177_000, title: "Prices for the spring".into(), guests: people[..1].to_vec(), client: place.into(), long: 2_640.0, summary: Summary { short: "The spring prices stay as they are until March.".into(), by: "Claude".into(), made: now - 176_000, ..Summary::default() }, ..Call::default() };
+    let third = Call { id: now - 180_000, end: now - 177_000, title: "Prices for the spring".into(), guests: people[..1].to_vec(), client: place.into(), long: 2_640.0, summary: Summary { transcript_only: true, short: "The spring prices stay as they are until March.".into(), by: "Claude".into(), made: now - 176_000, ..Summary::default() }, ..Call::default() };
     for call in [first, second, third] {
-        if let Err(trouble) = calls::save(&dir, &call) {
+        if let Err(trouble) = calls::create(&dir, call) {
             println!("a call was not saved: {trouble}");
         }
     }

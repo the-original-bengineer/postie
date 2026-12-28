@@ -108,7 +108,12 @@ fn dress() {
 fn offers(title: &str) -> String {
     let mtm = MainThreadMarker::new().expect("steps run on the main thread");
     let menu = match planner::book().events.iter().find(|one| one.title.starts_with(title)) {
-        Some(event) => quick::event(mtm, event),
+        Some(event) => {
+            // RSVP controls are for an upcoming invitation, even if the visible work day has ended.
+            let start = when::now() + 900;
+            let upcoming = Event { start, end: start + (event.end - event.start), ..event.clone() };
+            quick::event(mtm, &upcoming)
+        }
         None => quick::hour(mtm, when::midnight(when::now(), 0), 20 * 60, || ()),
     };
     menu.itemArray().to_vec().iter().map(|item| item.title().to_string()).collect::<Vec<_>>().join(" | ")
@@ -219,16 +224,16 @@ pub fn steps() -> Vec<Step> {
         ("a new event", || { mates::close(); week::draw(2, 18 * 60, 19 * 60); }, Late(|| visible_window(plan::is_it).is_some()), Of::Window(plan::is_it)),
         ("where it would stand", || plan::type_in("Dinner with Laura 6pm for 90 min"), Here(|| week::haunted().contains("Dinner")), Main),
         ("the week in the dark", || { plan::shut(); theme("dark"); }, Here(|| crate::draw::themed(|t| t.dark)), Main),
-        ("the brief", || { theme("light"); mail(); brief::open(); }, Here(|| is_day("Good ")), Main),
+        ("the brief", || { theme("light"); mail(); brief::pretend(Some(at(0, 10, 0))); brief::open(); }, Here(|| is_day("Good ")), Main),
         ("the brief in the rain", || weather::pretend(Air { cloud: 0.8, rain: 0.6, wind: 0.3, ..Air::default() }, 17.0), Here(brief::is_shown), Main),
         ("the brief in a storm", || weather::pretend(Air { cloud: 1.0, rain: 0.9, wind: 0.7, thunder: 1.0, ..Air::default() }, 19.0), Here(brief::is_shown), Main),
         ("the brief in a small window", || { weather::pretend(Air { cloud: 0.1, ..Air::default() }, 26.0); with_window(|w| w.window.setContentSize(NSSize::new(960.0, 620.0))); }, Here(brief::is_shown), Main),
         ("the brief in the dark", || { with_window(|w| w.window.setContentSize(NSSize::new(1440.0, 880.0))); theme("dark"); }, Here(brief::is_shown), Main),
-        ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(true); }, Late(|| is_day("That was your day") && brief::told(None).contains("you promised")), Main),
+        ("the end of the day", || { theme("light"); weather::pretend(Air { cloud: 0.3, ..Air::default() }, 19.0); brief::pretend(Some(at(0, 19, 10))); }, Late(|| is_day("That was your day") && brief::told(None).contains("you promised")), Main),
         ("a promise that is done", || brief::press("Done: "), Late(|| brief::told(None).contains("promises kept")), Main),
         ("the end of the day in the dark", || theme("dark"), Here(|| is_day("That was your day")), Main),
         ("the end of the week", || { theme("light"); brief::pretend_friday(true); }, Late(|| is_day("That was your week") && brief::told(None).contains("still open")), Main),
-        ("the look in the settings", || { brief::pretend(false); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Late(|| visible_window(prefs::is_it).is_some()), Of::Window(prefs::is_it)),
+        ("the look in the settings", || { brief::pretend(None); theme("light"); mail(); prefs::open(Tab::Appearance, None); }, Late(|| visible_window(prefs::is_it).is_some()), Of::Window(prefs::is_it)),
         ("the look before", || { shut(); prefs::choose(|settings| settings.look = "classic".into()); first_of("winter menu"); }, Here(|| !settings::is_sky()), Main),
     ]
 }

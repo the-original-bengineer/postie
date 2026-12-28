@@ -3,7 +3,7 @@
 use engine::when;
 use serde_json::{Value, json};
 
-use super::{Call, called, tidy_long};
+use super::{Call, called};
 use crate::clock;
 
 /// So many calls at once if nobody says how many, and at most. So many paragraphs of each.
@@ -45,7 +45,7 @@ impl Call {
 
     /// What names it, and what it was about.
     fn head(&self, mail: Option<u32>) -> Value {
-        let mut head = json!({ "call": self.id, "title": self.title, "when": clock::written(self.id), "minutes": (self.long / 60.0).ceil() as u32, "with": self.guests.iter().map(called).collect::<Vec<_>>(), "short": self.summary.short });
+        let mut head = json!({ "call": self.id, "title": self.title, "when": clock::written(self.start()), "minutes": (self.long / 60.0).ceil() as u32, "with": self.guests.iter().map(called).collect::<Vec<_>>(), "short": if self.summary.shareable() { &*self.summary.short } else { "" } });
         if !self.client.is_empty() {
             head["client"] = self.client.as_str().into();
         }
@@ -63,9 +63,13 @@ impl Call {
 pub fn find(all: &[Call], wish: &Wish, mail: impl Fn(&Call) -> Option<u32>) -> Value {
     let words: Vec<String> = wish.words.to_lowercase().split_whitespace().map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).filter(|word| !word.is_empty()).collect();
     let who = wish.with.trim().to_lowercase();
-    let is_then = |call: &Call| wish.since.is_none_or(|since| call.id >= when::midnight(since, 0)) && wish.before.is_none_or(|before| call.id < when::midnight(before, 0));
+    let is_then = |call: &Call| wish.since.is_none_or(|since| call.start() >= when::midnight(since, 0)) && wish.before.is_none_or(|before| call.start() < when::midnight(before, 0));
     // One that is still going on has no end yet.
-    let mut found: Vec<(usize, &Call)> = all.iter().filter(|call| call.end > 0 && is_then(call) && call.is_with(&who)).map(|call| (words.iter().filter(|word| super::fits(call, std::slice::from_ref(*word))).count(), call)).collect();
+    let mut found: Vec<(usize, &Call)> = all.iter().filter(|call| call.end > 0 && is_then(call) && call.is_with(&who)).map(|call| {
+        if words.is_empty() { return (0, call); }
+        let text = super::searchable(call, false);
+        (words.iter().filter(|word| text.contains(&***word)).count(), call)
+    }).collect();
     // Speech is often written down with other letters, so where no call has all of the words those with the most of them have to do.
     let most = found.iter().map(|one| one.0).max().unwrap_or(0);
     found.retain(|one| one.0 == most && (most > 0 || words.is_empty()));
@@ -87,7 +91,7 @@ pub fn find(all: &[Call], wish: &Wish, mail: impl Fn(&Call) -> Option<u32>) -> V
 pub fn whole(call: &Call, mail: Option<u32>, from: usize) -> Value {
     let (said, next) = call.page(from);
     let mut answer = if from == 0 { call.head(mail) } else { json!({ "call": call.id }) };
-    if from == 0 {
+    if from == 0 && call.summary.shareable() {
         let point = |words: &str, at: Option<f32>| { let mut one = json!({ "words": words }); if let Some(at) = at { one["at"] = (at as u32).into(); } one };
         answer["topics"] = call.summary.parts().into_iter().map(|(name, points)| json!({ "name": name, "points": points.iter().map(|one| point(&one.words, one.at)).collect::<Vec<_>>() })).collect();
         answer["tasks"] = call.summary.tasks.iter().map(|task| {
@@ -98,7 +102,6 @@ pub fn whole(call: &Call, mail: Option<u32>, from: usize) -> Value {
             }
             one
         }).collect();
-        answer["notes"] = tidy_long(&call.notes, 10_000).into();
     }
     answer["said"] = said.into();
     if let Some(next) = next {
@@ -124,7 +127,7 @@ mod tests {
                 lines: vec![line(3.0, Voice::Me, "Shall we talk about the price?"), line(20.0, Voice::Other(1), "The price can be 4,800 at most."), line(700.0, Voice::Other(1), "I tell the printer.")],
                 names: [(1, "Laura Chen".to_string())].into(),
                 summary: Summary {
-                    short: "They take the uncoated paper.".into(), topics: vec![Topic { name: "Price".into(), points: vec![Point { words: "At most 4,800".into(), at: Some(20.4), ..Point::default() }] }],
+                    transcript_only: true, short: "They take the uncoated paper.".into(), topics: vec![Topic { name: "Price".into(), points: vec![Point { words: "At most 4,800".into(), at: Some(20.4), ..Point::default() }] }],
                     tasks: vec![Task { who: "you".into(), words: "send the last page".into(), by: "Friday".into(), is_mine: true, is_done: true, ..Task::default() }], ..Summary::default()
                 },
                 ..Call::default()
@@ -160,9 +163,22 @@ mod tests {
     }
 
     #[test]
+    fn private_notes_and_legacy_summaries_are_neither_searchable_nor_returned() {
+        let mut call = calls().remove(1);
+        call.summary.transcript_only = false;
+        for word in ["oak", "uncoated", "friday", "page"] {
+            let found = find(std::slice::from_ref(&call), &Wish { words: word.into(), ..Wish::default() }, |_| None);
+            assert_eq!(found["of"], 0);
+        }
+        let one = whole(&call, None, 0);
+        assert!(one["notes"].is_null() && one["topics"].is_null() && one["tasks"].is_null() && one["short"] == "");
+        assert!(one["said"].is_string());
+    }
+
+    #[test]
     fn gives_a_call_with_its_seconds() {
         let one = whole(&calls()[1], None, 0);
-        assert_eq!((&one["topics"], &one["notes"]), (&json!([{ "name": "Price", "points": [{ "words": "At most 4,800", "at": 20 }] }]), &json!("ask about oak")));
+        assert_eq!((&one["topics"], &one["notes"]), (&json!([{ "name": "Price", "points": [{ "words": "At most 4,800", "at": 20 }] }]), &Value::Null));
         assert_eq!(one["tasks"], json!([{ "words": "send the last page", "who": "You", "done": true, "by": "Friday" }]));
         assert!(one["said"].as_str().unwrap().contains("[20] Laura Chen: The price can be 4,800 at most.") && one["next"].is_null() && one["mail"].is_null());
         let rest = whole(&calls()[1], None, 2);

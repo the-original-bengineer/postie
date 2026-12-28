@@ -344,6 +344,25 @@ fn invites_changes_and_cancels() {
 }
 
 #[test]
+fn a_lost_hold_receipt_is_recovered_before_releasing_the_offer() {
+    let mut trial = Trial::new("lost-hold");
+    trial.work.line.keys.insert(ME.into(), "test-only".into());
+    trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);
+    trial.work.do_it(Ask::Look);
+    trial.work.do_it(Ask::AllowHolds { account: ME.into(), calendar: ME.into(), on: true });
+    trial.told();
+    let time = when::midnight(when::now(), -2) + 36_000;
+    let wish = |start| Wish { account: ME.into(), calendar: ME.into(), title: agenda::HOLD_TITLE.into(), start, end: start + 3600, ..Wish::default() };
+    trial.cloud.lock().unwrap().lose_create_reply = true;
+    trial.work.do_it(Ask::Hold { offer: 7, wishes: vec![Some((wish(time), "a".into())), Some((wish(time + 7200), "b".into()))] });
+    assert_eq!(trial.told(), ["held 7: Time held, Time held"]);
+    assert_eq!(trial.asked().iter().filter(|one| one.0 == "Post").count(), 2);
+    assert_eq!(trial.cloud.lock().unwrap().events[ME].len(), 2);
+    trial.work.do_it(Ask::Free { events: trial.work.book.events.clone(), words: None });
+    assert!(trial.cloud.lock().unwrap().events[ME].is_empty());
+}
+
+#[test]
 fn holds_several_times_and_frees_them() {
     let mut trial = Trial::new("holds");
     trial.cloud.lock().unwrap().events.extend([(ME.to_string(), vec![]), ("holidays#x".into(), vec![])]);

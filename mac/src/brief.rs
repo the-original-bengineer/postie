@@ -376,20 +376,19 @@ thread_local! {
     static TURN: Cell<u32> = const { Cell::new(0) };
     static WEATHER: RefCell<Option<Retained<NSPopover>>> = const { RefCell::new(None) };
     /// Trial only: it is this late.
-    static EVENING: Cell<Option<u32>> = const { Cell::new(None) };
+    static TRIAL_TIME: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
 /// Trial only: it is Friday afternoon of this week, or now again.
 pub fn pretend_friday(on: bool) {
     let monday = wrap::begins(when::now());
-    EVENING.set(on.then(|| when::by_clock(when::midnight(monday, -4), 18 * 60 + 10)));
+    TRIAL_TIME.set(on.then(|| when::by_clock(when::midnight(monday, -4), 18 * 60 + 10)));
     renew();
 }
 
-/// Trial only: work is over, or goes on.
-pub fn pretend(is_evening: bool) {
-    let now = when::now();
-    EVENING.set(is_evening.then(|| when::by_clock(now, 19 * 60 + 10)));
+/// Trial only: show a specific time, or return to the wall clock.
+pub fn pretend(time: Option<u32>) {
+    TRIAL_TIME.set(time);
     renew();
 }
 
@@ -726,7 +725,7 @@ pub fn dir() -> std::path::PathBuf {
 
 /// The calendar of today and tomorrow, as the brief sees it.
 pub fn today() -> Day {
-    let (now, book) = (EVENING.get().unwrap_or_else(when::now), planner::book());
+    let (now, book) = (TRIAL_TIME.get().unwrap_or_else(when::now), planner::book());
     let hours = settings::with(|settings| (settings.day_starts, settings.day_ends));
     let events = book.next(when::midnight(now, 0), when::midnight(now, -2)).into_iter().map(planner::named).collect();
     Day::new(now, hours, events, !book.calendars.is_empty())

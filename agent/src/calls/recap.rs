@@ -32,7 +32,7 @@ impl Call {
     /// Whether the mail offers itself in the conversation.
     pub fn offers_recap(&self, now: u32) -> bool {
         let one = &self.recap;
-        !one.text.is_empty() && one.marker.is_empty() && !one.is_off && now.saturating_sub(self.end) < FRESH
+        self.summary.shareable() && !one.text.is_empty() && one.marker.is_empty() && !one.is_off && now.saturating_sub(self.end) < FRESH
     }
 
     /// The addresses that it goes to, by name.
@@ -88,8 +88,9 @@ mod tests {
 
     #[test]
     fn offers_the_mail_until_the_person_has_dealt_with_it() {
-        let with = |recap: Recap| Call { recap, ..call() };
+        let with = |recap: Recap| Call { recap, summary: super::super::Summary { short: "Recap".into(), transcript_only: true, ..Default::default() }, ..call() };
         let ready = Recap { text: "Hi Laura,".into(), ..Recap::default() };
+        assert!(!Call { recap: ready.clone(), ..call() }.offers_recap(2_000));
         assert!(with(ready.clone()).offers_recap(2_000) && !with(ready.clone()).offers_recap(1_000 + FRESH) && !call().offers_recap(2_000));
         assert!(!with(Recap { is_off: true, ..ready.clone() }).offers_recap(2_000) && !with(Recap { marker: "a@x".into(), ..ready }).offers_recap(2_000));
     }

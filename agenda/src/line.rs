@@ -176,7 +176,7 @@ pub fn body(wish: &Wish, zone: &str, random: &str) -> Value {
     }
     let mut body = json!({ "summary": wish.title.trim(), "start": start, "end": end });
     if old.is_none() {
-        body["id"] = if wish.create_id.is_empty() { format!("e{random}") } else { wish.create_id.clone() }.into();
+        body["id"] = if wish.create_id.is_empty() { crate::event_id(random) } else { wish.create_id.clone() }.into();
     }
     if old.is_none_or(|old| old.place != wish.place) {
         body["location"] = wish.place.trim().into();

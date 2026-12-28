@@ -14,8 +14,6 @@ const AWAY: u32 = 60;
 pub const WAITS: u32 = 15 * 60;
 /// Somebody who comes this early or late is still in that meeting.
 const EARLY: u32 = 15 * 60;
-const LATE: u32 = 15 * 60;
-
 /// The apps that people have calls in, by the beginning of the names that macOS knows them by, and whether they are browsers.
 const APPS: [(&str, &str, bool); 21] = [
     ("com.google.Chrome", "Chrome", true), ("com.apple.WebKit", "Safari", true), ("com.apple.Safari", "Safari", true), ("company.thebrowser", "Arc", true), ("com.microsoft.edgemac", "Edge", true), ("com.brave.Browser", "Brave", true),
@@ -33,8 +31,8 @@ pub fn app(id: &str) -> Option<(&'static str, bool)> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Starts {
     /// With a meeting that stands in the calendar, and it asks about any other call.
-    #[default]
     Alone,
+    #[default]
     Asks,
     Never,
 }
@@ -43,7 +41,7 @@ impl Starts {
     pub const ALL: [(Self, &str, &str); 3] = [(Self::Alone, "alone", "By itself when a meeting begins"), (Self::Asks, "asks", "After it has asked me"), (Self::Never, "never", "Only when I start it")];
 
     pub fn read(name: &str) -> Self {
-        Self::ALL.iter().find(|one| one.1 == name).map_or(Self::Alone, |one| one.0)
+        Self::ALL.iter().find(|one| one.1 == name).map_or(Self::Asks, |one| one.0)
     }
 }
 
@@ -72,6 +70,8 @@ pub enum Room {
 pub enum Do {
     Nothing,
     Begin(&'static str),
+    /// The person explicitly chose to record from the meeting card.
+    Joined(&'static str),
     Ask(&'static str),
     /// The question is not needed any more.
     Drop,
@@ -166,7 +166,7 @@ impl Watch {
         }
         if let Some((records, _)) = self.meant.take().filter(|meant| now.saturating_sub(meant.1) < WAITS) {
             *done = true;
-            return if records { Do::Begin(app) } else { Do::Nothing };
+            return if records { Do::Joined(app) } else { Do::Nothing };
         }
         if starts == Starts::Never {
             return Do::Nothing;
@@ -185,12 +185,14 @@ pub fn is_near(event: &Event, now: u32) -> bool {
     !event.whole_day && !event.is_veiled && event.start <= now.saturating_add(EARLY) && event.end > now
 }
 
-/// The meeting of the calendar that somebody is in who has a call now. One that goes on comes before one that begins soon or is just over, and one with a call before one without.
+/// Associate a call only with a single current meeting. A guess here also picks the recipients when sharing.
 pub fn meeting(events: &[Event], now: u32) -> Option<&Event> {
-    let fits = |event: &&Event| {
-        !event.whole_day && !event.is_veiled && event.said != Answer::No && !(event.call.is_empty() && event.others().next().is_none()) && event.start <= now.saturating_add(EARLY) && event.end.saturating_add(LATE) > now
-    };
-    events.iter().filter(fits).min_by_key(|event| (!(event.start <= now + 300 && now < event.end), event.call.is_empty(), event.start.abs_diff(now)))
+    let mut active = events.iter().filter(|event| {
+        event.start <= now && now < event.end && !event.whole_day && !event.is_veiled && event.said != Answer::No
+            && (!event.call.is_empty() || event.others().next().is_some())
+    });
+    let one = active.next()?;
+    active.next().is_none().then_some(one)
 }
 
 #[cfg(test)]
@@ -284,7 +286,7 @@ mod tests {
         for starts in [Starts::Alone, Starts::Asks, Starts::Never] {
             let mut watch = Watch::default();
             watch.means(0, true);
-            assert_eq!(run(&mut watch, 60, 9, &[MEET], starts, false), [(63, Do::Begin("Chrome"))], "{starts:?}");
+            assert_eq!(run(&mut watch, 60, 9, &[MEET], starts, false), [(63, Do::Joined("Chrome"))], "{starts:?}");
             let mut watch = Watch::default();
             watch.means(0, false);
             assert!(run(&mut watch, 60, 60, &[MEET], starts, true).is_empty(), "{starts:?}");
@@ -300,7 +302,7 @@ mod tests {
         let mut watch = Watch::default();
         assert_eq!(run(&mut watch, 0, 9, &[MEET], Starts::Asks, true), [(3, Do::Ask("Chrome"))]);
         watch.means(9, true);
-        assert_eq!(run(&mut watch, 10, 9, &[MEET], Starts::Asks, true), [(12, Do::Begin("Chrome"))]);
+        assert_eq!(run(&mut watch, 10, 9, &[MEET], Starts::Asks, true), [(12, Do::Joined("Chrome"))]);
     }
 
     #[test]
@@ -313,8 +315,31 @@ mod tests {
         ];
         let near = |now: u32| all.iter().filter(|event| is_near(event, now)).map(|event| &*event.id).collect::<Vec<_>>();
         assert_eq!((near(6_099), near(9_100), near(12_500)), (vec![], vec!["alone", "before", "now", "no"], vec!["alone", "next"]));
-        // Whoever joins in the last minutes of one meeting is early for the next.
-        let id = |now: u32| meeting(&all, now).map(|event| event.id.clone());
-        assert_eq!((id(10_100), id(9_800), id(11_800), id(13_500), id(20_000), id(6_300)), (Some("now".into()), Some("now".into()), Some("next".into()), Some("next".into()), None, Some("before".into())));
+        let id = |now: u32| meeting(&all, now).map(|event| event.id.as_str());
+        assert_eq!([id(10_000), id(9_800), id(11_800), id(12_000), id(13_000), id(6_300)],
+            [Some("now"), Some("before"), Some("now"), Some("next"), None, None]);
+        let clash = [event("a", 0, 100, "a"), event("b", 15, 80, "b")];
+        assert!(meeting(&clash, 30).is_none());
+        for now in [6_990, 13_010] {
+            assert_eq!(run(&mut Watch::default(), now, 6, &[MEET], Starts::Alone, meeting(&all, now).is_some()), [(now + 3, Do::Ask("Chrome"))]);
+        }
+    }
+
+    #[test]
+    fn silence_after_the_last_app_is_still_a_tick() {
+        let mut watch = Watch::default();
+        let mut actions = Vec::new();
+        for now in (0..=64).step_by(2) {
+            let used = if now <= 20 { &[MEET][..] } else { &[] };
+            let action = watch.look(now, used, Starts::Alone, true, Room::Unseen);
+            match action {
+                Do::Begin(_) => watch.began(now),
+                Do::End => watch.ended(),
+                Do::Nothing => continue,
+                _ => panic!("unexpected action"),
+            }
+            actions.push((now, action));
+        }
+        assert_eq!(actions, [(4, Do::Begin("Chrome")), (28, Do::End)]);
     }
 }

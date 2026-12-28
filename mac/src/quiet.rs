@@ -64,7 +64,7 @@ pub fn look() {
         }
         let mut busy = false;
         with_mails(|mails| busy = mails.signing_in.get().is_some_and(|since| since.elapsed() < SIGNING_IN));
-        if busy {
+        if busy || !crate::recorder::can_restart() {
             return look();
         }
         // Nobody looks, so this is also the moment for a new version.

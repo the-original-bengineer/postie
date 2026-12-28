@@ -205,7 +205,7 @@ impl Things {
             call.summary.parts().iter().for_each(|(name, points)| { add(name); points.iter().for_each(|point| add(&point.words)) });
             call.summary.tasks.iter().for_each(|task| { add(&task.who); add(&task.words) });
             call.lines.iter().for_each(|line| add(&line.words));
-            all.push(Thing { name: spaced(&call.title), all: spaced(&text), title: call.title.clone(), date: call.id, what: What::Call(call, of) });
+            all.push(Thing { name: spaced(&call.title), all: spaced(&text), title: call.title.clone(), date: call.start(), what: What::Call(call, of) });
         }
         // The next one first, and after those that come the ones that were, the last one first.
         events.retain(|event| !event.is_veiled);

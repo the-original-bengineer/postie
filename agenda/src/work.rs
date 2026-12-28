@@ -144,7 +144,7 @@ impl<T: Fn(Tell)> Work<T> {
             return self.line.save(wish, random);
         }
         if wish.create_id.is_empty() {
-            wish.create_id = format!("e{random}");
+            wish.create_id = crate::event_id(random);
             if self.book.pending_creates.contains_key(&wish.create_id) {
                 return Err(Trouble::Other("that event ID is already in use.".into()));
             }
@@ -318,13 +318,16 @@ impl<T: Fn(Tell)> Work<T> {
             Ask::Hold { offer, wishes } => {
                 let mut held = vec![];
                 for one in wishes {
-                    let event = one.and_then(|(wish, random)| {
+                    let event = one.and_then(|(mut wish, random)| {
                         let primary = self.book.hold_calendar(&wish.account)?;
-                        if primary.id != wish.calendar || primary.account != wish.account || !wish.guests.is_empty() || wish.old.is_some() || wish.meets
+                        if primary.id != wish.calendar || primary.account != wish.account || wish.whole_day || !wish.create_id.is_empty() || !wish.guests.is_empty() || wish.old.is_some() || wish.meets
                             || wish.title != crate::HOLD_TITLE || !wish.about.is_empty() || !wish.place.is_empty() || wish.repeats != crate::Repeat::Never
                             || self.line.keys.iter().any(|(account, key)| !key.is_empty() && !self.book.accounts().contains(account))
                             || !self.book.busy(wish.start, wish.end)?.is_empty() { return None; }
-                        self.line.save(&wish, &random).ok()
+                        // The offer already owns this ID. After any uncertain reply only read it back, never POST again.
+                        wish.create_id = crate::event_id(&random);
+                        self.line.save(&wish, &random).ok().or_else(|| self.line.created(&wish).ok().flatten())
+                            .filter(|event| event.matches_hold(wish.start, wish.end))
                     });
                     event.iter().for_each(|event| self.book.put(event.clone()));
                     held.push(event);
