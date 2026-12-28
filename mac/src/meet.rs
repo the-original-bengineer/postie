@@ -103,7 +103,10 @@ fn go_on(ends: &Receiver<()>, who: &Mutex<Who>, at: &impl Fn() -> f32, woken: &m
                 page = page.take().filter(is_meet).or_else(|| find(woken));
                 tiles.clear();
                 if let Some(page) = &page {
-                    let (parts, elements) = walk(page, PAGE);
+                    let (parts, elements, is_whole) = walk(page, PAGE);
+                    if is_whole {
+                        locked(who).stay(now, &parts);
+                    }
                     let found = names::tiles(&parts);
                     tiles.extend(found.iter().map(|tile| elements[tile.start].clone()));
                     // Before the first people are there, and some time later once more.
@@ -206,14 +209,14 @@ fn page_in(window: &Element) -> Option<Element> {
     None
 }
 
-/// Everything in an element, from the top down, and the elements to go with it.
-fn walk(root: &Element, most: usize) -> (Vec<Part>, Vec<Element>) {
+/// Everything in an element, from the top down, the elements to go with it, and whether there was time for all of it.
+fn walk(root: &Element, most: usize) -> (Vec<Part>, Vec<Element>, bool) {
     let names = NSArray::from_retained_slice(&["AXRole", "AXTitle", "AXDescription", "AXValue", "AXDOMClassList", "AXChildren"].map(NSString::from_str));
     let (mut parts, mut elements, end) = (vec![], vec![], Instant::now() + PATIENCE);
     let mut next = vec![(0, root.clone())];
     while let Some((depth, one)) = next.pop() {
         if parts.len() >= most || Instant::now() > end {
-            break;
+            return (parts, elements, false);
         }
         let mut out = null_mut();
         // SAFETY: whoever copies the values owns the list. Where one is missing there is something else in its place, which is none of the kinds that are asked for below.
@@ -229,5 +232,5 @@ fn walk(root: &Element, most: usize) -> (Vec<Part>, Vec<Element>) {
         next.extend(list(all[5].clone()).into_iter().rev().map(|child| (depth + 1, child)));
         elements.push(one);
     }
-    (parts, elements)
+    (parts, elements, true)
 }

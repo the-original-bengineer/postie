@@ -4,15 +4,18 @@
 //! never wait, so that one only copies into a `Ring`, and whoever records empties it.
 use std::ffi::{c_char, c_void};
 use std::ptr::{NonNull, null, null_mut};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
+use std::time::Duration;
 
 use agent::calls::watch::{self, Used};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel};
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSString};
 
 type Id = u32;
 type Status = i32;
@@ -165,6 +168,62 @@ pub fn ask(then: impl Fn(bool) + Send + 'static) {
     let () = unsafe { msg_send![class!(AVCaptureDevice), requestAccessForMediaType: AVMediaTypeAudio, completionHandler: &*then] };
 }
 
+/// What macOS says about whether this app may hear what other apps play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    Given,
+    Refused,
+    /// The person has not been asked.
+    Open,
+    /// This macOS does not tell.
+    Unknown,
+}
+
+/// The name of this permission. The person knows it as System Audio Recording.
+const HEARING: &str = "kTCCServiceAudioCapture";
+/// The person gets so long for their answer.
+const ANSWERS: Duration = Duration::from_secs(10 * 60);
+
+type Look = unsafe extern "C" fn(&NSString, *const c_void) -> i32;
+type Request = unsafe extern "C" fn(&NSString, *const c_void, &block2::Block<dyn Fn(Bool)>);
+
+/// The two functions with which macOS itself answers and asks. Apple has no open ones for this permission, unlike for the microphone, so a macOS without them is no trouble.
+fn asker() -> Option<(Look, Request)> {
+    // SAFETY: it is part of macOS and is there in every app already. It stays for as long as the app runs.
+    unsafe { libc::dlopen(c"/System/Library/PrivateFrameworks/TCC.framework/TCC".as_ptr(), libc::RTLD_LAZY) };
+    let (look, request) = (find(c"TCCAccessPreflight")?, find(c"TCCAccessRequest")?);
+    // SAFETY: the functions of these names have had these shapes since macOS 10.14, and an NSString is a CFString.
+    Some(unsafe { (std::mem::transmute::<*mut c_void, Look>(look.as_ptr()), std::mem::transmute::<*mut c_void, Request>(request.as_ptr())) })
+}
+
+/// Whether the person lets this app hear the others. macOS gives silence, and no error, as long as they do not.
+pub fn leave() -> Leave {
+    let Some((look, _)) = asker() else { return Leave::Unknown };
+    // SAFETY: it reads the name, and there are no options.
+    match unsafe { look(&NSString::from_str(HEARING), null()) } { 0 => Leave::Given, 1 => Leave::Refused, _ => Leave::Open }
+}
+
+/// Has macOS ask the person whether this app may hear the others, and waits for the answer, so never on the thread of the window. Says whether they do.
+pub fn ask_others() -> bool {
+    let Some((_, request)) = asker() else { return false };
+    // macOS asks once and then keeps to the answer, also to one for an earlier build, which is another app to it. So the old answer goes first.
+    if leave() != Leave::Open && let Some(name) = NSBundle::mainBundle().bundleIdentifier() {
+        _ = Command::new("/usr/bin/tccutil").args(["reset", "AudioCapture", &name.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    let (tell, told) = channel();
+    let then = RcBlock::new(move |yes: Bool| _ = tell.send(yes.as_bool()));
+    // SAFETY: it copies the block and calls it once with a BOOL, on a thread of its own.
+    unsafe { request(&NSString::from_str(HEARING), null(), &then) };
+    let is_given = told.recv_timeout(ANSWERS).unwrap_or(false);
+    if is_given {
+        ALLOWED.fetch_add(1, Ordering::Relaxed);
+    }
+    is_given
+}
+
+/// How many times the person has allowed it since the app started. A tap from before that stays deaf.
+static ALLOWED: AtomicU32 = AtomicU32::new(0);
+
 /// Samples on their way from the thread of Core Audio to the one that records. Neither ever waits for the other. When it is full, what is new is lost.
 struct Ring {
     all: Box<[AtomicU32]>,
@@ -284,6 +343,8 @@ pub struct Source {
     device: Id,
     /// The tap and the device that was made for it.
     made: Option<(Id, Id, Unmake)>,
+    /// How many times the others were allowed when it was opened.
+    allowed: u32,
 }
 
 // SAFETY: Core Audio takes its calls from any thread. `about` belongs to the source alone, and `heard` reaches only what is made for several threads.
@@ -304,12 +365,13 @@ impl Source {
     pub fn microphone() -> Result<Self, String> {
         let device = value::<Id>(SYSTEM, DEFAULT_INPUT, GLOBAL).filter(|id| *id != 0).ok_or("This Mac has no microphone.")?;
         let format = value::<Format>(device, STREAM_FORMAT, INPUT).ok_or("The microphone does not say how it sounds.")?;
-        Ok(Self { ear: Some(Ear::open(device, format, false)?), device, made: None })
+        Ok(Self { ear: Some(Ear::open(device, format, false)?), device, made: None, allowed: 0 })
     }
 
     /// What all other apps play.
     pub fn others() -> Result<Self, String> {
         const OLD: &str = "Recording the others needs macOS 14.2 or newer.";
+        let allowed = ALLOWED.load(Ordering::Relaxed);
         let output = value::<Id>(SYSTEM, DEFAULT_OUTPUT, GLOBAL).filter(|id| *id != 0).ok_or("This Mac has nothing to play sound with.")?;
         let own = text(output, UID).ok_or("The speakers have no name.")?;
         let (Some(make), Some(unmake), Some(about)) = (find(c"AudioHardwareCreateProcessTap"), find(c"AudioHardwareDestroyProcessTap"), AnyClass::get(c"CATapDescription")) else { return Err(OLD.into()) };
@@ -334,7 +396,7 @@ impl Source {
         if status != 0 || tap == 0 {
             return Err(format!("macOS does not let Mailwoot hear the call ({status})."));
         }
-        let mut this = Self { ear: None, device: output, made: Some((tap, 0, unmake)) };
+        let mut this = Self { ear: None, device: output, made: Some((tap, 0, unmake)), allowed };
         let format = value::<Format>(tap, TAP_FORMAT, GLOBAL).ok_or("The call does not say how it sounds.")?;
         let (yes, no) = (number(true), number(false));
         // It runs at once, with silence until somebody speaks. With `tapautostart` it would wait for the first sound.
@@ -367,8 +429,11 @@ impl Source {
         }
     }
 
-    /// The person has put on headphones, or taken them off, so macOS uses another device. Or a headset has gone over to calls, and gives fewer samples from now on.
+    /// The person has put on headphones, or taken them off, so macOS uses another device. Or a headset has gone over to calls, and gives fewer samples from now on. Or they have only just allowed it.
     pub fn is_old(&self) -> bool {
+        if self.made.is_some() && self.allowed != ALLOWED.load(Ordering::Relaxed) {
+            return true;
+        }
         let now = value::<Id>(SYSTEM, if self.made.is_some() { DEFAULT_OUTPUT } else { DEFAULT_INPUT }, GLOBAL);
         let is_other = |ear: &Ear| rate_of(ear.device).is_some_and(|rate| (rate - ear.rate).abs() > 1.0);
         now.is_some_and(|now| now != 0 && now != self.device) || self.ear.as_ref().is_some_and(is_other)

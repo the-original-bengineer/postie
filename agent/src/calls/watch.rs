@@ -3,9 +3,15 @@ use agenda::{Answer, Event};
 
 /// An app is in a call when it has the microphone for so long. A page that only tries it has it for a moment.
 const SETTLES: u32 = 3;
-/// Without the microphone and without sound the call is over after so many seconds. Some apps let go of the microphone while the person is muted, so with sound it takes longer.
+/// Without the microphone and without sound the call is over after so many seconds.
 const GONE: u32 = 8;
+/// Some apps let go of the microphone while the person is muted, so with sound it takes longer. A browser may play something else after the call. An app for calls plays little but calls.
 const MUTED: u32 = 5 * 60;
+const LISTENS: u32 = 30 * 60;
+/// Google Meet keeps the microphone while the person is muted. Without it they have left, or change over to another headset.
+const AWAY: u32 = 60;
+/// The person has said whether the meeting that they go to is to be recorded. That holds for so long, because some wait to be let in.
+pub const WAITS: u32 = 15 * 60;
 /// Somebody who comes this early or late is still in that meeting.
 const EARLY: u32 = 15 * 60;
 const LATE: u32 = 15 * 60;
@@ -49,6 +55,19 @@ pub struct Used {
     pub plays: bool,
 }
 
+/// What is known about the page of the call, where it is one in a browser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Room {
+    #[default]
+    Unseen,
+    /// The call is on Google Meet, and nobody can see the page now.
+    Meet,
+    /// The page shows that the person is in the call.
+    In,
+    /// The page shows that they have left it.
+    Left,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Do {
     Nothing,
@@ -67,6 +86,8 @@ pub struct Watch {
     asks: bool,
     /// The app of the call that is recorded, or nothing where the person began it by hand, and when it was last seen to hear and to play.
     records: Option<(Option<&'static str>, u32, u32)>,
+    /// Whether the call that the person goes to now is to be recorded, and when they said so.
+    meant: Option<(bool, u32)>,
 }
 
 impl Watch {
@@ -76,8 +97,17 @@ impl Watch {
         if let Some(call) = &mut self.call {
             call.2 = true;
         }
-        self.asks = false;
+        (self.asks, self.meant) = (false, None);
         self.records = Some((app, now, now));
+    }
+
+    /// The person goes to a meeting and has said whether it is to be recorded, so nobody asks them once more.
+    pub fn means(&mut self, now: u32, records: bool) {
+        (self.asks, self.meant) = (false, Some((records, now)));
+        // The browser may still have the microphone from the call before, and this is another one.
+        if self.records.is_none() && let Some(call) = &mut self.call {
+            (call.1, call.2) = (now, false);
+        }
     }
 
     /// It has ended, by itself or by hand. The same call does not begin again by itself.
@@ -95,7 +125,7 @@ impl Watch {
     }
 
     /// Looked at every second or two.
-    pub fn look(&mut self, now: u32, used: &[Used], starts: Starts, is_meeting: bool) -> Do {
+    pub fn look(&mut self, now: u32, used: &[Used], starts: Starts, is_meeting: bool, room: Room) -> Do {
         let hears = |app: &str| used.iter().any(|one| one.app == app && one.hears);
         // Whoever had it first keeps it.
         match self.call {
@@ -114,12 +144,31 @@ impl Watch {
             } else if used.iter().any(|one| one.app == app && one.plays) {
                 *seen = now;
             }
-            return if now.saturating_sub(*seen) >= GONE || now.saturating_sub(*heard) >= MUTED { Do::End } else { Do::Nothing };
+            let is_browser = APPS.iter().any(|one| one.1 == app && one.2);
+            let patience = match room {
+                // Whoever has the microphone now has it for something else, and that can be the next call.
+                Room::Left if is_browser => {
+                    self.call = None;
+                    return Do::End;
+                }
+                Room::In if is_browser => return Do::Nothing,
+                Room::Meet if is_browser => AWAY,
+                _ if is_browser => MUTED,
+                _ => LISTENS,
+            };
+            return if now.saturating_sub(*seen) >= GONE || now.saturating_sub(*heard) >= patience { Do::End } else { Do::Nothing };
         }
         let Some((app, since, done)) = &mut self.call else {
             return if std::mem::take(&mut self.asks) { Do::Drop } else { Do::Nothing };
         };
-        if *done || now.saturating_sub(*since) < SETTLES || starts == Starts::Never {
+        if *done || now.saturating_sub(*since) < SETTLES {
+            return Do::Nothing;
+        }
+        if let Some((records, _)) = self.meant.take().filter(|meant| now.saturating_sub(meant.1) < WAITS) {
+            *done = true;
+            return if records { Do::Begin(app) } else { Do::Nothing };
+        }
+        if starts == Starts::Never {
             return Do::Nothing;
         }
         *done = true;
@@ -129,6 +178,11 @@ impl Watch {
         self.asks = true;
         Do::Ask(app)
     }
+}
+
+/// Whether this meeting goes on or begins soon, so that whoever joins it now is there for it.
+pub fn is_near(event: &Event, now: u32) -> bool {
+    !event.whole_day && !event.is_veiled && event.start <= now.saturating_add(EARLY) && event.end > now
 }
 
 /// The meeting of the calendar that somebody is in who has a call now. One that goes on comes before one that begins soon or is just over, and one with a call before one without.
@@ -147,7 +201,12 @@ mod tests {
 
     /// What it does in each of these seconds, without those in which it does nothing.
     fn run(watch: &mut Watch, from: u32, seconds: u32, used: &[Used], starts: Starts, is_meeting: bool) -> Vec<(u32, Do)> {
-        (from..from + seconds).map(|now| (now, watch.look(now, used, starts, is_meeting))).filter(|one| one.1 != Do::Nothing).collect()
+        (from..from + seconds).map(|now| (now, watch.look(now, used, starts, is_meeting, Room::Unseen))).filter(|one| one.1 != Do::Nothing).collect()
+    }
+
+    /// The second in which a recording ends that began in this one, with what the page of the call shows.
+    fn end(watch: &mut Watch, from: u32, used: &[Used], room: Room) -> Option<u32> {
+        (from..from + 3_600).find(|now| watch.look(*now, used, Starts::Alone, true, room) == Do::End).map(|now| now - from)
     }
 
     #[test]
@@ -193,6 +252,58 @@ mod tests {
     }
 
     #[test]
+    fn a_film_in_the_next_tab_does_not_keep_a_call_going() {
+        let begun = |app: &'static str| {
+            let mut watch = Watch::default();
+            run(&mut watch, 0, 4, &[Used { app, ..MEET }], Starts::Alone, true);
+            watch.began(4);
+            watch
+        };
+        let film = Used { hears: false, ..MEET };
+        // The page says that the person has left, whoever else has the microphone.
+        assert_eq!((end(&mut begun("Chrome"), 5, &[film], Room::Left), end(&mut begun("Chrome"), 5, &[MEET], Room::Left)), (Some(0), Some(0)));
+        // It says that they are still there, muted and with nobody who speaks.
+        assert_eq!((end(&mut begun("Chrome"), 5, &[film], Room::In), end(&mut begun("Chrome"), 5, &[], Room::In)), (None, None));
+        assert_eq!((end(&mut begun("Chrome"), 5, &[film], Room::Meet), end(&mut begun("Chrome"), 5, &[MEET], Room::Meet)), (Some(AWAY - 1), None));
+        // An app for calls plays nothing else, so whoever only listens is still there.
+        assert_eq!(end(&mut begun("Zoom"), 5, &[Used { app: "Zoom", ..film }], Room::Left), Some(LISTENS - 1));
+    }
+
+    #[test]
+    fn the_next_call_in_the_same_browser_is_another_one() {
+        let mut watch = Watch::default();
+        run(&mut watch, 0, 4, &[MEET], Starts::Alone, true);
+        watch.began(4);
+        assert_eq!(watch.look(100, &[MEET], Starts::Alone, true, Room::Left), Do::End);
+        watch.ended();
+        assert_eq!(run(&mut watch, 101, 9, &[MEET], Starts::Alone, true), [(104, Do::Begin("Chrome"))]);
+    }
+
+    #[test]
+    fn whoever_has_said_so_is_not_asked_again() {
+        for starts in [Starts::Alone, Starts::Asks, Starts::Never] {
+            let mut watch = Watch::default();
+            watch.means(0, true);
+            assert_eq!(run(&mut watch, 60, 9, &[MEET], starts, false), [(63, Do::Begin("Chrome"))], "{starts:?}");
+            let mut watch = Watch::default();
+            watch.means(0, false);
+            assert!(run(&mut watch, 60, 60, &[MEET], starts, true).is_empty(), "{starts:?}");
+            // That was for this one call.
+            assert!(run(&mut watch, 120, 5, &[], starts, true).is_empty());
+            assert_eq!(run(&mut watch, 130, 9, &[MEET], starts, true).len(), usize::from(starts != Starts::Never), "{starts:?}");
+        }
+        // The person did not go in the end.
+        let mut watch = Watch::default();
+        watch.means(0, true);
+        assert_eq!(run(&mut watch, WAITS, 9, &[MEET], Starts::Asks, true), [(WAITS + 3, Do::Ask("Chrome"))]);
+        // It asked about the call already when the person said it on the card of the meeting.
+        let mut watch = Watch::default();
+        assert_eq!(run(&mut watch, 0, 9, &[MEET], Starts::Asks, true), [(3, Do::Ask("Chrome"))]);
+        watch.means(9, true);
+        assert_eq!(run(&mut watch, 10, 9, &[MEET], Starts::Asks, true), [(12, Do::Begin("Chrome"))]);
+    }
+
+    #[test]
     fn knows_apps_and_meetings() {
         assert_eq!((app("com.google.Chrome.helper"), app("com.google.chrome"), app("us.zoom.xos"), app("com.apple.VoiceMemos"), app("")), (Some(("Chrome", true)), Some(("Chrome", true)), Some(("Zoom", false)), None, None));
         let event = |id: &str, start: u32, end: u32, call: &str| Event { id: id.into(), start, end, call: call.into(), ..Event::default() };
@@ -200,6 +311,8 @@ mod tests {
             Event { whole_day: true, ..event("day", 0, 90_000, "https://x") }, event("alone", 10_000, 20_000, ""), event("before", 7_000, 10_000, "https://x"), event("now", 10_000, 12_000, "https://x"), event("next", 12_000, 13_000, "https://x"),
             Event { said: Answer::No, ..event("no", 10_000, 12_000, "https://x") },
         ];
+        let near = |now: u32| all.iter().filter(|event| is_near(event, now)).map(|event| &*event.id).collect::<Vec<_>>();
+        assert_eq!((near(6_099), near(9_100), near(12_500)), (vec![], vec!["alone", "before", "now", "no"], vec!["alone", "next"]));
         // Whoever joins in the last minutes of one meeting is early for the next.
         let id = |now: u32| meeting(&all, now).map(|event| event.id.clone());
         assert_eq!((id(10_100), id(9_800), id(11_800), id(13_500), id(20_000), id(6_300)), (Some("now".into()), Some("now".into()), Some("next".into()), Some("next".into()), None, Some("before".into())));
