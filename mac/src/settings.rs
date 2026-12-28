@@ -233,7 +233,7 @@ pub struct Settings {
     pub asked_sound: String,
     /// The panel for notes comes with the bar of a call.
     pub call_notes: bool,
-    /// Whether the names of those who speak are read from the page of Google Meet.
+    /// Whether the names of those who speak are read from the page of Google Meet or the window of Teams.
     pub reads_meet: bool,
 
     /// `light`, `dark` or `auto`.

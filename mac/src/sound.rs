@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
+use agent::calls::teams;
 use agent::calls::watch::{self, Used};
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{class, msg_send, sel};
+use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSString};
 
 type Id = u32;
@@ -68,6 +70,13 @@ unsafe extern "C" {
     fn AudioDeviceStop(device: Id, id: *mut c_void) -> Status;
     fn AudioHardwareCreateAggregateDevice(about: &NSDictionary<NSString, AnyObject>, device: *mut Id) -> Status;
     fn AudioHardwareDestroyAggregateDevice(device: Id) -> Status;
+}
+
+type Awake = NSDictionary<NSNumber, NSArray<NSDictionary<NSString, AnyObject>>>;
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOPMCopyAssertionsByProcess(all: *mut *mut Awake) -> Status;
 }
 
 #[link(name = "AVFoundation", kind = "framework")]
@@ -151,7 +160,36 @@ pub fn used() -> Vec<Used> {
             None => all.push(Used { app, hears, plays }),
         }
     }
+    if all.iter().any(|one| one.app == teams::APP) {
+        teams::settle(&mut all, is_in_teams());
+    }
     all
+}
+
+/// Whether Teams is in a call. It keeps the Mac awake for as long as one goes on and says what for, and anybody may ask macOS about that. Nothing where macOS gives no answer.
+pub fn is_in_teams() -> Option<bool> {
+    // This is asked for as long as Teams is open, on a thread that never ends.
+    autoreleasepool(|_| in_teams())
+}
+
+fn in_teams() -> Option<bool> {
+    let mut out = null_mut();
+    // SAFETY: whoever copies the list owns it. It is a CFDictionary, which is an NSDictionary, from numbers of processes to a list of dictionaries for each.
+    let all = unsafe {
+        let status = IOPMCopyAssertionsByProcess(&raw mut out);
+        Retained::from_raw(out).filter(|_| status == 0)
+    }?;
+    let (pids, lists) = all.to_vecs();
+    Some(pids.iter().zip(lists).any(|(pid, list)| {
+        let names: Vec<String> = list.to_vec().iter().filter_map(|one| one.objectForKey(&NSString::from_str("AssertName"))?.downcast::<NSString>().ok().map(|name| name.to_string())).collect();
+        if names.is_empty() {
+            return false;
+        }
+        // SAFETY: the method takes a pid_t from any thread, and gives nothing where the process is no app.
+        let app: Option<Retained<NSRunningApplication>> = unsafe { msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid.intValue()] };
+        let id = app.and_then(|app| app.bundleIdentifier()).map(|id| id.to_string()).unwrap_or_default();
+        names.iter().any(|name| teams::is_call(&id, name))
+    }))
 }
 
 /// Whether the person lets this app use the microphone, or `None` while they have not said.

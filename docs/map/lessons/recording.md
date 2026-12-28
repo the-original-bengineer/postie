@@ -12,7 +12,7 @@ test: silence_after_the_last_app_is_still_a_tick
 
 # Keep the recording clock running during silence
 
-Reviewed: b52871801cc3ec72
+Reviewed: 2318d6d9a89c9cf5
 Sources: `agent/src/calls/watch.rs`, `mac/src/recorder.rs`, `mac/src/quiet.rs`
 
 ## Mistake

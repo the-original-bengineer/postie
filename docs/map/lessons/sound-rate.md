@@ -12,7 +12,7 @@ test: hears_that_a_headset_gives_fewer_samples
 
 # Take the rate of a call's sound from the running device
 
-Reviewed: e26b0bea1f45c108
+Reviewed: 0ad712042f1e21b3
 Sources: `agent/src/calls/hear.rs`, `mac/src/sound.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ A tap tells its format before anything runs. A Bluetooth headset lowers its rate
 
 ## Correction
 
-[The source](../../../mac/src/sound.rs#L322) reads the rate of the device after it has started, and counts as old when that changes. [Pace](../../../agent/src/calls/hear.rs#L67) counts the samples that really come and corrects the rate when two spans in a row agree on another one. Silence is no error either: a tap without permission gives zeros, so it is made anew after a while.
+[The source](../../../mac/src/sound.rs#L360) reads the rate of the device after it has started, and counts as old when that changes. [Pace](../../../agent/src/calls/hear.rs#L67) counts the samples that really come and corrects the rate when two spans in a row agree on another one. Silence is no error either: a tap without permission gives zeros, so it is made anew after a while.
 
 ## Verification
 

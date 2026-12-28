@@ -572,7 +572,7 @@ fn keep(call: &Call) -> std::io::Result<()> {
     }).map(|_| ())
 }
 
-/// How the page of Meet was made during a call, without what stood on it.
+/// How the page of Meet or the window of Teams was made during a call, without what stood on it.
 pub fn meet_log(dir: &Path, id: u32) -> PathBuf {
     calls::folder(dir, id).join("meet.txt")
 }

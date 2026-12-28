@@ -19,6 +19,7 @@ pub mod hear;
 pub mod names;
 pub mod promised;
 pub mod recap;
+pub mod teams;
 pub mod watch;
 
 /// The sound goes after so many seconds, unless the person keeps it. The words stay.
@@ -154,7 +155,7 @@ pub struct Call {
     pub lines: Vec<Line>,
     /// Who a voice belongs to, when the person or the calendar says so.
     pub names: BTreeMap<u16, String>,
-    /// Who spoke when and who was there, as Google Meet has shown it.
+    /// Who spoke when and who was there, as Google Meet or Teams has shown it.
     pub turns: Vec<names::Turn>,
     pub people: Vec<String>,
     /// What the person wrote during the call and after it.
