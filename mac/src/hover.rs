@@ -291,6 +291,7 @@ fn wave(pen: &Pen, area: CGRect, rests: bool) {
 
 /// Another moment has passed.
 pub fn tick() {
+    tray::renew();
     let mut warns = false;
     STATE.with_borrow(|state| if let Some(notes) = &state.notes {
         let is_empty = notes.text.string().length() == 0;

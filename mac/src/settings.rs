@@ -177,8 +177,10 @@ pub struct Settings {
     /// What macOS was told last, so that the start need not ask it. A window that nobody wants does not flash up then.
     pub opens_at_login: bool,
     pub menu_bar_icon: bool,
-    /// The number of unread mails stands beside that icon.
-    pub menu_bar_count: bool,
+    /// What stands beside that icon, as `agent::menu::Beside` calls it.
+    pub menu_bar_beside: String,
+    /// The key that begins and ends a recording works while another app is in front.
+    pub record_key: bool,
     /// macOS keeps the notifications of this app back, because the person said so.
     pub knows_silence: bool,
     /// The person wants no notifications, so Mailwoot does not offer them again.
@@ -331,7 +333,8 @@ impl Default for Settings {
             count_badge: "unread".into(),
             opens_at_login: false,
             menu_bar_icon: true,
-            menu_bar_count: false,
+            menu_bar_beside: "minutes".into(),
+            record_key: true,
             knows_silence: false,
             keeps_silent: false,
             auto_update: true,

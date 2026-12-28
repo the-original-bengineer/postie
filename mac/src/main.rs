@@ -33,6 +33,7 @@ mod forms;
 mod glass;
 mod header;
 mod holds;
+mod hotkey;
 mod hover;
 mod icons;
 mod import;
@@ -1223,6 +1224,7 @@ define_class!(
             // Without a window nobody looks, and Gmail is asked less often.
             front();
             update::watch();
+            hotkey::settle();
             with_window(|_| update::opening());
             measure::log("ready");
             measure::start(mtm);
@@ -1448,7 +1450,7 @@ define_class!(
         /// Records what is said now, or ends that.
         #[unsafe(method(recordCall:))]
         fn record_call(&self, _sender: Option<&objc2::runtime::AnyObject>) {
-            if recorder::is_on() { recorder::end() } else { recorder::begin() }
+            tray::turn();
         }
 
         #[unsafe(method(restCall:))]
@@ -2117,7 +2119,7 @@ pub fn menu() {
             Do("Start Dictation\u{2026}", sel!(startDictation:), "", none), Do("Emoji & Symbols", sel!(orderFrontCharacterPalette:), " ", more(Held::Control)),
         ]),
         ("View", vec![
-            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Do("Your Week", sel!(showWeek:), "", none), Do("Record a Call", sel!(recordCall:), "", none), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Calls", What::Go(Folder::Calls)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
+            Key("Newer Conversation", What::Step(-1)), Key("Older Conversation", What::Step(1)), Line, Key("Your Brief", What::Brief), Do("Your Week", sel!(showWeek:), "", none), Do("Record a Call", sel!(recordCall:), "r", more(Held::Control | Held::Option)), Key("Ask Claude", What::Claude), Key("My Day", What::Day), Line, Key("New Event", What::Event), Key("Invite to a Meeting", What::Invite), Line, Key("Go to All Inboxes", What::Go(Folder::Inbox)), Key("Go to Needs You", What::Go(Folder::Needs)), Key("Clear Out Needs You", What::Clear), Key("Go to Follow Up", What::Go(Folder::Waits)), Key("Go to Clients", What::Go(Folder::Clients)), Key("Go to Calls", What::Go(Folder::Calls)), Key("Go to Files", What::Go(Folder::Files)), Key("Go to Calendar", What::Go(Folder::Calendar)), Key("Go to Unread", What::Go(Folder::Unread)),
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
