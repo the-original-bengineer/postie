@@ -667,15 +667,25 @@ pub fn takes(what: What) -> bool {
 
 /// The first name of the person, as they sign their mail.
 pub fn own_name() -> String {
+    day::first(&whole_name()).to_string()
+}
+
+/// What the person can be called on a page: as they write their mail, and as this Mac knows them.
+pub fn own_names() -> Vec<String> {
+    vec![whole_name(), full_name()]
+}
+
+fn full_name() -> String {
+    // SAFETY: the function gives a string that belongs to nobody, and it is not kept.
+    let full: Retained<NSString> = unsafe { unsafe extern "C" { fn NSFullUserName() -> *mut NSString; } Retained::retain(NSFullUserName()) }.unwrap_or_default();
+    full.to_string()
+}
+
+fn whole_name() -> String {
     let mut address = String::new();
     with_mails(|mails| address = mails.accounts.borrow().first().map(|own| own.address.clone()).unwrap_or_default());
     let name = settings::with(|settings| settings.sender(&address));
-    let name = if name.is_empty() {
-        // SAFETY: the function gives a string that belongs to nobody, and it is not kept.
-        let full: Retained<NSString> = unsafe { unsafe extern "C" { fn NSFullUserName() -> *mut NSString; } Retained::retain(NSFullUserName()) }.unwrap_or_default();
-        full.to_string()
-    } else { name };
-    day::first(&name).to_string()
+    if name.is_empty() { full_name() } else { name }
 }
 
 /// "Good evening, Ana".

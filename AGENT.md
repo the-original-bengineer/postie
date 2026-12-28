@@ -106,7 +106,7 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 **When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what was decided, who does what until when, and what else is worth knowing. That is whichever of the two your panel uses, and only if you have turned agents on. Without it you still have the transcript.
 
-**Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart, and you choose once from the guest list whose each one is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
+**Who said what.** Your microphone is you, and that is certain. If one guest is in the meeting, the other voice gets their name. With more guests the voices are told apart. In a Google Meet call in Chrome or a browser like it, Postie sees whose tile is marked as speaking and names the voices by that. Where that gives no clear answer you choose once whose a voice is, on the page of the call. Telling voices apart can go wrong when people talk over each other.
 
 **Where it is.** A call belongs to its meeting, to the client and to the newest mail with its guests. It stands under the subject of that conversation, as a small wave in the list and on the page of the [client](#clients). You can change the client and the mail on the page of the call.
 
@@ -114,6 +114,7 @@ The list beside it has all of your mail with them, and `with:chenandmoss.example
 
 - The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
 - The sound never leaves your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) and your notes go to Anthropic or OpenAI. That helper sees this one call, and no mail and no calendar.
+- For the names from Google Meet turn Postie on in System Settings, Privacy & Security, **Accessibility**; **Settings, General, Calls** has a button that leads there. While a call is recorded Postie reads the page of that call and no other one, and only as long as its tab is in front in its window. Beside the call it keeps `meet.txt`, which says how the page was made, with every word on it blanked out. That helps to repair this when Google changes the page. The same place has the switch to turn it off.
 - The first call fetches the speech model, about 630 MB, from huggingface.co. Until it is there the call is recorded, and the words follow.
 - macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, allow it in System Settings, Privacy & Security, **Screen & System Audio Recording**. After a new build or an update macOS may ask again. An update waits until a call is recorded and written up.
 
@@ -250,7 +251,7 @@ You need a Mac with Apple silicon, macOS 14 or newer, [Rust](https://rustup.rs) 
 
    The part that turns [calls](#calls) into words is built with Swift 6 from Apple's command line tools, and fetches a package from GitHub for it. If that does not work, the script says so, and calls are only recorded as sound.
 
-   macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain, the calendars, the microphone and the sound of other apps.
+   macOS knows a home-built app by its exact build, so after a new one it may ask again about the Keychain, the calendars, the microphone, the sound of other apps and Accessibility. A certificate of your own ends that: in Keychain Access choose Certificate Assistant, **Create a Certificate**, name it `Postie Local`, and take *Self Signed Root* and *Code Signing*. Then install once with `MAC_SIGNER="Postie Local" tools/mac/local.sh`, and updates carry the same signature.
 
 2. For Gmail, make your own key at Google, because the original's key is not in the code. In the [Google Cloud console](https://console.cloud.google.com), make a project, turn on the **Gmail API** and the **Google Calendar API**, and the **People API** if you want to pick from everyone at your company. Then make an OAuth client of the type **Desktop app** under Google Auth platform, Clients. Press **Download JSON** when it is made, and put the file at
 

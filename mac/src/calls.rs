@@ -24,7 +24,7 @@ use crate::draw::{Pen, rect, themed};
 use crate::forms::{Form, Page};
 use crate::mails::Place;
 use crate::stead::{self, What};
-use crate::{composer, files, panes, planner, prefs, reader, recorder, settings, toast, with_mails, with_window};
+use crate::{composer, files, meet, panes, planner, prefs, reader, recorder, settings, toast, with_mails, with_window};
 
 const SIDE: f64 = 28.0;
 const WIDEST: f64 = 720.0;
@@ -721,7 +721,11 @@ fn said(form: &Form, call: &Call, doing: Option<&str>, x: f64, y: f64, room: f64
 /// Asks whose voice it is, with what they said, once for each that has no name yet.
 fn strangers(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
     let (id, mut y) = (call.id, y);
-    let free: Vec<String> = call.guests.iter().map(|(name, address)| if name.trim().is_empty() { address.clone() } else { name.trim().to_string() }).filter(|name| !call.names.values().any(|one| one == name)).collect();
+    let mut free: Vec<String> = call.guests.iter().map(|(name, address)| if name.trim().is_empty() { address.clone() } else { name.trim().to_string() }).collect();
+    // Meet has seen who came.
+    let came: Vec<String> = call.people.iter().filter(|name| !free.iter().any(|guest| guest.to_lowercase().contains(&name.to_lowercase()))).cloned().collect();
+    free.extend(came);
+    free.retain(|name| !call.names.values().any(|one| one == name));
     for voice in call.strangers().into_iter().take(VOICES) {
         let Some(sample) = call.sample(voice) else { continue };
         form.page.part(&format!("voice {voice}"));
@@ -762,6 +766,20 @@ fn strangers(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
         }));
         button(form, left + 230.0, y + high - 37.0, |i| &i.check, "OK", renew);
         y += high + 12.0;
+    }
+    if call.strangers().is_empty() || !settings::with(|settings| settings.reads_meet) {
+        return y;
+    }
+    form.page.part("names");
+    if !meet::is_allowed() {
+        link(form, x - 8.0, y, "Read Names from Google Meet Next Time\u{2026}", meet::ask);
+        return y + 40.0;
+    }
+    // For whoever repairs this. It has no names and nothing of what was said.
+    let log = recorder::meet_log(&dir(), id);
+    if call.turns.is_empty() && log.is_file() {
+        link(form, x - 8.0, y, "Meet Has Shown No Names. Show What Was Seen", move || _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(&log).spawn());
+        y += 40.0;
     }
     y
 }

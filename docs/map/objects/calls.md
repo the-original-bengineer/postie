@@ -10,8 +10,8 @@ entity: agent/src/calls/mod.rs
 
 # Recorded calls
 
-Reviewed: 9635d6644f8e632d
-Sources: `agent/src/calls/mod.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `mac/src/recorder.rs`, `mac/listen/Sources/listen/main.swift`
+Reviewed: b0ac886e59f3f31d
+Sources: `agent/src/calls/mod.rs`, `agent/src/calls/hear.rs`, `agent/src/calls/watch.rs`, `agent/src/calls/names.rs`, `mac/src/recorder.rs`, `mac/src/meet.rs`, `mac/listen/Sources/listen/main.swift`
 
 A `Call` is one recording with its lines, notes, summary and links. It lives in `calls/<id>/call.json` in the folder with the mail, beside its sound.
 
@@ -21,7 +21,7 @@ The app can end in the middle of a call, so the sound is written as it comes and
 
 ## Shape
 
-[Call](../../../agent/src/calls/mod.rs#L95) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L450). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L205) starts the recording, and [listen](../../../mac/src/recorder.rs#L742) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L494) has the assistant write the summary, one call after the other.
+[Call](../../../agent/src/calls/mod.rs#L96) is the record, and every change goes through [change](../../../agent/src/calls/mod.rs#L451). [Watch](../../../agent/src/calls/watch.rs#L98) decides from the use of the microphone when a call begins and ends. [begin](../../../mac/src/recorder.rs#L222) starts the recording, and [listen](../../../mac/src/recorder.rs#L778) sends pieces of speech to the helper. [sum](../../../mac/src/recorder.rs#L530) has the assistant write the summary, one call after the other. [Eyes](../../../mac/src/meet.rs#L77) read the page of Google Meet through Accessibility, and [settle](../../../agent/src/calls/names.rs#L275) names the voices from it. The class names of that page are Google's and can change on any day, so a name needs seconds of proof, and `meet.txt` beside the call shows how the page was made.
 
 ## Connected to
 
@@ -35,12 +35,12 @@ The app can end in the middle of a call, so the sound is written as it comes and
 
 ## Surfaces
 
-The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L337) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
+The person reads and edits a call on [its page](../../../mac/src/calls.rs). While it is recorded, [keep](../../../mac/src/recorder.rs#L364) writes only what the recording knows, so an edit on the page stays. The assistant reads one call and writes its summary, and it never gets the sound.
 
 ## See
 
-[What the assistant gets](../../../agent/src/calls/mod.rs#L279) and [what it may write](../../../agent/src/calls/mod.rs#L298). [Old sound is cleared](../../../agent/src/calls/mod.rs#L473) after 30 days.
+[What the assistant gets](../../../agent/src/calls/mod.rs#L280) and [what it may write](../../../agent/src/calls/mod.rs#L299). [Old sound is cleared](../../../agent/src/calls/mod.rs#L474) after 30 days.
 
 ## Verification
 
-Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L645). Capture, permissions, the helper and the windows need a Mac and a real call. `--sample` data does not record.
+Run `cargo test --locked -p agent`, which has [the summary of one call](../../../agent/tests/whole.rs#L645). Capture, permissions, the helper, the page of Meet and the windows need a Mac and a real call. `--sample` data does not record.

@@ -221,6 +221,8 @@ pub struct Settings {
     pub keeps_sound: bool,
     /// The panel for notes comes with the bar of a call.
     pub call_notes: bool,
+    /// Whether the names of those who speak are read from the page of Google Meet.
+    pub reads_meet: bool,
 
     /// `light`, `dark` or `auto`.
     pub theme: String,
@@ -339,6 +341,7 @@ impl Default for Settings {
             records_calls: "alone".into(),
             keeps_sound: true,
             call_notes: true,
+            reads_meet: true,
             theme: "light".into(),
             icon: "auto".into(),
             adaptive_color: true,
