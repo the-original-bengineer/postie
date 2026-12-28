@@ -49,7 +49,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/lessons/sound-rate.md](../../../docs/map/lessons/sound-rate.md) `9b1638deb6ce`
 - [docs/map/objects/CONTEXT.md](../../../docs/map/objects/CONTEXT.md) `cdac2a860715`
 - [docs/map/objects/assistant.md](../../../docs/map/objects/assistant.md) `87ac2ec010b6`
-- [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `504692fad5da`
+- [docs/map/objects/calendar.md](../../../docs/map/objects/calendar.md) `06f8394083f1`
 - [docs/map/objects/calls.md](../../../docs/map/objects/calls.md) `2e43173cc468`
 - [docs/map/objects/fixtures.md](../../../docs/map/objects/fixtures.md) `2674e60572f8`
 - [docs/map/objects/fork.md](../../../docs/map/objects/fork.md) `f0f402a4ab41`
@@ -57,7 +57,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/objects/window.md](../../../docs/map/objects/window.md) `fc6b4498d92b`
 - [docs/map/processes/CONTEXT.md](../../../docs/map/processes/CONTEXT.md) `46c1a7e5f600`
 - [docs/map/processes/assistant-call.md](../../../docs/map/processes/assistant-call.md) `24dddae45a2b`
-- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `526f871f51e9`
+- [docs/map/processes/invitation.md](../../../docs/map/processes/invitation.md) `4477d5ac3ea3`
 - [docs/map/processes/mail-sync.md](../../../docs/map/processes/mail-sync.md) `4b0653c3e4be`
 
 ## Project
