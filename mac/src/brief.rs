@@ -35,11 +35,11 @@ use crate::composer::{self, Start};
 use crate::draw::{Font, Pen, rect, rgb, rgba, themed};
 use crate::forms::{Form, Page};
 use crate::keys::What;
-use crate::mails::{Last, Place, START, Told};
+use crate::mails::{Last, Place, START, Told, Worked};
 use crate::marks::{self, About, Is};
 use crate::sky::{Heaven, SUN, Shape, changed, colour, glint, radial};
 use crate::touch::{come, fade, is_still, slide};
-use crate::{Window, air, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
+use crate::{Window, air, calls, claude, client, glass, meeting, missed, planner, settings, toast, weather, week, with_mails, with_window};
 
 /// Around the words on the sky, and around the sheet of glass.
 const LEFT: f64 = 40.0;
@@ -198,13 +198,15 @@ pub struct State {
     owes: RefCell<Option<Told>>,
     /// What the person has promised and not kept, and what they got done today.
     promises: RefCell<Vec<Promise>>,
+    /// What they have ticked off in the last days, and when.
+    kept: RefCell<Vec<(u32, String)>>,
     done: RefCell<Done>,
     /// The newest mail with the people of a meeting, by the key of the meeting.
     last: RefCell<HashMap<String, Option<Last>>>,
     /// The draft that is unfolded, by the mail that it answers.
     unfolded: Cell<Option<u32>>,
     /// What was ticked off just now and still stands there with its tick, and since when.
-    ticked: RefCell<Vec<((u32, usize), Instant)>>,
+    ticked: RefCell<Vec<(Key, Instant)>>,
     glints: Cell<bool>,
     /// The person wants to see their week, also when it is not over yet. How it went, and how soon they answered in it and in the one before.
     weekly: Cell<bool>,
@@ -576,9 +578,12 @@ pub fn dress() {
 const TICK: f64 = 0.24;
 const STAYS: u64 = 430;
 
+/// Which promise it is: the mail or the call that it is in, and which one there.
+type Key = (promises::Place, usize);
+
 /// The person has done what they promised.
 fn keep(one: &Promise) {
-    let key = (one.mail, one.n);
+    let key = (one.place, one.n);
     let mut is_ticked = false;
     with_board(|board| is_ticked = board.ivars().ticked.borrow().iter().any(|one| one.0 == key));
     if is_ticked {
@@ -588,6 +593,7 @@ fn keep(one: &Promise) {
         Ok(before) => {
             with_board(|board| {
                 board.ivars().ticked.borrow_mut().push((key, Instant::now()));
+                board.ivars().kept.borrow_mut().push((when::now(), one.words.clone()));
                 board.ivars().sheet.get().inspect(|sheet| sheet.page.beat(Duration::from_secs_f64(TICK + 0.05)));
             });
             told_of("Marked as done", before);
@@ -598,7 +604,7 @@ fn keep(one: &Promise) {
 }
 
 fn put_off(one: &Promise) {
-    let (key, tomorrow) = ((one.mail, one.n), when::midnight(when::now(), -1));
+    let (key, tomorrow) = ((one.place, one.n), when::midnight(when::now(), -1));
     match promises::put_off(&dir(), one, tomorrow) {
         Ok(before) => {
             told_of("Comes back tomorrow", before);
@@ -609,11 +615,14 @@ fn put_off(one: &Promise) {
     }
 }
 
-fn told_of(words: &str, before: promises::Notes) {
+fn told_of(words: &str, before: promises::Before) {
     // Whatever was looked up before this knows nothing of it.
     TURN.set(TURN.get() + 1);
     toast::show(words, Some(("Undo", Box::new(move || {
         _ = promises::restore(&dir(), &before);
+        if matches!(before, promises::Before::Call(..)) {
+            calls::renew();
+        }
         with_board(|board| {
             board.ivars().ticked.take();
             board.renew();
@@ -1262,8 +1271,8 @@ impl Board {
             with_board(|board| board.owed(&needs, &waits));
         })));
         missed::want();
-        with_mails(|mails| mails.work(when::midnight(new.now, 0), move |promises, sent, to| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
-            with_board(|board| board.worked(promises, sent, to));
+        with_mails(|mails| mails.work(when::midnight(new.now, 0), move |worked| DispatchQueue::main().exec_async(move || if TURN.get() == turn {
+            with_board(|board| board.worked(worked));
         })));
         if self.is_week() {
             let week = this_week(new.now);
@@ -1323,10 +1332,13 @@ impl Board {
     }
 
     /// What was promised, and what was sent today.
-    fn worked(&self, promises: Vec<Promise>, sent: usize, to: Vec<String>) {
+    fn worked(&self, Worked { open: mut promises, kept, sent, to }: Worked) {
         let (state, now) = (self.ivars(), when::now());
+        // A call that the person has just deleted is still there for some seconds.
+        promises.retain(|one| !matches!(one.place, promises::Place::Call(call) if calls::is_hidden(call)));
+        *state.kept.borrow_mut() = kept;
         let open = promises.iter().filter(|one| one.due < when::midnight(now, -1)).count();
-        let done = Done { sent, to: to.iter().map(|name| day::first(name).to_string()).collect(), kept: promises::kept(&dir(), when::midnight(now, 0)), open };
+        let done = Done { sent, to: to.iter().map(|name| day::first(name).to_string()).collect(), kept: self.kept(when::midnight(now, 0)), open };
         let is_new = *state.promises.borrow() != promises || *state.done.borrow() != done;
         (*state.promises.borrow_mut(), *state.done.borrow_mut()) = (promises, done);
         if is_new {
@@ -1335,8 +1347,13 @@ impl Board {
         }
     }
 
+    /// The promises that the person has ticked off since this moment.
+    fn kept(&self, since: u32) -> Vec<String> {
+        self.ivars().kept.borrow().iter().filter(|one| one.0 >= since).map(|one| one.1.clone()).collect()
+    }
+
     /// A promise is done, or waits until this day, and its row goes. Everything else stays where it is, except what closes up behind it.
-    fn leave(&self, key: (u32, usize), until: Option<u32>) {
+    fn leave(&self, key: Key, until: Option<u32>) {
         let (state, now) = (self.ivars(), when::now());
         let was_ticked = { let mut ticked = state.ticked.borrow_mut(); let many = ticked.len(); ticked.retain(|one| one.0 != key); ticked.len() < many };
         // It was taken back before the row had gone.
@@ -1346,17 +1363,21 @@ impl Board {
         {
             let mut all = state.promises.borrow_mut();
             match until {
-                Some(day) => all.iter_mut().filter(|one| (one.mail, one.n) == key).for_each(|one| one.due = day),
-                None => all.retain(|one| (one.mail, one.n) != key),
+                Some(day) => all.iter_mut().filter(|one| (one.place, one.n) == key).for_each(|one| one.due = day),
+                None => all.retain(|one| (one.place, one.n) != key),
             }
             let mut done = state.done.borrow_mut();
-            done.kept = promises::kept(&dir(), when::midnight(now, 0));
+            done.kept = self.kept(when::midnight(now, 0));
             done.open = all.iter().filter(|one| one.due < when::midnight(now, -1)).count();
         }
         self.glide();
         state.over.get().inspect(|over| over.setNeedsDisplay(true));
         // The engine knows better, and mostly says the same.
         renew();
+        if matches!(key.0, promises::Place::Call(_)) {
+            // The page of the call has the same tick.
+            calls::renew();
+        }
     }
 
     /// Lays the sheet out again. What stands elsewhere now goes there, and nothing else moves.
@@ -1848,8 +1869,8 @@ impl Board {
         lines.text(|f| &f.head, look.ink, "You promised", x, y, 30.0, wide);
         y += 36.0;
         for one in all.iter().take(PROMISED) {
-            let key = (one.mail, one.n);
-            page.part(&format!("promise {} {}", key.0, key.1));
+            let key = (one.place, one.n);
+            page.part(&format!("promise {key:?}"));
             let words = "Tomorrow";
             let long = with_fonts(|f| f.date.width(words)).ceil() + 30.0;
             let room = wide - 36.0 - long - 14.0;
@@ -1873,13 +1894,15 @@ impl Board {
             });
             let own = one.clone();
             lines.form.hit(rect(x - 6.0, y + 4.0, 34.0, 34.0), 17.0, move || keep(&own));
-            let mail = one.mail;
-            lines.form.hit(rect(x + 30.0, y + 2.0, room + 12.0, high + 30.0), 12.0, move || read(mail));
+            let (place, at) = (one.place, one.at);
+            lines.form.hit(rect(x + 30.0, y + 2.0, room + 12.0, high + 30.0), 12.0, move || match place {
+                promises::Place::Mail(mail) => read(mail),
+                promises::Place::Call(call) => hear(call, at),
+            });
             lines.paragraph(|f| &f.people, look.ink, &one.words, x + 36.0, y + 8.0, 19.0, room, 2);
-            let name = if one.to.0.is_empty() { one.to.1.as_str() } else { day::first(&one.to.0) };
             let days = (today.saturating_sub(one.due) + 43_200) / 86_400;
             let late = match (one.is_dated, days) { (false, _) => format!("said {}", said_at(one.date)), (true, 0) => "due today".into(), (true, 1) => "due yesterday".into(), (true, days) => format!("{days} days late") };
-            lines.text(|f| &f.small, if one.is_dated && days > 0 { look.open.0 } else { look.grey }, &format!("To {name}, {late}"), x + 36.0, y + 8.0 + high, 18.0, room);
+            lines.text(|f| &f.small, if one.is_dated && days > 0 { look.open.0 } else { look.grey }, &format!("{}, {late}", one.told()), x + 36.0, y + 8.0 + high, 18.0, room);
             let own = one.clone();
             lines.button(|f| &f.date, words, x + wide - long, y + 10.0, 34.0, 15.0, false, move || put_off(&own));
             y += high + 38.0;
@@ -2051,7 +2074,7 @@ impl Board {
             rows.push(("Meetings", format!("{}, for {} in all", week.meetings, wrap::long(week.minutes))));
         }
         rows.push(("Mail", format!("{} sent.{}", if pace.sent == 0 { "None".into() } else { pace.sent.to_string() }, pace::told(pace, before).map_or(String::new(), |told| format!("\n{told}")))));
-        let kept = promises::kept(&dir(), week.from);
+        let kept = self.kept(week.from);
         rows.push(("Promises kept", several(&kept, "None noted.")));
         let open: Vec<String> = state.promises.borrow().iter().filter(|one| one.due < when::midnight(now, -1)).map(|one| one.words.clone()).collect();
         rows.push(("Still open", several(&open, "Nothing. You kept them all.")));
@@ -2194,6 +2217,14 @@ fn read(mail: u32) {
     DispatchQueue::main().exec_async(move || {
         close();
         claude::go_to(mail);
+    });
+}
+
+/// The same for what was said in a call.
+fn hear(call: u32, at: Option<f32>) {
+    DispatchQueue::main().exec_async(move || {
+        close();
+        calls::open_moment(call, at);
     });
 }
 

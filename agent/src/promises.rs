@@ -1,8 +1,11 @@
 //! What the person has said that they will do: "I'll send you the last page by Friday." It is found in their own words of the last weeks by a rule, so it needs no agent. An agent that has
 //! read a mail knows better, and then only what it says counts for that mail. A promise is kept when the person says so, or when they have sent what they promised in the same conversation.
-use std::collections::HashMap;
+//! What they have said in a call comes out of its summary, by `calls::promised`, and stands once where a mail says the same.
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use agenda::day;
 
 use engine::index::{DRAFT, FILES, GONE, Index, SENT, SPAM, TRASH};
 use engine::people::{addresses, groups};
@@ -10,6 +13,8 @@ use engine::store::{Head, Store};
 use engine::when;
 use serde_json::{Map, Value, json};
 
+use crate::calls::promised::{self, Known, Said};
+use crate::calls::{self, Task};
 use crate::style;
 
 type Result<T> = std::result::Result<T, String>;
@@ -20,6 +25,8 @@ const LATELY: u32 = 30 * 86_400;
 const UNDATED: i32 = 2;
 pub const LATE: u32 = 14 * 86_400;
 const LONG: usize = 160;
+/// The mail about a call leaves within so many seconds of when it was meant to.
+const RECAP: u32 = 300;
 /// So many mails are remembered.
 const KEPT: usize = 1_000;
 const OUT: u16 = GONE | TRASH | SPAM | DRAFT;
@@ -39,20 +46,55 @@ const NEEDS_A_DAY: [&str; 11] = ["have", "come", "get", "let", "give", "put", "m
 /// Words by which something was done.
 const DONE: [&str; 12] = ["here is", "here are", "here's", "attached", "as promised", "is done", "all done", "have sent", "just sent", "i've sent", "is ready", "you will find"];
 
+/// Where somebody has said that they will do something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    Mail(u32),
+    /// By `calls::Call::id`.
+    Call(u32),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Promise {
-    pub mail: u32,
+    pub place: Place,
     pub date: u32,
-    /// Which one of this mail it is.
+    /// Which one of this mail or this call it is.
     pub n: usize,
     /// In the words of the person, or of the agent that has read it.
     pub words: String,
-    /// Name and address of whom it was made to.
-    pub to: (String, String),
+    /// Name and address of whom it was made to. In a call these are all who were in it, and nobody where that is not known.
+    pub to: Vec<(String, String)>,
     /// The midnight of the day when it is due.
     pub due: u32,
-    /// The mail names that day.
+    /// The mail or the call names that day.
     pub is_dated: bool,
+    /// The second of the call in which it was said.
+    pub at: Option<f32>,
+}
+
+impl Promise {
+    /// Whom it was made to, as the person calls them.
+    pub fn names(&self) -> String {
+        let names: Vec<&str> = self.to.iter().map(|(name, address)| if name.trim().is_empty() { address.as_str() } else { day::first(name) }).collect();
+        day::list(&names, 2)
+    }
+
+    /// The same as the beginning of a line, and that it was in a call.
+    pub fn told(&self) -> String {
+        match (self.place, self.names()) {
+            (Place::Mail(_), names) => format!("To {names}"),
+            (Place::Call(_), names) if names.is_empty() => "On a call".into(),
+            (Place::Call(_), names) => format!("To {names} on a call"),
+        }
+    }
+}
+
+/// How it was before the person has ticked something off or put it off, for `restore`.
+#[derive(Clone, Debug)]
+pub enum Before {
+    Mails(Notes),
+    /// Which call, and how the promise stood in its summary.
+    Call(u32, Box<Task>),
 }
 
 /// What stands in the file about a mail.
@@ -126,35 +168,49 @@ fn about(notes: &mut Notes, mail: u32, date: u32) -> &mut Note {
     note
 }
 
-/// The person has done it, or wants to hear no more of it. Gives what was known before, for `restore`.
-pub fn done(dir: &Path, one: &Promise, now: u32) -> std::io::Result<Notes> {
-    change(dir, |notes| {
-        let note = about(notes, one.mail, one.date);
-        if !note.done.iter().any(|done| done.0 == one.n) {
-            note.done.push((one.n, now, one.words.clone()));
-        }
-    })
+/// Changes a promise in the summary of its call. A summary that was written anew may have it at another place, so it goes by the words. Gives how it stood.
+fn in_call(dir: &Path, call: u32, words: &str, act: impl FnOnce(&mut Task)) -> std::io::Result<Before> {
+    let mut before = None;
+    calls::change(dir, call, |call| if let Some(task) = call.summary.tasks.iter_mut().find(|task| task.is_mine && promised::words(task) == words) {
+        before = Some(Before::Call(call.id, Box::new(task.clone())));
+        act(task);
+    })?;
+    before.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "The summary of this call does not have it any more."))
 }
 
-/// What the person has kept since this moment, by their own word.
-pub fn kept(dir: &Path, since: u32) -> Vec<String> {
-    let mut all: Vec<(u32, String)> = notes(dir).0.into_values().flat_map(|note| note.done).filter(|done| done.1 >= since).map(|done| (done.1, done.2)).collect();
-    all.sort();
-    all.into_iter().map(|one| one.1).collect()
+/// The person has done it, or wants to hear no more of it. Gives what was known before, for `restore`.
+pub fn done(dir: &Path, one: &Promise, now: u32) -> std::io::Result<Before> {
+    match one.place {
+        Place::Call(call) => in_call(dir, call, &one.words, |task| task.tick(true, now)),
+        Place::Mail(mail) => change(dir, |notes| {
+            let note = about(notes, mail, one.date);
+            if !note.done.iter().any(|done| done.0 == one.n) {
+                note.done.push((one.n, now, one.words.clone()));
+            }
+        }).map(Before::Mails),
+    }
 }
 
 /// It comes back on this day.
-pub fn put_off(dir: &Path, one: &Promise, day: u32) -> std::io::Result<Notes> {
-    change(dir, |notes| {
-        let note = about(notes, one.mail, one.date);
-        note.moved.retain(|moved| moved.0 != one.n);
-        note.moved.push((one.n, day));
-    })
+pub fn put_off(dir: &Path, one: &Promise, day: u32) -> std::io::Result<Before> {
+    match one.place {
+        Place::Call(call) => in_call(dir, call, &one.words, |task| task.waits = day),
+        Place::Mail(mail) => change(dir, |notes| {
+            let note = about(notes, mail, one.date);
+            note.moved.retain(|moved| moved.0 != one.n);
+            note.moved.push((one.n, day));
+        }).map(Before::Mails),
+    }
 }
 
-pub fn restore(dir: &Path, notes: &Notes) -> std::io::Result<()> {
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    keep(dir, notes.clone())
+pub fn restore(dir: &Path, before: &Before) -> std::io::Result<()> {
+    match before {
+        Before::Call(call, old) => in_call(dir, *call, &promised::words(old), |task| (task.is_done, task.kept, task.waits) = (old.is_done, old.kept, old.waits)).map(|_| ()),
+        Before::Mails(notes) => {
+            let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+            keep(dir, notes.clone())
+        }
+    }
 }
 
 /// An agent has read these mails: the mail, its date, and each promise in it with its day.
@@ -203,7 +259,7 @@ fn sentences(text: &str) -> Vec<String> {
 }
 
 /// A day that `agenda::said` does not know, since nobody types it for a meeting.
-fn loosely(low: &str, date: u32) -> Option<u32> {
+pub(crate) fn loosely(low: &str, date: u32) -> Option<u32> {
     let weekday = when::weekday(date);
     let ahead = |day: usize| -(((day + 7 - weekday) % 7) as i32);
     let has = |all: &[&str]| all.iter().any(|one| low.contains(one));
@@ -247,18 +303,37 @@ pub fn read(text: &str, date: u32) -> Vec<(String, Option<u32>)> {
     found
 }
 
+/// A mail that the person has sent, for what it can keep of a call.
+struct Sent {
+    to: Vec<String>,
+    has_files: bool,
+    /// What it is about: its subject, its files and its words, without what it only promises.
+    about: BTreeSet<String>,
+    /// The same for each sentence that says that something is done now.
+    done: Vec<BTreeSet<String>>,
+}
+
+impl Sent {
+    fn keeps(&self, words: &str) -> bool {
+        self.has_files && promised::is_in(words, &self.about) || self.done.iter().any(|done| promised::is_in(words, done))
+    }
+}
+
 /// Works out what is still open. What stands in a mail that was sent does not change.
 #[derive(Default)]
 pub struct Promises {
     known: HashMap<u32, Vec<(String, Option<u32>)>>,
+    sent: HashMap<u32, Arc<Sent>>,
+    calls: Known,
 }
 
 impl Promises {
     /// The promises of the last weeks that are not kept, the soonest first.
     pub fn open(&mut self, store: &Store, index: &Index, dir: &Path, now: u32) -> Result<Vec<Promise>> {
-        let (notes, own) = (notes(dir), store.accounts().map_err(|trouble| trouble.to_string())?);
-        let mut all = vec![];
-        for mail in lately(index, now) {
+        let (notes, own, mails) = (notes(dir), store.accounts().map_err(|trouble| trouble.to_string())?, lately(index, now));
+        // Each with whether it is kept.
+        let mut all: Vec<(Promise, bool)> = vec![];
+        for &mail in &mails {
             let date = index.date(mail);
             let note = notes.0.get(&mail).filter(|note| note.date == date);
             let found = match note.and_then(|note| note.found.clone()) {
@@ -270,21 +345,96 @@ impl Promises {
             }
             let head = store.head(mail).map_err(|trouble| trouble.to_string())?;
             let Some(to) = whom(&head).filter(|(_, to)| !own.iter().any(|own| own.address.eq_ignore_ascii_case(to))) else { continue };
-            if self.is_kept(store, index, mail, date)? {
-                continue;
-            }
+            let is_kept = self.is_kept(store, index, mail, date)?;
             for (n, (words, day)) in found.into_iter().enumerate() {
-                if note.is_some_and(|note| note.done.iter().any(|done| done.0 == n)) {
-                    continue;
-                }
+                let is_done = note.is_some_and(|note| note.done.iter().any(|done| done.0 == n));
                 let moved = note.and_then(|note| note.moved.iter().find(|moved| moved.0 == n)).map(|moved| moved.1);
                 let due = moved.or(day).unwrap_or_else(|| when::midnight(date, -UNDATED));
-                all.push(Promise { mail, date, n, words, to: to.clone(), due, is_dated: moved.or(day).is_some() });
+                all.push((Promise { place: Place::Mail(mail), date, n, words, to: vec![to.clone()], due, is_dated: moved.or(day).is_some(), at: None }, is_kept || is_done));
             }
         }
+        let said = self.said(store, index, dir, now, &mails, &mut all)?;
+        let mut all: Vec<Promise> = all.into_iter().filter(|one| !one.1).map(|one| one.0).chain(said).collect();
         all.retain(|one| one.due.saturating_add(LATE) >= now);
         all.sort_by_key(|one| (one.due, one.date, one.n));
         Ok(all)
+    }
+
+    /// What the person has said in calls and not kept. `mails` is what they have sent, and what of `all` only repeats something from a call goes out of there.
+    fn said(&mut self, store: &Store, index: &Index, dir: &Path, now: u32, mails: &[u32], all: &mut Vec<(Promise, bool)>) -> Result<Vec<Promise>> {
+        let (mut said, mut seen): (Vec<Promise>, Vec<(Arc<Said>, String)>) = (vec![], vec![]);
+        // What was said again in a later call counts there.
+        for call in self.calls.since(dir, now.saturating_sub(LATELY)).into_iter().rev() {
+            let linked = call.mail.filter(|(mail, date)| (*mail as usize) < index.len() && index.date(*mail) == *date).map(|(mail, _)| index.conversation(mail)).unwrap_or_default();
+            let is_here = |mail: u32, mut to: std::slice::Iter<'_, String>| linked.contains(&mail) || to.any(|address| call.has(address));
+            for (n, task) in call.summary.tasks.iter().enumerate().filter(|(_, task)| task.is_mine) {
+                let words = promised::words(task);
+                if words.is_empty() || seen.iter().any(|(other, same)| other.is_with(&call) && promised::is_same(same, &words)) {
+                    continue;
+                }
+                let (mut is_kept, mut day) = (task.is_done, promised::day(task, call.id));
+                all.retain(|(one, was_kept)| {
+                    let (Place::Mail(mail), is_later) = (one.place, one.date >= call.id) else { return true };
+                    let to: Vec<String> = one.to.iter().map(|to| to.1.clone()).collect();
+                    // One that was kept before the call was another time.
+                    if *was_kept && !is_later || !is_here(mail, to.iter()) || !promised::is_same(&one.words, &words) {
+                        return true;
+                    }
+                    is_kept |= *was_kept;
+                    if is_later && one.is_dated {
+                        day = day.or(Some(one.due));
+                    }
+                    false
+                });
+                for &mail in mails.iter().take_while(|mail| index.date(**mail) > call.end.max(call.id)) {
+                    // The mail about the call says everything again.
+                    let is_recap = index.date(mail).abs_diff(call.recap.sent) <= RECAP;
+                    if is_kept || !is_recap && self.sent(store, index, mail)?.is_some_and(|sent| is_here(mail, sent.to.iter()) && sent.keeps(&words)) {
+                        is_kept = true;
+                        break;
+                    }
+                }
+                if !is_kept {
+                    let day = Some(task.waits).filter(|day| *day > 0).or(day);
+                    let due = day.unwrap_or_else(|| when::midnight(call.id, -UNDATED));
+                    said.push(Promise { place: Place::Call(call.id), date: call.id, n, words: words.clone(), to: call.guests.clone(), due, is_dated: day.is_some(), at: task.at });
+                }
+                seen.push((call.clone(), words));
+            }
+        }
+        Ok(said)
+    }
+
+    /// What the person has kept since this moment, by their own word, with when they said so.
+    pub fn kept(&mut self, dir: &Path, since: u32) -> Vec<(u32, String)> {
+        let mut all: Vec<(u32, String)> = notes(dir).0.into_values().flat_map(|note| note.done).map(|done| (done.1, done.2)).collect();
+        for call in self.calls.since(dir, since.saturating_sub(LATELY)) {
+            all.extend(call.summary.tasks.iter().filter(|task| task.is_mine && task.is_done).map(|task| (task.kept, promised::words(task))));
+        }
+        all.retain(|one| one.0 >= since);
+        all.sort();
+        all
+    }
+
+    /// What this mail can keep of a call. Nothing while its text is still on its way.
+    fn sent(&mut self, store: &Store, index: &Index, mail: u32) -> Result<Option<Arc<Sent>>> {
+        if let Some(sent) = self.sent.get(&mail) {
+            return Ok(Some(sent.clone()));
+        }
+        let Some(html) = store.body(mail).map_err(|trouble| trouble.to_string())? else { return Ok(None) };
+        let head = store.head(mail).map_err(|trouble| trouble.to_string())?;
+        let to = groups(&head.to).map_or(vec![&*head.to], |lines| lines.to_vec()).into_iter().flat_map(addresses).map(|one| one.1).collect();
+        let (date, mut about, mut done) = (index.date(mail), format!("{} {}", head.subject, head.files), vec![]);
+        for sentence in sentences(&style::own_words(&html)).iter().filter(|sentence| read(sentence, date).is_empty()) {
+            let low = sentence.to_lowercase();
+            if DONE.iter().any(|done| low.contains(done)) {
+                done.push(promised::gist(&format!("{} {low}", head.subject)));
+            }
+            (about.push(' '), about.push_str(sentence));
+        }
+        let sent = Arc::new(Sent { to, has_files: index.flags(mail) & FILES != 0, about: promised::gist(&about), done });
+        self.sent.insert(mail, sent.clone());
+        Ok(Some(sent))
     }
 
     fn read(&mut self, store: &Store, mail: u32, date: u32) -> Result<Vec<(String, Option<u32>)>> {
@@ -377,11 +527,12 @@ mod tests {
     fn notes_come_back_from_their_file() {
         let dir = std::env::temp_dir().join(format!("agent-promises-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let one = Promise { mail: 7, date: 100, n: 1, words: "I'll send it".into(), to: Default::default(), due: 200, is_dated: true };
+        let one = Promise { place: Place::Mail(7), date: 100, n: 1, words: "I'll send it".into(), to: vec![], due: 200, is_dated: true, at: None };
+        let kept = |since: u32| Promises::default().kept(&dir, since);
         assert_eq!(notes(&dir), Notes::default());
         found(&dir, vec![(7, 100, vec![("Send  the\nplan".into(), Some(300)), ("Call Tom".into(), None)])]).unwrap();
         let before = done(&dir, &one, 500).unwrap();
-        assert_eq!((kept(&dir, 500), kept(&dir, 501).len()), (vec!["I'll send it".to_string()], 0));
+        assert_eq!((kept(500), kept(501).len()), (vec![(500, "I'll send it".to_string())], 0));
         put_off(&dir, &Promise { n: 0, ..one.clone() }, 400).unwrap();
         let now = notes(&dir);
         assert_eq!(now.0[&7], Note { date: 100, found: Some(vec![("Send the plan".into(), Some(300)), ("Call Tom".into(), None)]), done: vec![(1, 500, "I'll send it".into())], moved: vec![(0, 400)] });

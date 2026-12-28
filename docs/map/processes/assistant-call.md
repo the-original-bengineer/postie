@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: 5ff49b05fb8f3688
+Reviewed: f9cf3118d66553ac
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -42,4 +42,4 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L848) and [bridge reconnection](../../../agent/tests/whole.rs#L1059).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L921) and [bridge reconnection](../../../agent/tests/whole.rs#L1132).

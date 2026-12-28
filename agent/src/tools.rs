@@ -107,7 +107,8 @@ fn all() -> Value {
                     "type": "object", "required": ["who", "words"], "additionalProperties": false,
                     "properties": {
                         "who": { "type": "string", "maxLength": 80, "description": "\"You\" for the person, or else the name" }, "words": { "type": "string", "maxLength": 400, "description": "What they do, so that it goes on after the name. Such as: sends the last page. After \"You\": send the last page" },
-                        "by": { "type": "string", "maxLength": 80, "description": "Until when, as it was said. Such as: Friday" }, "at": second,
+                        "by": { "type": "string", "maxLength": 80, "description": "Until when, as it was said. Such as: Friday" },
+                        "due": { "type": "string", "maxLength": 20, "description": "The day that this means, as a date, such as 2026-12-28. Leave it out where no day was named" }, "at": second,
                     },
                 } },
             }),

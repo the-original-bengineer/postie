@@ -558,8 +558,9 @@ impl Desk {
             return Err("That is not the call that read_call gives now. Call it again.".into());
         }
         let call = calls::of(&self.dir, id).ok_or("That call is not here any more.")?;
-        let summary = calls::read_summary(&Value::Object(given_.clone()), &call, when::now())?;
+        let mut summary = calls::read_summary(&Value::Object(given_.clone()), &call, when::now())?;
         calls::change(&self.dir, id, |call| {
+            summary.keep_ticks(&call.summary);
             call.summary = summary;
             // The mail of an older summary could say something else than this one.
             if call.wants_recap() {
