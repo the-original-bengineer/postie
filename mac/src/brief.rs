@@ -23,11 +23,11 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions as Fit, NSCursor, NSEvent, NSGlassEffectView, NSPopover, NSPopoverBehavior, NSScrollView, NSScrollerStyle, NSView, NSViewController, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWorkspace,
+    NSVisualEffectView,
 };
 use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_core_graphics::{CGColorSpace, CGContext, CGGradient, CGGradientDrawingOptions, CGLineJoin, CGPath};
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSURL};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
 use objc2_quartz_core::{CADisplayLink, CAGradientLayer, CALayer};
 
 use crate::button::{Button, Style};
@@ -689,11 +689,6 @@ fn whole_name() -> String {
     with_mails(|mails| address = mails.accounts.borrow().first().map(|own| own.address.clone()).unwrap_or_default());
     let name = settings::with(|settings| settings.sender(&address));
     if name.is_empty() { full_name() } else { name }
-}
-
-/// "Good evening, Ana".
-pub fn hello() -> String {
-    Day { now: when::now(), ..Day::default() }.hello(&own_name())
 }
 
 /// "8:42 am" today, and the day before that.
@@ -1715,8 +1710,9 @@ impl Board {
                 week::go(start);
             });
         }) + 10.0;
-        let words = if at - x + 180.0 < wide { "Continue in Claude" } else { "Claude" };
-        at += lines.button(|f| &f.button, words, at, y, 44.0, 20.0, false, move || to_claude(&one, brief.as_ref())) + 14.0;
+        if !people.is_empty() {
+            at += lines.button(|f| &f.button, "Get me ready", at, y, 44.0, 20.0, false, move || get_ready(&one)) + 14.0;
+        }
         // Whoever has Claude here can let it prepare this, and is asked first.
         let (agents, on) = settings::with(|settings| (settings.agents, settings.prepares_meetings));
         if agents && !on && !people.is_empty() && at - x + 170.0 < wide {
@@ -2218,14 +2214,10 @@ fn offer() {
     );
 }
 
-/// Opens Claude with a question about the meeting that the person sends themselves: in its app, or else in the browser.
-pub fn to_claude(one: &Meeting, brief: Option<&Brief>) {
-    let open = |scheme: &str| NSURL::URLWithString(&NSString::from_str(&notes::link(scheme, one, brief)));
-    let space = NSWorkspace::sharedWorkspace();
-    let app = open("claude").filter(|url| space.URLForApplicationToOpenURL(url).is_some());
-    if let Some(url) = app.or_else(|| open("https")) {
-        space.openURL(&url);
-    }
+/// Asks the helper in the panel about the people of a meeting.
+pub fn get_ready(one: &Meeting) {
+    let names: Vec<&str> = one.guests.iter().map(|(name, address)| if name.is_empty() { address.as_str() } else { day::first(name) }).collect();
+    claude::open_and_ask(&format!("Get me ready for {}", day::list(&names, 2)), &notes::ready_for(one));
 }
 
 /// Trial only: moves the sun and says what the page shows then.

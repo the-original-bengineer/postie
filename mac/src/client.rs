@@ -256,8 +256,10 @@ fn open_with() -> HashMap<String, Vec<Due>> {
     let (needs, waits) = STATE.with_borrow(|state| (state.needs.clone(), state.waits.clone()));
     let mut all: HashMap<String, Vec<Due>> = HashMap::new();
     with_mails(|mails| for (is_yours, row) in needs.iter().map(|row| (true, *row)).chain(waits.iter().map(|row| (false, *row))) {
-        if let Some(told) = mails.told(row) && let Some(place) = firms::place(&told.address) {
-            all.entry(place).or_default().push(due(is_yours, told));
+        let Some(told) = mails.told(row) else { continue };
+        // It is open with everybody on it, as on the page of each of them, and not only with whoever wrote last.
+        for place in mails.places(row.mail) {
+            all.entry(place).or_default().push(due(is_yours, told.clone()));
         }
     });
     all.values_mut().for_each(|all| all.sort_by_key(|one| (!one.is_yours, std::cmp::Reverse(one.date))));

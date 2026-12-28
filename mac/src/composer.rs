@@ -884,7 +884,7 @@ impl Sheet {
             Item::Press("Insert Picture", "Put a picture into the text", "photo", act(|s| s.choose(true))),
             Item::Press("Attach Files", "Attach files (\u{21e7}\u{2318}A)", "paperclip", act(|s| s.choose(false))),
             Item::Space,
-            Item::Menu("Remind Me", "bell", Rc::new(reminds)),
+            Item::Menu("Nudge", "bell", Rc::new(reminds)),
             Item::Press("Send Later", "Send later", "clock", act(Self::ask_later)),
             Item::Main("Send", "Send (\u{2318}\u{21a9})", "paperplane.fill", act(|s| s.send(None))),
         ];
@@ -2035,21 +2035,8 @@ impl Sheet {
         self.fill(menu, TEMPLATE, &names);
     }
 
-    /// How long the others may take to answer.
+    /// How long the others may take to answer before a nudge lies ready.
     fn reminds(&self, menu: &NSMenu) {
-        let head = NSMenuItem::new(self.mtm);
-        head.setTitle(&NSString::from_str("Remind Me if Nobody Answers"));
-        head.setEnabled(false);
-        menu.addItem(&head);
-        let times = crate::deed::answer_times();
-        let mut names: Vec<String> = times.iter().map(|(name, time, _)| format!("{name}, {time}")).collect();
-        names.push("No Reminder".into());
-        self.fill(menu, REMIND, &names);
-        let now = times.iter().position(|one| one.2 == self.remind.get()).or((self.remind.get() == 0).then_some(times.len()));
-        if let Some(item) = now.and_then(|n| menu.itemWithTag(REMIND + n as isize)) {
-            item.setState(objc2_app_kit::NSControlStateValueOn);
-        }
-        menu.addItem(&NSMenuItem::separatorItem(self.mtm));
         let head = NSMenuItem::new(self.mtm);
         head.setTitle(&NSString::from_str("Have a Nudge Ready if Nobody Answers"));
         head.setEnabled(false);
@@ -2058,6 +2045,22 @@ impl Sheet {
         self.fill(menu, CHASE, &names);
         if let Some(item) = menu.itemWithTag(CHASE + chase::wanted(&self.marker.borrow()).unwrap_or(PLANS.len()) as isize) {
             item.setState(objc2_app_kit::NSControlStateValueOn);
+        }
+        // Only a mail that was written before nudges took their place still has a reminder. It can be taken off here.
+        if self.remind.get() != 0 {
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+            let head = NSMenuItem::new(self.mtm);
+            head.setTitle(&NSString::from_str("Remind Me if Nobody Answers"));
+            head.setEnabled(false);
+            menu.addItem(&head);
+            let times = crate::deed::answer_times();
+            let mut names: Vec<String> = times.iter().map(|(name, time, _)| format!("{name}, {time}")).collect();
+            names.push("No Reminder".into());
+            self.fill(menu, REMIND, &names);
+            let now = times.iter().position(|one| one.2 == self.remind.get()).or((self.remind.get() == 0).then_some(times.len()));
+            if let Some(item) = now.and_then(|n| menu.itemWithTag(REMIND + n as isize)) {
+                item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
         }
     }
 

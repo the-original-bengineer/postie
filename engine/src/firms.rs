@@ -9,7 +9,7 @@ use crate::index::{DRAFT, GONE, INBOX, Index, LIST, Row, SPAM, TRASH};
 use crate::people::{Person, addresses, closeness, is_machine};
 use crate::place::Folder;
 use crate::rhythm::{self, Silence};
-use crate::store::Store;
+use crate::store::{Head, Store};
 use crate::when;
 
 type Result<T> = rusqlite::Result<T>;
@@ -45,6 +45,14 @@ pub fn hide(places: &[String]) {
 pub fn place(address: &str) -> Option<String> {
     let place = owned(address.rsplit_once('@')?.1.trim_end_matches('.')).to_lowercase();
     (place.contains('.') && !is_public(&place)).then_some(place)
+}
+
+/// The places of everybody on a mail, whoever wrote it, each once. The search `with:` finds the same ones.
+pub fn places(head: &Head) -> Vec<String> {
+    let mut all: Vec<String> = addresses(&head.from).into_iter().chain(addresses(&head.to)).filter_map(|(_, address)| place(&address)).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 /// "weber-messebau.example" is "Weber Messebau".
@@ -180,14 +188,10 @@ impl Clients {
         trouble.map_or(Ok(rows), Err)
     }
 
-    /// The places of everybody on a mail.
+    /// The places of everybody on a mail, remembered.
     fn with(&mut self, store: &Store, mail: u32) -> Result<&[String]> {
         if !self.places.contains_key(&mail) {
-            let head = store.head(mail)?;
-            let mut places: Vec<String> = addresses(&head.from).into_iter().chain(addresses(&head.to)).filter_map(|(_, address)| place(&address)).collect();
-            places.sort_unstable();
-            places.dedup();
-            self.places.insert(mail, places);
+            self.places.insert(mail, places(&store.head(mail)?));
         }
         Ok(&self.places[&mail])
     }
@@ -245,6 +249,13 @@ mod tests {
         assert_eq!(["weber-messebau.example", "abc.example", "casaoliva.example"].map(name), ["Weber Messebau", "ABC", "Casaoliva"]);
         assert_eq!((place("Laura@Mail.Chen.example"), place("sam@gmail.com"), place("nobody")), (Some("chen.example".into()), None, None));
         assert_eq!(search("chen.example"), "with:chen.example");
+    }
+
+    #[test]
+    fn finds_everybody_on_a_mail() {
+        // One of theirs wrote last, and the other company is only copied in. The mail is with both.
+        let head = Head { from: "Laura <laura@chen.example>".into(), to: "ana@gmail.com, Tom <tom@mail.weber.example>, li@chen.example".into(), ..Head::default() };
+        assert_eq!(places(&head), ["chen.example", "weber.example"]);
     }
 
     #[test]

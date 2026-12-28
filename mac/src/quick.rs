@@ -149,7 +149,7 @@ pub fn event(mtm: MainThreadMarker, event: &Event) -> Retained<NSMenu> {
             crate::seek(&agent::brief::with(&all.iter().map(String::as_str).collect::<Vec<_>>()));
         });
         let one = own();
-        menu.add("Continue in Claude", "sparkles", move || brief::to_claude(&brief::meeting_of(&planner::named(&one)), None));
+        menu.add("Get Me Ready", "sparkles", move || brief::get_ready(&brief::meeting_of(&planner::named(&one))));
     }
     if may_write && event.may_change {
         menu.line();
