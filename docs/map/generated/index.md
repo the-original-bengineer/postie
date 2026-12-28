@@ -309,7 +309,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/month.rs](../../../mac/src/month.rs) `e6a1ec07e60f` · Month, State
 - [mac/src/moving.rs](../../../mac/src/moving.rs) `0d9561e9e2f8` · view()
 - [mac/src/names.rs](../../../mac/src/names.rs) `8d1085412329` · fetch()
-- [mac/src/needs.rs](../../../mac/src/needs.rs) `758f9296d52b` · after(), before(), came_back(), fill(), fill_foot(), fill_right(), fill_top(), has_foot(), has_words(), is_beside(), is_looking(), keep(), leave(), left(), look_through(), pretend(), step(), taken(), tick(), told(), want()
+- [mac/src/needs.rs](../../../mac/src/needs.rs) `9cddf57b099b` · after(), before(), came_back(), fill(), fill_foot(), fill_right(), fill_top(), has_foot(), has_words(), is_beside(), is_looking(), keep(), leave(), left(), look_through(), pretend(), step(), taken(), tick(), told(), want()
 - [mac/src/needs/page.rs](../../../mac/src/needs/page.rs) `3bd508abb195` · Batch, Do, Item, Meeting, Opened, View, Whole, count(), due(), fill(), foot(), order(), plural(), rests(), right(), top()
 - [mac/src/net.rs](../../../mac/src/net.rs) `d3b042b35de9` · calendars(), forget(), is_trial(), keep(), keep_calendar(), keys(), outside(), received(), sender(), sha256(), trusts(), try_keychain(), watch()
 - [mac/src/notes.rs](../../../mac/src/notes.rs) `7cae3e414562` · Kept, Line, Notes, Outline
