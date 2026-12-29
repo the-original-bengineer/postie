@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: d6df4dcbbea9ab95
+Reviewed: 945b6b3a05495588
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -25,7 +25,7 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 1. The [headless entry](../../../mac/src/agents.rs#L50-L58) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
 2. [Line::may](../../../agent/src/talk.rs#L84-L108) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L112) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
-3. [Desk::call](../../../agent/src/desk.rs#L135-L177) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L279-L289) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
+3. [Desk::call](../../../agent/src/desk.rs#L136-L179) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L279-L289) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
 
 ## If you change this
 
@@ -42,4 +42,4 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L994) and [bridge reconnection](../../../agent/tests/whole.rs#L1215).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L1034) and [bridge reconnection](../../../agent/tests/whole.rs#L1255).

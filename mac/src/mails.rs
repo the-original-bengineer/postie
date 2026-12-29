@@ -43,6 +43,8 @@ use engine::worker::{Around, Doing, Event, Tell, Worker};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSString, NSURL};
 
+use agent::calls::Call;
+use agent::calls::enclose::{self, Local};
 use agent::holds::{self, News};
 use agent::chase;
 use agent::needs::{self, Needs};
@@ -110,6 +112,8 @@ pub enum Ask {
     Quiet(Box<dyn FnOnce(Vec<(Firm, Silence)>) + Send>),
     /// Every document that went back and forth, by the company that it is with.
     Papers(Box<dyn FnOnce(Arc<Vec<Shelf>>) + Send>),
+    /// Which files can be meant by what the person has promised in a call. These are the ones on this Mac.
+    Enclosed(String, Arc<Call>, Vec<Local>, Box<dyn FnOnce(enclose::Found) + Send>),
     /// Which files have these words, in the conversations of these mails.
     Cited(Vec<String>, Vec<u32>),
     /// What the newest mail with one of these words says around it, in the conversations of these mails.
@@ -871,6 +875,11 @@ impl Mails {
         self.send(Ask::Papers(Box::new(give)));
     }
 
+    /// The files that can be meant by what the person has promised in this call, among the mail and these on this Mac.
+    pub fn enclosed(&self, thing: String, call: Arc<Call>, local: Vec<Local>, give: impl FnOnce(enclose::Found) + Send + 'static) {
+        self.send(Ask::Enclosed(thing, call, local, Box::new(give)));
+    }
+
     /// The files in these mails that somebody has sent on purpose, the newest first and each name once: the mail, its date, who sent it, and the name.
     pub fn files_among(&self, found: &[u32], most: usize) -> Vec<(u32, u32, String, String)> {
         let mut mails: Vec<Mail> = found.iter().filter_map(|mail| self.store.mail(*mail).ok()).filter(|mail| mail.flags & FILES != 0 && mail.flags & DRAFT == 0).collect();
@@ -1506,6 +1515,11 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                     if let Some((_, all)) = &shelves {
                         give(all.clone());
                     }
+                }
+                Ask::Enclosed(thing, call, local, give) => {
+                    let own: Vec<String> = store.accounts()?.into_iter().map(|own| own.address).collect();
+                    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+                    give(enclose::find(&thing, &call, &clients.all(&store, &index, when::now())?, &own, &store.sheets(GONE | TRASH | SPAM | DRAFT)?, &local, &home, when::now()));
                 }
                 Ask::Cited(marks, mails) => {
                     if marks != citing.0 {

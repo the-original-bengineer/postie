@@ -1,5 +1,6 @@
 //! All recorded calls, and what can be done with one: name its voices, link it to a client and a mail, play it, write in its notes, and give it to somebody. `page` draws the list of them and the
 //! page of each. `agent::calls` keeps them in the folder of the mail and `recorder` makes them. Nothing leaves this Mac before the person sends it.
+mod letters;
 pub mod page;
 
 use std::cell::RefCell;
@@ -8,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use agent::brief as notes;
+use agent::calls::letter::File;
+use agent::calls::recap::were_all_on;
 use agent::calls::{self, Call, Point, Share, Task, Voice};
 use dispatch2::DispatchQueue;
 use engine::firms::{self, Firm};
@@ -18,6 +21,7 @@ use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{NSFont, NSPrintInfo, NSPrintJobSavingURL, NSPrintOperation, NSPrintSaveJob, NSSound, NSTextView};
 use objc2_foundation::{NSRange, NSString};
+use letters::Goes;
 pub use page::{Card, Do, FOOT, fill, is_shared, list, of_client, player};
 
 use crate::brief::{dir, own_name};
@@ -155,6 +159,15 @@ fn loaded(all: Vec<Call>) {
     }
 }
 
+/// The file for a mail after a call was found, or none was.
+fn shown_anew() {
+    crate::brief::renew();
+    reader::all().iter().for_each(|reader| reader.paper.called());
+    if stead::is(What::Calls) {
+        stead::renew();
+    }
+}
+
 fn is_here() -> bool {
     let mut here = false;
     with_window(|w| here = w.place().folder == Folder::Calls);
@@ -245,6 +258,7 @@ pub fn act(id: u32, what: Do) {
         Do::Open => open(id),
         Do::Read => follow_up(id, false),
         Do::Send => follow_up(id, true),
+        Do::Choose => open_at(id, None),
         Do::Dismiss => {
             change(id, |call| call.recap.is_off = true);
             toast::show("The recap stays on the page of the call", Some(("Undo", Box::new(move || change(id, |call| call.recap.is_off = false)))), 6.0);
@@ -590,6 +604,13 @@ fn follow_up(id: u32, at_once: bool) {
     if !marker.is_empty() && (at_once || is_sent(&call) || composer::go_on(marker)) {
         return;
     }
+    let with = letters::with_recap(&call);
+    // Which file goes along is for the person to say, and they see it before it leaves.
+    if with.iter().any(|(_, file)| file.is_open()) && call.recap.marker.is_empty() {
+        return open_at(id, None);
+    }
+    let files: Vec<(usize, File)> = with.into_iter().filter_map(|(n, file)| Some((n, file.chosen()?))).collect();
+    let at_once = at_once && files.is_empty();
     let mut old = None;
     if let Some((mail, date)) = call.mail {
         with_mails(|mails| if mails.is_of(mail, date) { old = mails.newest_with(mail, |from, to| call.may_answer(from, to)) });
@@ -597,32 +618,91 @@ fn follow_up(id: u32, at_once: bool) {
     if let Some(old) = old && !crate::deed::has_text(&[old], move || follow_up(id, at_once)) {
         return;
     }
-    let (to, text) = (receivers(&call), if call.recap.text.is_empty() { letter(&call, Share::Summary) } else { call.recap.text.clone() });
+    let (to, text) = (receivers(&call), if call.recap.text.is_empty() { letter(&call, Share::Summary) } else { call.recap_with(&files.iter().map(|(n, _)| *n).collect::<Vec<_>>()) });
     let new = match old { Some(old) => composer::answer_for(old, &to, &text), None => composer::new_for(&call.account, &to, &subject(&call), &text) };
     let Some(new) = new else { return };
     if !marker.is_empty() {
         toast::show("This is the recap as it was written. If you changed it before, that one is in Drafts.", None, 8.0);
     }
     STATE.with_borrow_mut(|state| _ = state.mails.insert(new.clone(), id));
-    change(id, |call| call.recap.marker.clone_from(&new));
+    change(id, |call| {
+        call.recap.marker.clone_from(&new);
+        files.iter().for_each(|(n, file)| letters::goes(call, *n, &new, Some(file)));
+    });
+    files.iter().for_each(|(_, file)| letters::enclose(&new, file));
     if at_once {
         composer::send_now(&new);
     }
 }
 
-/// The mail with this marker leaves at this time, or with 0 it does not after all.
-pub fn leaves(marker: &str, at: u32) {
-    let id = STATE.with_borrow(|state| state.mails.get(marker).copied().or_else(|| state.all.iter().find(|call| !marker.is_empty() && call.recap.marker == marker).map(|call| call.id)));
-    if let Some(id) = id {
-        change(id, |call| call.recap.sent = at);
+/// Opens the mail that keeps this promise, with its file, or the recap where it goes with that one. Where the person has to say first which file it is, the page of the call opens. They read it and send it.
+pub fn keep_promise(id: u32, n: usize) {
+    keep_notes();
+    let Some(call) = calls::of(&dir(), id) else { return };
+    let Some(letter) = call.summary.tasks.get(n).and_then(|task| task.letter.as_ref()) else { return };
+    let marker = &letter.marker;
+    if !marker.is_empty() && (has_left(marker, letter.sent) || composer::go_on(marker)) {
+        return;
+    }
+    if call.letters().0.contains(&n) && marker.is_empty() {
+        return follow_up(id, false);
+    }
+    let file = letters::file(&call, n);
+    if file.is_open() {
+        return open_at(id, None);
+    }
+    let mut old = None;
+    if let Some((mail, date)) = call.mail {
+        with_mails(|mails| if mails.is_of(mail, date) { old = mails.newest_with(mail, |from, to| were_all_on(&letter.to, from, to)) });
+    }
+    if let Some(old) = old && !crate::deed::has_text(&[old], move || keep_promise(id, n)) {
+        return;
+    }
+    let to = call.receivers().iter().filter(|guest| letter.to.contains(&guest.1)).map(|(name, address)| engine::compose::person(name, address)).collect::<Vec<_>>().join(", ");
+    let subject = if letter.thing.is_empty() { call.title.clone() } else { format!("{}: {}", call.title, letter.thing) };
+    let new = match old { Some(old) => composer::answer_for(old, &to, &letter.text), None => composer::new_for(&call.account, &to, &subject, &letter.text) };
+    let Some(new) = new else { return };
+    if !marker.is_empty() {
+        toast::show("This is the email as it was written. If you changed it before, that one is in Drafts.", None, 8.0);
+    }
+    let file = file.chosen();
+    if file.is_none() && !letter.thing.is_empty() {
+        toast::show("No file is attached. Look whether the text still speaks of one.", None, 8.0);
+    }
+    STATE.with_borrow_mut(|state| _ = state.mails.insert(new.clone(), id));
+    change(id, |call| letters::goes(call, n, &new, file.as_ref()));
+    file.inspect(|file| letters::enclose(&new, file));
+}
+
+/// What the button beside a promise in the brief says, if a mail for it is written: whether it can be read, or its file is to be chosen first.
+pub fn way_to_keep(id: u32, n: usize) -> Option<&'static str> {
+    let call = one_of(id)?;
+    call.summary.tasks.get(n)?.letter.as_ref().filter(|letter| letter.sent == 0)?;
+    match letters::file(&call, n) {
+        Goes::Looks => None,
+        file => Some(if file.is_open() { "Choose the file" } else { "Read the email" }),
     }
 }
 
-/// Whether the mail after a call has left. One that leaves later is still among the drafts, and the person may take it back from there.
+/// The mail with this marker leaves at this time with so many files, or with 0 it does not after all.
+pub fn leaves(marker: &str, at: u32, files: usize) {
+    let is_of = |call: &Call| call.recap.marker == marker || call.summary.tasks.iter().any(|task| task.letter.as_ref().is_some_and(|letter| letter.marker == marker));
+    let id = STATE.with_borrow(|state| state.mails.get(marker).copied().or_else(|| state.all.iter().find(|call| !marker.is_empty() && is_of(call)).map(|call| call.id)));
+    if let Some(id) = id {
+        change(id, |call| call.leaves(marker, at, files));
+    }
+}
+
+/// Whether the mail after a call has left.
 fn is_sent(call: &Call) -> bool {
-    let mut is_sent = call.recap.sent > 0;
-    with_mails(|mails| is_sent = is_sent && mails.marked(&call.recap.marker).is_none());
-    is_sent
+    has_left(&call.recap.marker, call.recap.sent)
+}
+
+/// Whether the mail with this marker, which leaves then, has done so. One that leaves later is still among the drafts, and the person may take it back from there.
+fn has_left(marker: &str, at: u32) -> bool {
+    let mut has_left = at > 0;
+    with_mails(|mails| has_left = has_left && mails.marked(marker).is_none());
+    has_left
 }
 
 fn receivers(call: &Call) -> String {

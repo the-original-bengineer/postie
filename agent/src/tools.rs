@@ -139,6 +139,19 @@ fn all() -> Value {
             json!({ "call": { "type": "integer", "minimum": 0, "description": "The \"call\" that read_call gave" }, "body": { "type": "string", "maxLength": 6000, "description": "Plain text from the greeting to the last line, with an empty line between paragraphs. No subject and no signature." } }),
             &["call", "body"], false,
         ),
+        tool(
+            "save_promised_mail", "Save a mail that keeps a promise", "Keeps the text of a mail that does what the person promised in this call. It is not sent, and it is no draft in their mailbox: the app looks for the file, and the person checks both and sends them.",
+            json!({
+                "call": { "type": "integer", "minimum": 0, "description": "The \"call\" that read_call gave" },
+                "promise": { "type": "integer", "minimum": 0, "description": "Which one, by its number among the \"promises\" that save_call_summary gave" },
+                "to": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 }, "description": "Whom it was promised to, as they stand in \"guests\". Leave it out where that is not clear" },
+                "body": { "type": "string", "maxLength": 6000, "description": "Plain text from the greeting to the last line. No subject and no signature." },
+                "thing": { "type": "string", "maxLength": 80, "description": "The file that was promised, in two to four words without an article. Such as: new proof. Leave it out where no file was promised" },
+                "recap_line": { "type": "string", "maxLength": 600, "description": "Only for a file that everybody was promised: the whole line of the recap that promises it, letter for letter" },
+                "recap_line_attached": { "type": "string", "maxLength": 600, "description": "What that line says instead when the file hangs on the recap. Such as: - The quote is attached." },
+            }),
+            &["call", "promise", "body"], false,
+        ),
         tool("read_client", "Read which client this is about", "The one client whose agreements the person wants to see: their name, a query for search_mail that finds all mail with them, what is noted already, and since when mail is new.", json!({}), &[], true),
         tool(
             "note_agreed", "Note what was agreed",

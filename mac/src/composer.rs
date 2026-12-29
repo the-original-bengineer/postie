@@ -288,7 +288,7 @@ pub fn sent(marker: &str) {
 
 /// It has not. The window comes back with everything in it. Says whether there was one.
 pub fn unsent(marker: &str, why: &str) -> bool {
-    crate::calls::leaves(marker, 0);
+    crate::calls::leaves(marker, 0, 0);
     crate::needs::came_back(marker);
     crate::waits::came_back(marker);
     let Some(sheet) = find(marker) else { return false };
@@ -1918,11 +1918,11 @@ impl Sheet {
         let marker = self.marker.borrow();
         let Some(when) = when else {
             chase::leaves(&marker, 0, "", None, "");
-            return crate::calls::leaves(&marker, 0);
+            return crate::calls::leaves(&marker, 0, 0);
         };
         let (to, at) = (addresses(&line(&self.fields[TO])).into_iter().next(), u32::try_from(when / 1000).unwrap_or(u32::MAX));
         chase::leaves(&marker, at, &self.account().2, to, &self.subject.stringValue().to_string());
-        crate::calls::leaves(&marker, at);
+        crate::calls::leaves(&marker, at, self.beside().len());
     }
 
     /// Keeps the draft. One that was scheduled gets its time again when the person `ends` with it, and not while they are at it.
@@ -2612,6 +2612,42 @@ pub fn attach(paths: &[PathBuf]) {
 /// Puts files into the mail that was just opened with `write_for`.
 pub fn attach_to_new(paths: &[PathBuf]) {
     OPEN.with_borrow(|all| all.last().cloned()).inspect(|sheet| sheet.attach(paths));
+}
+
+/// Puts a file from this Mac into the mail with this marker.
+pub fn attach_to(marker: &str, path: &Path) {
+    find(marker).inspect(|sheet| sheet.attach(&[path.into()]));
+}
+
+/// The same with the file of this name that hangs on another mail. Nothing leaves before it has come.
+pub fn attach_from(marker: &str, mail: u32, name: &str) {
+    let Some(sheet) = find(marker) else { return };
+    sheet.waiting.set(sheet.waiting.get() + 1);
+    let (marker, name) = (marker.to_string(), name.to_string());
+    with_mails(|mails| mails.tell(Event::Whole(mail, Box::new(move |whole| {
+        // By its name and not by its number, because nobody may get another file than the one that the person has seen.
+        let file = whole.and_then(|whole| whole.files().into_iter().find(|file| file.id.is_empty() && file.name.replace('\n', " ") == name));
+        DispatchQueue::main().exec_async(move || match file {
+            Some(Attached { kind, at, here, .. }) if at.is_empty() => came(&marker, name, kind, Some(here)),
+            Some(Attached { kind, at, .. }) => with_mails(|mails| mails.tell(Event::Bytes(mail, at, Box::new(move |bytes| DispatchQueue::main().exec_async(move || came(&marker, name, kind, bytes)))))),
+            None => came(&marker, name, String::new(), None),
+        });
+    }))));
+}
+
+/// That file is here, or cannot be had.
+fn came(marker: &str, name: String, kind: String, bytes: Option<Vec<u8>>) {
+    let Some(sheet) = find(marker) else { return };
+    sheet.waiting.set(sheet.waiting.get() - 1);
+    match bytes {
+        Some(bytes) => sheet.add(File { name, kind, id: String::new(), bytes }, true),
+        None => {
+            // One that was to leave at once stays, so that nobody gets a mail that speaks of a file and has none.
+            sheet.due.take();
+            sheet.tell("A file is missing", &format!("\u{201c}{name}\u{201d} could not be fetched from your mail service. Attach it again before you send this."));
+        }
+    }
+    sheet.ready();
 }
 
 pub fn photos() -> usize {
