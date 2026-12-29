@@ -786,6 +786,27 @@ mod tests {
     }
 
     #[test]
+    fn a_scheduled_mail_waits_while_it_is_changed() {
+        let path = std::env::temp_dir().join(format!("email-held-{}.db", std::process::id()));
+        let mut store = Store::open(&path).unwrap();
+        store.0.execute_batch("INSERT INTO accounts (id, name, address, color) VALUES (1, 'a', 'a@mail.example', 0)").unwrap();
+        let written = |raw: &'static [u8]| Written { account: 1, raw, marker: "a@mail.example", thread: None, old: false, remind: 0 };
+        let id = store.write(&written(b"Whole"), Some(9_000_000)).unwrap().unwrap();
+        // The person begins to change it, and half of the new text is saved.
+        assert!(store.take_back(id).unwrap());
+        assert_eq!(store.write(&written(b"Hal"), None).unwrap(), Some(id));
+        let wish = |store: &Store| store.0.query_row("SELECT wish FROM outbox", [], |row| row.get::<_, u8>(0)).unwrap();
+        assert_eq!((wish(&store), store.scheduled(0).unwrap().len(), store.unsent(99_000_000).unwrap().len()), (KEEP, 0, 0), "its time comes and nothing leaves");
+        // A second word to hold it says that there is nothing to hold, which the app takes for too late. So it is said once.
+        assert!(!store.take_back(id).unwrap());
+        // The window closes before the time.
+        let again = store.write(&written(b"Whole again"), Some(9_000_000)).unwrap();
+        assert_eq!((again, wish(&store), store.scheduled(0).unwrap()), (Some(id), SEND, vec![(1, "a@mail.example".into(), 9_000_000)]));
+        drop(store);
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
+    }
+
+    #[test]
     fn a_draft_is_found_again_after_every_new_text() {
         let path = std::env::temp_dir().join(format!("email-heir-{}.db", std::process::id()));
         let mut store = Store::open(&path).unwrap();

@@ -12,7 +12,7 @@ test: a_draft_is_found_again_after_every_new_text
 
 # Follow a draft by its marker, never by its number
 
-Reviewed: 98485ee806a9026f
+Reviewed: 74228e35df2de22f
 Sources: `engine/src/outbox.rs`, `mac/src/reader.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ Every save of a draft deletes its mail and adds another one with a new number. A
 
 ## Verification
 
-Run `cargo test --locked --release -p engine a_draft_is_found_again_after_every_new_text`. The [regression](../../../engine/src/outbox.rs#L789) saves an invented draft twice, and checks that the first number leads nowhere and the marker and the conversation both lead to the new one. The window itself has to be tried on a Mac.
+Run `cargo test --locked --release -p engine a_draft_is_found_again_after_every_new_text`. The [regression](../../../engine/src/outbox.rs#L810) saves an invented draft twice, and checks that the first number leads nowhere and the marker and the conversation both lead to the new one. The window itself has to be tried on a Mac.

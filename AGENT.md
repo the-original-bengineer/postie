@@ -331,7 +331,9 @@ The Inbox and the other mailboxes have headings for today, yesterday and earlier
 
 **Archive** is the first button of a row under the pointer. **Mark as Spam** is in the menus only, beside **Block Sender**, because Google counts every mail of a conversation that is marked and tells the administrator of a company about many of them.
 
-The window for writing shows only what every mail needs. **Aa** shows and hides the row with fonts, lists and colours, and the next window opens as you left it. **More** has a picture for the text, your templates, a nudge and **Delete Draft**.
+The window for writing shows only what every mail needs. **Aa** shows and hides the row with fonts, lists and colours, and the next window opens as you left it. **More** has a picture for the text, your templates, a nudge and **Delete Draft**. In an answer it also turns a reply to one person into one to everybody, or back, and keeps your text. The arrow on a name in To, Cc or Bcc shows the address. **Send**, **Attach Files** and the looks of the text are in the menu bar too.
+
+A mail that is to leave later waits as soon as you change something in it, and gets its time again when you close the window. **More**, **Cancel Scheduled Sending** makes it a draft again.
 
 Subscriptions has one button beside each sender, which does what helps most. Press the sender for the rest, such as **Auto-Read**, which keeps their mail in the Inbox and marks it as read, and **Block**.
 

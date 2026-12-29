@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSDragOperation, NSDraggingInfo, NSPasteboard, NSPasteboardTypeString, NSTokenField};
-use objc2_foundation::{NSObjectProtocol, NSRect, NSString};
+use objc2_foundation::{NSCharacterSet, NSObjectProtocol, NSRect, NSString};
 
 /// What was last lifted or copied out of a field: the field, its people, and the text that stands for them outside.
 struct Lifted {
@@ -88,6 +88,11 @@ impl Recipients {
             (another && lifted.text == text && lifted.people.iter().all(|one| !addresses(one).is_empty())).then(|| (lifted.from.clone(), lifted.people.clone()))
         })
     }
+}
+
+/// A list comes in split at semicolons and lines too, as Outlook and a column of a table give it.
+pub fn split(field: &NSTokenField) {
+    field.setTokenizingCharacterSet(Some(&NSCharacterSet::characterSetWithCharactersInString(&NSString::from_str(",;\n\r"))));
 }
 
 /// One of the ways that the source allows. The plain one comes first: it shows no plus sign, and the source takes nothing away by itself.

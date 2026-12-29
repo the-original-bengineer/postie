@@ -155,6 +155,29 @@ pub fn hand_over(from: &[String], to: &[String], moved: &[String]) -> (Vec<Strin
     (left, there)
 }
 
+/// What a field for recipients makes of a list that comes in at once, already split at its commas, semicolons and lines. Outlook writes "Chen, Laura <laura@mail.example>", whose
+/// name was split as well, and a name alone that stands right before somebody belongs to them.
+pub fn gathered(parts: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = vec![];
+    let mut loose = String::new();
+    for part in parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()) {
+        match &*addresses(part) {
+            [(name, address)] if !loose.is_empty() && !name.is_empty() => all.push(crate::compose::person(&format!("{}, {}", loose.trim_start_matches('"'), name.trim_end_matches('"')), address)),
+            found => {
+                all.extend((!loose.is_empty()).then(|| loose.clone()));
+                if found.is_empty() {
+                    loose = part.into();
+                    continue;
+                }
+                all.push(part.into());
+            }
+        }
+        loose.clear();
+    }
+    all.extend((!loose.is_empty()).then_some(loose));
+    all
+}
+
 /// The words of a text in small letters without accents, each behind a space.
 pub fn spaced(text: &str) -> String {
     let mut words = String::new();
@@ -179,6 +202,15 @@ mod tests {
         assert_eq!(read(r#""Book, Shop" <Shop@Mail.example>, budi@mail.example"#), ["Book, Shop|shop@mail.example", "|budi@mail.example"]);
         assert_eq!(read(r#"Ratna "Nana" P <r@c.example>,, x, "a@b.example" <a@b.example>"#), [r#"Ratna "Nana" P|r@c.example"#, "|a@b.example"]);
         assert!(read("undisclosed-recipients:;").is_empty());
+    }
+
+    #[test]
+    fn a_list_from_outlook_becomes_people() {
+        let read = |text: &str| gathered(&text.split([',', ';', '\n']).map(String::from).collect::<Vec<_>>());
+        assert_eq!(read("Ana Reyes <ana@mail.example>; budi@mail.example;\nc@mail.example; "), ["Ana Reyes <ana@mail.example>", "budi@mail.example", "c@mail.example"]);
+        assert_eq!(read("Chen, Laura <laura@mail.example>; \"Moss, Tom\" <tom@mail.example>"), ["\"Chen, Laura\" <laura@mail.example>", "\"Moss, Tom\" <tom@mail.example>"]);
+        assert_eq!(read("Laura"), ["Laura"], "what somebody typed stays as it is");
+        assert_eq!(read("Laura; budi@mail.example; Tom"), ["Laura", "budi@mail.example", "Tom"]);
     }
 
     #[test]

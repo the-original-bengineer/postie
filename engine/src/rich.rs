@@ -351,6 +351,35 @@ pub fn from_html(html: &str) -> Vec<Line> {
     reader.lines
 }
 
+/// What another program put on the pasteboard as HTML, with the looks that belong to the words: bold, links, lists and the like, and never its fonts, sizes and colours. Nothing where
+/// the plain text says as much, or says it better, as with a table.
+pub fn pasted(html: &str) -> Option<Vec<Line>> {
+    let dom = parse(html);
+    if dom.nodes.iter().any(|node| node.tag == Tag::Table) {
+        return None;
+    }
+    let mut lines = from_html(html);
+    for line in &mut lines {
+        // A picture of a page would be fetched by everybody who gets the mail.
+        line.pieces.retain(|piece| matches!(piece, Piece::Text(..)));
+        (line.side, line.deep) = (Side::Left, if line.list == List::None { 0 } else { line.deep });
+        let mut pieces: Vec<Piece> = vec![];
+        for piece in line.pieces.drain(..) {
+            let Piece::Text(text, look) = piece else { continue };
+            let link = crate::compose::address_of(&look.link);
+            let is_link = ["http", "mailto:", "tel:"].iter().any(|good| look.link.trim().to_ascii_lowercase().starts_with(good));
+            let look = Look { color: None, size: None, family: String::new(), link: if is_link { link } else { String::new() }, ..look };
+            match pieces.last_mut() {
+                Some(Piece::Text(before, known)) if *known == look => before.push_str(&text),
+                _ => pieces.push(Piece::Text(text, look)),
+            }
+        }
+        line.pieces = pieces;
+    }
+    let says_more = |line: &Line| line.list != List::None || line.quote || line.pieces.iter().any(|piece| matches!(piece, Piece::Text(text, look) if *look != Look::default() && !text.trim().is_empty()));
+    lines.iter().any(says_more).then_some(lines)
+}
+
 /// Stands between an answer and the mail that it answers.
 pub const GAP: &str = "<br>";
 
@@ -407,6 +436,24 @@ pub fn hands_on(quote: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_pasted_keeps_its_looks_and_not_its_fonts() {
+        let page = "<meta charset='utf-8'><p style=\"color:#ff0000;font-family:Papyrus;font-size:31px;text-align:center\">The <b>offer</b> is <a href=\"https://a.example/x\">here</a>.<img src=\"https://a.example/1.png\"></p><ul><li>One</li><li>Two</li></ul>";
+        let lines = pasted(page).unwrap();
+        let bold = Look { bold: true, ..Look::default() };
+        let link = Look { link: "https://a.example/x".into(), ..Look::default() };
+        let text = |text: &str, look: &Look| Piece::Text(text.into(), look.clone());
+        let plain = Look::default();
+        assert_eq!(lines[0], Line { pieces: vec![text("The ", &plain), text("offer", &bold), text(" is ", &plain), text("here", &link), text(".", &plain)], ..Line::default() });
+        assert_eq!(lines.iter().filter(|line| line.list == List::Bullets).count(), 2);
+        // Google Docs wraps everything in a <b> that is not bold.
+        let docs = pasted("<b style=\"font-weight:normal\"><p><span style=\"font-weight:400\">Plain</span> <span style=\"font-weight:700\">strong</span></p></b>").unwrap();
+        assert_eq!(docs[0].pieces, [text("Plain ", &plain), text("strong", &bold)]);
+        assert!(pasted("<div style=\"color:red\">fn main() {<br>&nbsp; &nbsp; go();<br>}</div>").is_none(), "the plain text has the same words with their spaces");
+        assert!(pasted("<table><tr><td><b>1</b></td><td>2</td></tr></table>").is_none(), "a table is better off with its tabs");
+        assert!(pasted("<a href=\"javascript:go()\">Go</a> <a href=\"#top\">up</a>").is_none());
+    }
+
     use super::*;
 
     #[test]

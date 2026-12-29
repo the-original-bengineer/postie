@@ -2038,6 +2038,11 @@ const PAGES: [(&str, &str); 5] = [
 ];
 
 /// The menu bar after a change of the accounts or the keys. macOS puts entries of its own into it, and would do so once more in a new one.
+/// What only the window for writing answers to. Everywhere else macOS shows these greyed.
+const WRITING: [&str; 17] = [
+    "sendMail:", "sendLater:", "attachFiles:", "makeBold:", "makeItalic:", "makeUnderlined:", "makeStruck:", "makeBullets:", "makeNumbers:", "moveIn:", "moveOut:", "makeLeft:", "makeCenter:", "makeRight:", "makeQuote:", "makeLink:", "makePlain:",
+];
+
 fn renew_menu(bar: &NSMenu, accounts: impl Fn() -> Vec<Retained<NSMenuItem>>) {
     for menu in bar.itemArray().to_vec().iter().filter_map(|holder| holder.submenu()) {
         let mut at = None;
@@ -2047,6 +2052,8 @@ fn renew_menu(bar: &NSMenu, accounts: impl Fn() -> Vec<Retained<NSMenuItem>>) {
                 deed::ALL.get(tag).inspect(|deed| keys::show(item, keys::of(**deed)));
             } else if action == Some(sel!(command:)) {
                 keys::KEYS.get(tag).inspect(|key| keys::show(item, key.keys()));
+            } else if let Some(name) = action.map(|action| action.name().to_string_lossy().into_owned()).filter(|name| WRITING.iter().any(|one| one == name)) {
+                keys::show(item, keys::of_writing(&name));
             } else if action == Some(sel!(goToAccount:)) {
                 at.get_or_insert(n);
                 menu.removeItem(item);
@@ -2073,6 +2080,8 @@ pub fn menu() {
         Do(&'static str, Sel, &'static str, Held),
         Deed(Deed),
         Key(&'static str, What),
+        /// A method of the window for writing.
+        Write(&'static str, &'static str),
         Page(usize),
         /// A place for the mail.
         Pane(usize),
@@ -2082,7 +2091,7 @@ pub fn menu() {
         Services,
         Accounts,
     }
-    use Entry::{Accounts, Do, Grey, Key, Line, Page, Pane, Services, Talks};
+    use Entry::{Accounts, Do, Grey, Key, Line, Page, Pane, Services, Talks, Write};
     let Some(mtm) = MainThreadMarker::new() else { return };
     let app = NSApplication::sharedApplication(mtm);
     let (none, cmd) = (Held::empty(), Held::Command);
@@ -2117,7 +2126,7 @@ pub fn menu() {
             Do("Hide Mailwoot", sel!(hide:), "h", cmd), Do("Hide Others", sel!(hideOtherApplications:), "h", more(Held::Option)), Do("Show All", sel!(unhideAllApplications:), "", none), Line,
             Do("Quit Mailwoot", sel!(terminate:), "q", cmd),
         ]),
-        ("File", vec![Key("New Message", What::New), Key("Check for Mail", What::Refresh), Line, Do("Import Mail\u{2026}", sel!(importMail:), "", none), Do("Stop Importing", sel!(stopImport:), "", none), Line, Do("Close Window", sel!(performClose:), "w", cmd), Entry::Deed(Deed::Print)]),
+        ("File", vec![Key("New Message", What::New), Key("Check for Mail", What::Refresh), Line, Do("Import Mail\u{2026}", sel!(importMail:), "", none), Do("Stop Importing", sel!(stopImport:), "", none), Line, Write("Attach Files\u{2026}", "attachFiles:"), Line, Do("Close Window", sel!(performClose:), "w", cmd), Entry::Deed(Deed::Print)]),
         ("Edit", vec![
             Do("Undo", sel!(undo:), "z", cmd), Do("Redo", sel!(redo:), "z", more(Held::Shift)), Line, Do("Cut", sel!(cut:), "x", cmd), Do("Copy", sel!(copy:), "c", cmd),
             Do("Paste", sel!(paste:), "v", cmd), Do("Paste without Style", sel!(pasteAsPlainText:), "v", more(Held::Option | Held::Shift)), Do("Select All", sel!(selectAll:), "a", cmd), Line,
@@ -2129,9 +2138,16 @@ pub fn menu() {
             Key("Go to Sent", What::Go(Folder::Sent)), Line, Pane(0), Pane(1), Pane(2), Line, Talks, Line, Do("Show Sidebar", sel!(toggleSidebar:), "s", more(Held::Control)),
         ]),
         ("Message", vec![
+            Write("Send", "sendMail:"), Write("Send Later\u{2026}", "sendLater:"), Line,
             Entry::Deed(Deed::Reply), Entry::Deed(Deed::ReplyAll), Entry::Deed(Deed::Forward), Line, Entry::Deed(Deed::Accept), Entry::Deed(Deed::Maybe), Entry::Deed(Deed::Decline), Line, Entry::Deed(Deed::Archive), Entry::Deed(Deed::Flag), Entry::Deed(Deed::Trash), Entry::Deed(Deed::Move),
             Entry::Deed(Deed::Labels), Entry::Deed(Deed::Snooze), Entry::Deed(Deed::Chase), Entry::Deed(Deed::Pin), Line, Entry::Deed(Deed::Read), Do("Mark All as Read\u{2026}", sel!(readAll:), "", none), Entry::Deed(Deed::Spam), Entry::Deed(Deed::Rule), Entry::Deed(Deed::Block), Entry::Deed(Deed::Leave), Line,
             Entry::Deed(Deed::Popout), Entry::Deed(Deed::CopyLink), Entry::Deed(Deed::Pdf), Entry::Deed(Deed::Original),
+        ]),
+        ("Format", vec![
+            Write("Bold", "makeBold:"), Write("Italic", "makeItalic:"), Write("Underline", "makeUnderlined:"), Write("Strikethrough", "makeStruck:"), Line,
+            Write("Bulleted List", "makeBullets:"), Write("Numbered List", "makeNumbers:"), Write("Indent", "moveIn:"), Write("Outdent", "moveOut:"), Line,
+            Write("Align Left", "makeLeft:"), Write("Center", "makeCenter:"), Write("Align Right", "makeRight:"), Line,
+            Write("Quote", "makeQuote:"), Write("Add Link\u{2026}", "makeLink:"), Line, Write("Clear Formatting", "makePlain:"),
         ]),
         ("Window", vec![
             Do("Minimize", sel!(performMiniaturize:), "m", cmd), Do("Zoom", sel!(performZoom:), "m", more(Held::Control | Held::Option)), Line, Do("Message Viewer", sel!(messageViewer:), "0", cmd), Line,
@@ -2183,6 +2199,11 @@ pub fn menu() {
                             _ => "paperplane",
                         });
                     }
+                    item
+                }
+                Write(title, name) => {
+                    let item = make(title, std::ffi::CString::new(name).ok().map(|name| Sel::register(&name)));
+                    keys::show(&item, keys::of_writing(name));
                     item
                 }
                 Page(n) => {

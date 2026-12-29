@@ -12,7 +12,7 @@ test: fills_in_only_what_goes_on
 
 # Never let a suggestion write over typed letters
 
-Reviewed: acec16840e53f14e
+Reviewed: 8bb1257b676ed661
 Sources: `engine/src/people.rs`, `engine/src/compose.rs`, `mac/src/recipients.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ Choose a suggestion only when it [goes on](../../../engine/src/people.rs) where 
 
 ## Verification
 
-Run `cargo test --locked -p engine people` and `cargo test --locked -p engine compose`. The [regression](../../../engine/src/people.rs#L236) has names that go on and names that only have the letters inside. How AppKit drags, drops and shows the list needs a Mac.
+Run `cargo test --locked -p engine people` and `cargo test --locked -p engine compose`. The [regression](../../../engine/src/people.rs#L268) has names that go on and names that only have the letters inside. How AppKit drags, drops and shows the list needs a Mac.

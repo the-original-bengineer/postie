@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSSelectionAffinity, NSAttachmentAttributeName, NSAttributedStringAttachmentConveniences, NSColor, NSColorSpace, NSDragOperation, NSDraggingInfo, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask, NSForegroundColorAttributeName,
     NSImage, NSLinkAttributeName, NSMutableParagraphStyle, NSParagraphStyle, NSParagraphStyleAttributeName, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
     NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockLayer, NSTextBlockValueType, NSTextList, NSTextTab, NSTextView,
-    NSUnderlineStyleAttributeName, NSBitmapImageRep, NSBitmapImageFileType,
+    NSPasteboardType, NSPasteboardTypeHTML, NSUnderlineStyleAttributeName, NSBitmapImageRep, NSBitmapImageFileType,
 };
 use objc2_foundation::{
     NSValue, NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSMutableDictionary, NSNumber, NSPoint, NSRange, NSRect, NSRectEdge, NSSize, NSString, NSURL,
@@ -24,12 +24,16 @@ const CODE: &str = "Menlo";
 /// What a picture is called after `cid:`, kept with its place in the text.
 const NAME: &str = "MailwootPicture";
 const STEP: f64 = 36.0;
+/// What was copied out of a text of ours, with everything that it can have here.
+const OWN: &str = "local.bengineer.mailwoot.text";
 
 /// What a person drops or pastes.
 pub enum Given {
     Files(Vec<std::path::PathBuf>),
     /// A picture as PNG, for the text.
     Picture(Vec<u8>),
+    /// Text with its looks.
+    Text(Vec<Line>),
 }
 
 #[derive(Default)]
@@ -80,10 +84,24 @@ define_class!(
             }
         }
 
+        /// What is copied goes out as the text view has it, and once more as we read it, so that it comes back whole.
+        #[unsafe(method(writeSelectionToPasteboard:types:))]
+        fn copy_out(&self, board: &NSPasteboard, types: &NSArray<NSPasteboardType>) -> bool {
+            // SAFETY: the method of the class above takes the same.
+            let done: bool = unsafe { msg_send![super(self), writeSelectionToPasteboard: board, types: types] };
+            if done && self.selectedRange().length > 0 {
+                let own = NSString::from_str(OWN);
+                // SAFETY: nobody has to give the text later, so there is no owner.
+                unsafe { board.addTypes_owner(&NSArray::from_slice(&[&*own]), None) };
+                board.setString_forType(&NSString::from_str(&engine::rich::to_html(&self.chosen())), &own);
+            }
+            done
+        }
+
         /// Files and pictures go to the mail. Text comes in with the looks it can have here, never with fonts of a web page.
         #[unsafe(method(paste:))]
         fn paste(&self, sender: Option<&AnyObject>) {
-            if !self.take(&NSPasteboard::generalPasteboard()) {
+            if !self.take(&NSPasteboard::generalPasteboard()) && !self.take_text(&NSPasteboard::generalPasteboard()) {
                 // SAFETY: the method of the class above takes the sender.
                 let () = unsafe { msg_send![super(self), pasteAsPlainText: sender] };
             }
@@ -347,16 +365,21 @@ impl Editor {
         this.setHorizontallyResizable(false);
         this.setMinSize(NSSize::new(0.0, 40.0));
         this.setMaxSize(NSSize::new(f64::MAX, f64::MAX));
-        let (replaces, spells) = settings::with(|settings| (settings.autocorrect, settings.spellcheck));
-        this.setAutomaticQuoteSubstitutionEnabled(replaces);
-        this.setAutomaticDashSubstitutionEnabled(replaces);
-        this.setAutomaticTextReplacementEnabled(replaces);
-        this.setAutomaticSpellingCorrectionEnabled(replaces);
-        this.setContinuousSpellCheckingEnabled(spells);
+        this.help();
         // SAFETY: the name is one that AppKit exports.
         this.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
         this.usual();
         this
+    }
+
+    /// How macOS helps while somebody types, as the settings say.
+    pub fn help(&self) {
+        let (replaces, spells) = settings::with(|settings| (settings.autocorrect, settings.checks_spelling));
+        self.setAutomaticQuoteSubstitutionEnabled(replaces);
+        self.setAutomaticDashSubstitutionEnabled(replaces);
+        self.setAutomaticTextReplacementEnabled(replaces);
+        self.setAutomaticSpellingCorrectionEnabled(replaces);
+        self.setContinuousSpellCheckingEnabled(spells);
     }
 
     /// What is typed next has no looks of its own.
@@ -366,7 +389,35 @@ impl Editor {
         self.setInsertionPointColor(Some(&ns(themed(|t| t.accent_hex))));
     }
 
-    fn take(&self, board: &NSPasteboard) -> bool {
+    /// Text with looks that it can have here. Anything else is left to the plain way.
+    fn take_text(&self, board: &NSPasteboard) -> bool {
+        // SAFETY: the name is one that AppKit exports.
+        let html = |kind: &NSString| board.stringForType(kind).map(|html| html.to_string());
+        let lines = html(&NSString::from_str(OWN)).map(|html| engine::rich::from_html(&html)).or_else(|| engine::rich::pasted(&html(unsafe { NSPasteboardTypeHTML })?));
+        let (Some(lines), Some(take), true) = (lines, &*self.ivars().given.borrow(), self.isEditable()) else { return false };
+        take(Given::Text(lines));
+        true
+    }
+
+    /// The chosen lines. Words out of one point of a list are only words, and the line that begins behind the last return has nothing yet.
+    fn chosen(&self) -> Vec<Line> {
+        let (range, text) = (self.selectedRange(), self.string());
+        let begins = |at: usize| at == 0 || matches!(text.characterAtIndex(at - 1), 10 | 13 | 0x2029);
+        let mut lines = self.lines(range);
+        let start = text.paragraphRangeForRange(NSRange::new(range.location, 0)).location;
+        // A point of a list begins with its sign between two tabs, which nobody chooses with it.
+        let before = text.substringWithRange(NSRange::new(start, range.location - start)).to_string();
+        let is_whole = before.is_empty() || before.starts_with('\t') && before.ends_with('\t') && before.matches('\t').count() == 2;
+        if (!is_whole || lines.len() == 1 && !before.is_empty()) && let Some(first) = lines.first_mut() {
+            *first = Line { pieces: std::mem::take(&mut first.pieces), ..Line::default() };
+        }
+        if begins(range.location + range.length) && let Some(last) = lines.last_mut() {
+            *last = Line::default();
+        }
+        lines
+    }
+
+    pub fn take(&self, board: &NSPasteboard) -> bool {
         // SAFETY: the names are ones that AppKit exports.
         let (file, png, tiff) = unsafe { (NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF) };
         let items = board.pasteboardItems().map(|items| items.to_vec()).unwrap_or_default();
@@ -565,6 +616,15 @@ impl Editor {
                     (one.list, one.deep) = if off { (List::None, 0) } else { (want, one.deep.max(1)) };
                 });
             }
+        }
+    }
+
+    /// Puts in what was pasted. A list that it ends with goes on.
+    pub fn paste_in(&self, lines: &[Line], source: Source) {
+        self.insert(lines, source);
+        if let Some(last) = lines.last().filter(|last| last.list != List::None) {
+            // SAFETY: the values have the types that AppKit expects.
+            unsafe { self.setTypingAttributes(&looks(&Look::default(), last)) };
         }
     }
 

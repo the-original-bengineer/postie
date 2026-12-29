@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: 70d23d7c5e3d1f7c
+Reviewed: d41950cf629756b3
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,7 +21,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2287-L2296) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1813) builds the UI. [Mail requests](../../../mac/src/mails.rs#L767-L778) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1322) receives results.
+[Startup](../../../mac/src/main.rs#L2308-L2317) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1813) builds the UI. [Mail requests](../../../mac/src/mails.rs#L767-L778) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1322) receives results.
 
 ## Connected to
 
@@ -42,9 +42,9 @@ The [menu bar](../../../mac/src/tray.rs) shows what [menu](../../../agent/src/me
 
 An answer written on Needs You, or a nudge written on Follow Up, leaves through [its window](../../../mac/src/composer.rs), which stays out of sight unless it has something to ask, so every check before sending holds there too.
 
-To, Cc and Bcc are [fields of their own kind](../../../mac/src/recipients.rs), because AppKit drops a recipient on another field as the bare text of the name. There the person goes over with the address and leaves the first field.
+To, Cc and Bcc are [fields of their own kind](../../../mac/src/recipients.rs), because AppKit drops a recipient on another field as the bare text of the name. There the person goes over with the address and leaves the first field. The menu bar reaches the window for writing through the methods in `WRITING`, which nothing else answers to.
 
-The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2372-L2375). Workers return data to Mac controls.
+The app starts [agent access, morning scheduling and calendar work](../../../mac/src/main.rs#L2393-L2396). Workers return data to Mac controls.
 
 ## See
 
