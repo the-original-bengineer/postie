@@ -516,6 +516,11 @@ impl Page {
         state.ends.set(0.0);
     }
 
+    /// The line that `Form::search` has put here.
+    pub fn finder(&self) -> Option<Retained<NSTextField>> {
+        self.ivars().finds.borrow().as_ref().map(|(field, _)| field.clone())
+    }
+
     /// Marks these words. Says how far down the first of them stand.
     pub fn seek(&self, words: &str) -> Option<f64> {
         *self.ivars().sought.borrow_mut() = words.to_lowercase();

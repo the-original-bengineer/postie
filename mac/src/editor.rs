@@ -6,7 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSSelectionAffinity, NSAttachmentAttributeName, NSAttributedStringAttachmentConveniences, NSColor, NSColorSpace, NSDragOperation, NSDraggingInfo, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask, NSForegroundColorAttributeName,
+    NSSelectionAffinity, NSAttachmentAttributeName, NSBackgroundColorAttributeName, NSAttributedStringAttachmentConveniences, NSColor, NSColorSpace, NSDragOperation, NSDraggingInfo, NSFont, NSFontAttributeName, NSFontManager, NSFontTraitMask, NSForegroundColorAttributeName,
     NSImage, NSLinkAttributeName, NSMutableParagraphStyle, NSParagraphStyle, NSParagraphStyleAttributeName, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
     NSStrikethroughStyleAttributeName, NSTextAlignment, NSTextAttachment, NSTextBlock, NSTextBlockLayer, NSTextBlockValueType, NSTextList, NSTextTab, NSTextView,
     NSUnderlineStyleAttributeName, NSBitmapImageRep, NSBitmapImageFileType,
@@ -394,6 +394,48 @@ impl Editor {
             storage.setAttributedString(&make(lines, source));
         }
         self.usual();
+    }
+
+    /// All that stands here as it is, for `put_back`.
+    pub fn keep(&self) -> Retained<NSAttributedString> {
+        // SAFETY: the storage belongs to this view.
+        unsafe { self.textStorage() }.map_or_else(|| NSAttributedString::new(), |storage| Retained::into_super(NSMutableAttributedString::from_attributed_nsstring(&storage)))
+    }
+
+    pub fn put_back(&self, kept: &NSAttributedString) {
+        // SAFETY: the storage belongs to this view.
+        if let Some(storage) = unsafe { self.textStorage() } {
+            storage.setAttributedString(kept);
+        }
+    }
+
+    /// Shows what was kept with other lines in the place of this range, and marks what is new in them. It is only to be looked at: nothing here can be undone, and `put_back` ends it.
+    pub fn preview(&self, kept: &NSAttributedString, range: NSRange, lines: &[Line], source: Source, marks: impl Fn(&str, &str) -> Vec<std::ops::Range<usize>>) {
+        self.put_back(kept);
+        // SAFETY: the storage belongs to this view.
+        let Some(storage) = (unsafe { self.textStorage() }) else { return };
+        let (old, new) = (storage.string().substringWithRange(range).to_string(), make(lines, source));
+        storage.replaceCharactersInRange_withAttributedString(range, &new);
+        let new = new.string().to_string();
+        let ground = ns(themed(|t| t.accent_hex)).colorWithAlphaComponent(if themed(|t| t.dark) { 0.42 } else { 0.17 });
+        // SAFETY: the view was made with this manager.
+        let Some(manager) = (unsafe { self.layoutManager() }) else { return };
+        let long = |text: &str| text.encode_utf16().count();
+        for mark in marks(&old, &new) {
+            let place = NSRange::new(range.location + long(&new[..mark.start]), long(&new[mark]));
+            // SAFETY: a colour is what AppKit expects under this name, and the range lies inside the text.
+            unsafe { manager.addTemporaryAttribute_value_forCharacterRange(NSBackgroundColorAttributeName, &ground, place) };
+        }
+    }
+
+    /// The lines in any range. Whatever begins in the middle of a line is no entry of a list of its own.
+    pub fn part(&self, range: NSRange) -> Vec<Line> {
+        let mut lines = self.lines(range);
+        let is_inside = range.location > 0 && !matches!(self.string().characterAtIndex(range.location - 1), 10 | 13 | 0x2029);
+        if is_inside && let Some(first) = lines.first_mut() {
+            *first = Line { pieces: std::mem::take(&mut first.pieces), side: first.side, ..Line::default() };
+        }
+        lines
     }
 
     pub fn read(&self) -> Vec<Line> {

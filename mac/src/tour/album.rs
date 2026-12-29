@@ -209,7 +209,7 @@ fn all() -> Vec<Step> {
         ("draft to two people", || { composer::write_person(false); composer::write_person(true); typed("mark@harborgoods.example"); typed(","); }, Here(|| true), Front),
         ("draft to one person again", || composer::write_person(false), Here(|| true), Nothing),
         ("draft to nobody chosen", || { println!("recipients: {}", crate::capsule::known()); composer::choose_people(false); }, Here(|| true), Nothing),
-        ("draft writes", || press("Draft Reply"), Late(|| { let (text, writes) = composer::in_front(); !writes || !text.contains(NOTES) }), Front),
+        ("draft writes", composer::word_it, Late(|| composer::in_front().1 || drafted("Laura")), Front),
         ("draft done", || (), Late(|| drafted("Laura")), Front),
         ("draft done in a small window", || small(true), Here(|| true), Front),
         ("draft in a large window again", || small(false), Here(|| true), Nothing),
@@ -217,7 +217,7 @@ fn all() -> Vec<Step> {
         ("draft deleted", || tap_all(spot(|press| matches!(press, Press::Discard(_)))), Here(|| spot(|press| matches!(press, Press::Discard(_))).is_none()), Nothing),
         ("german mail", || open("Messestand"), Here(|| is_open("Messestand")), Nothing),
         ("german notes", || answer("fotos kommen morgen. noch ca 200 prospekte"), Here(other), Front),
-        ("german draft", || press("Draft Reply"), Late(|| drafted("Jonas")), Front),
+        ("german draft", composer::word_it, Late(|| drafted("Jonas")), Front),
         ("german draft deleted", || press("Delete"), Here(|| !other()), Nothing),
 
         ("order", || open("Forty more"), Here(|| is_open("Forty more")), Nothing),
@@ -342,6 +342,6 @@ fn all() -> Vec<Step> {
         ("dark window", || { theme("dark"); crate::toast::hide(); open("Four things"); }, Here(|| crate::draw::themed(|t| t.dark) && is_open("Four things")), Main),
         ("dark photos", || open("winter menu"), Late(|| is_open("winter menu") && photos() > 1), Main),
         ("dark draft notes", || { open("Thursday"); answer(NOTES); }, Here(other), Front),
-        ("dark draft done", || press("Draft Reply"), Late(|| drafted("Laura")), Front),
+        ("dark draft done", composer::word_it, Late(|| drafted("Laura")), Front),
     ]
 }

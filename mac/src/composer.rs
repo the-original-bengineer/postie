@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agenda::offer;
@@ -44,6 +43,9 @@ use crate::touch::{drift, is_still};
 use crate::recipients::{self, Recipients};
 use crate::{chase, pictures, planner, scenes, settings, with_mails, with_window};
 
+mod reword;
+pub use reword::{choose, drafted, word_it};
+
 /// What to begin with.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Start {
@@ -77,8 +79,6 @@ const PAUSE: Duration = Duration::from_secs(10);
 const MOST: usize = 25 << 20;
 /// The button that shows the row with the looks of the text.
 const FORMAT: &str = "Format";
-/// The button that lets the model write.
-const DRAFT: (&str, &str, &str) = ("Draft Reply", "Write a draft of this answer. What you have typed are its notes.", "wand.and.stars");
 pub const FONTS: [&str; 9] = ["Sans Serif", "Arial", "Courier New", "Georgia", "Helvetica Neue", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"];
 pub const SIZES: [u16; 8] = [10, 12, 14, 16, 18, 22, 26, 32];
 
@@ -152,8 +152,10 @@ pub struct Sheet {
     first: RefCell<String>,
     /// Why the draft could not be saved, as the person has heard already.
     refused: RefCell<String>,
-    /// While the model writes: what stops it, and the text that stood here before.
-    drafting: RefCell<Option<(Arc<AtomicBool>, Vec<Line>)>>,
+    /// The panel in which a helper words the text anew, while it is open.
+    word: RefCell<Option<Rc<reword::Word>>>,
+    /// The toast that says so and can take it back, as long as nothing was typed since.
+    told: Cell<Option<u32>>,
 }
 
 struct Buttons {
@@ -411,6 +413,20 @@ define_class!(
         fn make_bullets(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Bullets)); }
         #[unsafe(method(moveIn:))]
         fn move_in(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Deeper)); }
+        /// While new words are only looked at, the text is not the one that the changes before were made in, so Undo gives up the new words and nothing else.
+        #[unsafe(method(undo:))]
+        fn undo(&self, _sender: Option<&AnyObject>) {
+            self.with(|sheet| if sheet.is_wording() { sheet.unword() } else { _ = sheet.window.undoManager().inspect(|undo| undo.undo()) });
+        }
+        #[unsafe(method(redo:))]
+        fn redo(&self, _sender: Option<&AnyObject>) {
+            self.with(|sheet| if !sheet.is_wording() { _ = sheet.window.undoManager().inspect(|undo| undo.redo()) });
+        }
+        /// Undo and Redo say what they do, as the window would have them.
+        #[unsafe(method(validateMenuItem:))]
+        fn can(&self, item: &NSMenuItem) -> bool {
+            self.may(item)
+        }
         #[unsafe(method(moveOut:))]
         fn move_out(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Higher)); }
     }
@@ -497,7 +513,25 @@ define_class!(
     }
 );
 
+impl Desk {
+    fn ivars_sheet(&self) -> Weak<Sheet> {
+        self.ivars().borrow().clone()
+    }
+}
+
 impl Ground {
+    fn may(&self, item: &NSMenuItem) -> bool {
+        let (is_undo, is_redo) = (item.action() == Some(sel!(undo:)), item.action() == Some(sel!(redo:)));
+        let Some(sheet) = self.sheet().filter(|_| is_undo || is_redo) else { return true };
+        let Some(undo) = sheet.window.undoManager() else { return false };
+        if sheet.is_wording() {
+            item.setTitle(&NSString::from_str(if is_undo { "Undo" } else { "Redo" }));
+            return is_undo;
+        }
+        item.setTitle(&*if is_undo { undo.undoMenuItemTitle() } else { undo.redoMenuItemTitle() });
+        if is_undo { undo.canUndo() } else { undo.canRedo() }
+    }
+
     fn sheet(&self) -> Option<Rc<Sheet>> {
         self.ivars().try_borrow().ok()?.upgrade()
     }
@@ -617,13 +651,6 @@ fn plain(text: &str) -> Vec<Line> {
         before = line;
     }
     all
-}
-
-/// The model wrote more for the answer with this marker, or has ended. One that was stopped is not listened to any more.
-pub fn drafted(marker: &str, job: &Arc<AtomicBool>, text: &str, end: Option<Result<String, &'static str>>) {
-    if let Some(sheet) = find(marker) && sheet.drafting.borrow().as_ref().is_some_and(|(mine, _)| Arc::ptr_eq(mine, job)) {
-        sheet.drafted(text, end);
-    }
 }
 
 fn random() -> String {
@@ -929,31 +956,33 @@ impl Sheet {
             mtm, window, fields, subject, scroll, desk, text, buttons: OnceCell::new(), bar: OnceCell::new(), shown: Cell::new([true, true, false]), accounts, account: Cell::new(0),
             marker: RefCell::default(), thread: Cell::new(None), origin: RefCell::default(), old: Cell::new(false), files: RefCell::default(), quote: RefCell::default(),
             folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
-            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), drafting: RefCell::default(), first: RefCell::default(), refused: RefCell::default(),
+            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), word: RefCell::default(), told: Cell::new(None), first: RefCell::default(), refused: RefCell::default(),
         });
         *ground.ivars().borrow_mut() = Rc::downgrade(&this);
         *this.desk.ivars().borrow_mut() = Rc::downgrade(&this);
         this.make_buttons(&ground);
         // The text view calls these while it changes, so each looks for the window again and holds nothing.
         let (one, two, three) = (Rc::downgrade(&this), Rc::downgrade(&this), Rc::downgrade(&this));
-        this.text.ivars().changed.replace(Some(Box::new(move || if let Some(sheet) = one.upgrade() { sheet.touched() })));
+        this.text.ivars().changed.replace(Some(Box::new(move || if let Some(sheet) = one.upgrade() { sheet.touched(); sheet.word_typed(); })));
         this.text.ivars().sized.replace(Some(Box::new(move || if let Some(sheet) = two.upgrade() { sheet.fit() })));
         let four = Rc::downgrade(&this);
-        this.text.ivars().moved.replace(Some(Box::new(move || if let Some(sheet) = four.upgrade() { sheet.show_look() })));
+        this.text.ivars().moved.replace(Some(Box::new(move || if let Some(sheet) = four.upgrade() { sheet.show_look(); sheet.word_moved(); })));
         this.text.ivars().given.replace(Some(Box::new(move |given| if let Some(sheet) = three.upgrade() { sheet.given(given) })));
         this
     }
 
     /// Apple keeps the bottom of a window free of what matters, because a window often stands half below the screen.
-    fn make_bar(self: &Rc<Self>, is_answer: bool) {
+    fn make_bar(self: &Rc<Self>) {
         let act = |f: fn(&Self)| -> Rc<dyn Fn()> {
             let weak = Rc::downgrade(self);
             Rc::new(move || if let Some(sheet) = weak.upgrade() { f(&sheet) })
         };
         let weak = Rc::downgrade(self);
         let more = move |menu: &NSMenu| if let Some(sheet) = weak.upgrade() { sheet.more(menu) };
-        let mut items = vec![
+        let items = vec![
             Item::Stretch,
+            Item::Star(reword::NAME, reword::HINT, act(Self::turn_word)),
+            Item::Space,
             Item::Press(FORMAT, "Show or hide the fonts, lists and colors", "textformat", Rc::new(|| {
                 settings::change(|settings| settings.shows_format = !settings.shows_format);
                 arrange();
@@ -964,12 +993,7 @@ impl Sheet {
             Item::Press("Send Later", "Send later", "clock", act(Self::ask_later)),
             Item::Main("Send", "Send (\u{2318}\u{21a9})", "paperplane.fill", act(|s| s.send(None))),
         ];
-        let drafts = is_answer && drafts::can();
-        if drafts {
-            items.insert(1, Item::Named(DRAFT.0, DRAFT.1, DRAFT.2, act(Self::draft)));
-            items.insert(2, Item::Space);
-        }
-        self.bar.set(Bar::new(&self.window, if drafts { "answering" } else { "writing" }, items)).ok();
+        self.bar.set(Bar::new(&self.window, "writing", items)).ok();
     }
 
     fn make_buttons(self: &Rc<Self>, ground: &NSView) {
@@ -1061,7 +1085,7 @@ impl Sheet {
 
     /// Puts what there is so far into the window, and asks Gmail for the rest.
     fn begin(self: &Rc<Self>, start: Start) {
-        self.make_bar(matches!(start, Start::Answer(..)));
+        self.make_bar();
         let mine: Vec<String> = self.accounts.iter().map(|(_, _, address)| address.clone()).collect();
         let mut place = None;
         with_window(|w| place = w.place().account);
@@ -1356,6 +1380,9 @@ impl Sheet {
     }
 
     fn lift_original(&self) {
+        if self.is_wording() {
+            return self.tell("Choose the wording first", "Take the new words or keep yours in the panel under the star. Then change the older message.");
+        }
         // As text it can be changed like everything else that stands there, and one Undo brings the message back as it was.
         let (signed, quote) = (self.signed.take(), self.quote.take());
         let mut lines = vec![Line::default()];
@@ -1579,7 +1606,7 @@ impl Sheet {
         let version = self.version.get() + 1;
         self.version.set(version);
         let marker = self.marker.borrow().clone();
-        later(PAUSE, move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.version.get() == version && !sheet.away.get() && sheet.drafting.borrow().is_none()) {
+        later(PAUSE, move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.version.get() == version && !sheet.away.get()) {
             sheet.save();
         });
         self.show_look();
@@ -1599,7 +1626,7 @@ impl Sheet {
     /// Whether nothing in it is the person's own. An answer without a word is none, also when its recipients and subject are filled in.
     fn is_blank(&self) -> bool {
         let untouched = !self.first.borrow().is_empty() && *self.first.borrow() == self.heads_now();
-        self.text.is_empty() && self.files.borrow().iter().all(|file| !file.id.is_empty()) && (untouched || self.subject.stringValue().length() == 0 && self.files.borrow().is_empty() && line(&self.fields[TO]).is_empty())
+        self.has_no_words() && self.files.borrow().iter().all(|file| !file.id.is_empty()) && (untouched || self.subject.stringValue().length() == 0 && self.files.borrow().is_empty() && line(&self.fields[TO]).is_empty())
     }
 
     /// Whom it goes to, and its subject.
@@ -1621,7 +1648,7 @@ impl Sheet {
     fn html(&self) -> String {
         let (signed, quote) = (self.signed.borrow(), self.quote.borrow());
         let gap = if quote.is_empty() { "" } else { rich::GAP };
-        format!("{}{signed}{gap}{quote}", rich::to_html(&self.text.read()))
+        format!("{}{signed}{gap}{quote}", rich::to_html(&self.mine()))
     }
 
     fn paper(&self) -> Paper {
@@ -1646,32 +1673,6 @@ impl Sheet {
         self.saved.set(self.version.get());
     }
 
-    /// Lets the model on this Mac write the answer, from the mail and from what the person has typed. A second press stops it.
-    fn draft(&self) {
-        if let Some((stop, _)) = &*self.drafting.borrow() {
-            return stop.store(true, Ordering::Relaxed);
-        }
-        if !drafts::may_begin() {
-            return self.offer();
-        }
-        let mut about = None;
-        with_mails(|mails| about = mails.about(self.quoted.get()));
-        let Some((.., origin, html)) = about else { return };
-        let before = self.text.read();
-        let notes: Vec<String> = before.iter().map(|line| line.pieces.iter().filter_map(|piece| if let Piece::Text(text, _) = piece { Some(&**text) } else { None }).collect()).collect();
-        let (_, name, address) = self.account();
-        let me = if name.trim().is_empty() || name.contains('@') { address.split('@').next().unwrap_or(address) } else { name };
-        let from = addresses(&origin.from).into_iter().next().map(|(name, address)| if name.is_empty() { address } else { name }).unwrap_or_default();
-        let ask = engine::draft::ask(me, &from, &engine::text::from_html(&html), &notes.join("\n"));
-        self.text.setEditable(false);
-        *self.drafting.borrow_mut() = Some((drafts::write(self.marker.borrow().clone(), ask), before));
-        self.window.setSubtitle(ns_string!("Writing a draft on this Mac\u{2026}"));
-        if let Some(bar) = self.bar.get() {
-            bar.change(&self.window, DRAFT.0, "Stop", "Stop writing", "stop.fill");
-        }
-        crate::toast::speak(&self.text, "Writing a draft");
-    }
-
     /// Asks whether Qwen may come, for the languages that the model of macOS does not know.
     fn offer(&self) {
         if let State::Coming(part) = drafts::state() {
@@ -1685,45 +1686,8 @@ impl Sheet {
         self.ask("Download a model that writes drafts?", &words, Some(("Download", Box::new(|_| drafts::get()))));
     }
 
-    /// Puts the text back as it was before the model began, and gives it to the person again.
-    fn undraft(&self) {
-        let Some((stop, before)) = self.drafting.take() else { return };
-        stop.store(true, Ordering::Relaxed);
-        self.text.write(&before, &self.source());
-        self.text.setEditable(true);
-        self.fit();
-        self.tell_remind();
-        if let Some(bar) = self.bar.get() {
-            bar.change(&self.window, DRAFT.0, DRAFT.0, DRAFT.1, DRAFT.2);
-        }
-    }
-
-    fn drafted(&self, text: &str, end: Option<Result<String, &'static str>>) {
-        let Some(end) = end else {
-            self.text.write(&plain(text), &|_| None);
-            return self.fit();
-        };
-        // The whole draft goes in as one change, so that one Undo brings the notes back.
-        self.undraft();
-        match end {
-            Ok(text) if !text.is_empty() => {
-                // SAFETY: nobody is named as the sender.
-                unsafe { self.text.selectAll(None) };
-                self.text.insert(&plain(&text), &|_| None);
-                self.fit();
-                crate::toast::speak(&self.text, "The draft is ready");
-            }
-            // Stopped before the first word.
-            Ok(_) => {}
-            Err(engine::draft::MISSING) => self.offer(),
-            Err(why) => self.tell("There is no draft this time", why),
-        }
-    }
-
     /// Keeps the draft. One that was scheduled still leaves at its time.
     fn save(&self) {
-        // What the model writes just now is no text of the person yet.
-        self.undraft();
         if self.waiting.get() == 0 && self.version.get() != self.saved.get() && !self.is_blank() {
             self.write(self.later.get().filter(|when| *when > milliseconds()));
         }
@@ -1756,7 +1720,7 @@ impl Sheet {
     }
 
     fn close(&self) {
-        self.undraft();
+        self.unword();
         self.window.makeFirstResponder(None);
         if self.waiting.get() > 0 && self.version.get() == self.saved.get() {
             return self.forget();
@@ -1782,7 +1746,7 @@ impl Sheet {
     }
 
     fn delete(&self) {
-        self.undraft();
+        self.unword();
         self.away.set(true);
         self.window.orderOut(None);
         if self.is_blank() && !self.written.get() {
@@ -1862,9 +1826,10 @@ impl Sheet {
 
     /// Sends the mail now, or at a time. Asks first when something seems to be missing.
     fn send(&self, after: Option<i64>) {
-        if self.drafting.borrow().is_some() {
-            return self.tell("The draft is not finished", "Wait until it is written, or stop it. Read it before you send it.");
+        if self.is_wording() {
+            return self.tell("Choose the wording first", "Take the new words or keep yours in the panel under the star. Then send the message.");
         }
+        self.unword();
         // Leaving a field turns what was typed into a recipient.
         self.window.makeFirstResponder(None);
         if self.waiting.get() > 0 {
@@ -1895,7 +1860,7 @@ impl Sheet {
 
     /// What the person should look at before this goes to these people, each in a sentence, and the first gap in their text.
     fn missing(&self, to: &[(String, String)]) -> (Vec<String>, Option<String>) {
-        let lines = self.text.read();
+        let lines = self.mine();
         let own = || lines.iter().filter(|line| !line.quote);
         let has_picture = own().flat_map(|line| &line.pieces).any(|piece| matches!(piece, Piece::Picture(..)));
         let text: String = own().map(|line| line.pieces.iter().filter_map(|piece| if let Piece::Text(text, _) = piece { Some(text.as_str()) } else { None }).collect::<String>() + "\n").collect();
@@ -1968,6 +1933,9 @@ impl Sheet {
     }
 
     fn ask_later(&self) {
+        if self.is_wording() {
+            return self.send(None);
+        }
         let marker = self.marker.borrow().clone();
         crate::moment::ask(&self.window, "Send Later", "Schedule", settings::with(|settings| when::choices(when::now(), settings.later, settings.later_day)), move |when| if let Some(sheet) = find(&marker) { sheet.send(Some(i64::from(when) * 1000)) });
     }
@@ -2248,9 +2216,7 @@ impl Sheet {
         self.cards();
         if let Some(gone) = gone {
             // The new one is saved before the old one goes, so that there is one at any moment.
-            if self.drafting.borrow().is_none() {
-                self.save();
-            }
+            self.save();
             with_mails(|mails| mails.tell(gone));
         }
     }
@@ -2300,10 +2266,10 @@ pub fn seen() -> HashSet<String> {
     OPEN.with_borrow(|all| all.iter().flat_map(|sheet| sheet.pages.borrow().iter().flatten().flat_map(|page| page.pictures(sheet.quoted.get()).to_vec()).collect::<Vec<_>>()).collect())
 }
 
-/// For the tour: the text of the window in front, and whether the model writes in it.
+/// For the tour: the text of the window in front, and whether a helper words it right now.
 pub fn in_front() -> (String, bool) {
     let sheet = OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.window.isKeyWindow()).cloned());
-    sheet.map_or_else(Default::default, |sheet| (sheet.text.string().to_string(), sheet.drafting.borrow().is_some()))
+    sheet.map_or_else(Default::default, |sheet| (sheet.text.string().to_string(), sheet.is_working()))
 }
 
 /// For the tour: how high the text in front is. A quote that is one letter wide would make it very high.

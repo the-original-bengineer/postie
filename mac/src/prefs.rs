@@ -1530,7 +1530,7 @@ fn drafts(form: &mut Form) {
         COMING.set(Some(bar));
     }
     form.y += STEP;
-    let about = format!("Press Draft Reply in an answer, and a model on this Mac writes one from the message and from the notes that you have typed. Apple Intelligence does that where it is on and knows the language of the mail. Qwen, an open model, knows more languages and keeps closer to your notes. You download it once, {}, and it writes all drafts from then on. No mail leaves this Mac, and you send each answer yourself.", drafts::size());
+    let about = format!("While Claude and ChatGPT are off, the star in an answer asks a model on this Mac, which writes one from the message and from the notes that you have typed. Apple Intelligence does that where it is on and knows the language of the mail. Qwen, an open model, knows more languages and keeps closer to your notes. You download it once, {}, and it writes all drafts from then on. No mail leaves this Mac, and you send each answer yourself.", drafts::size());
     form.say(if let State::Failed(why) = state { why } else { &about }, WIDE - 2.0 * LEFT);
 }
 

@@ -111,7 +111,7 @@ pub fn get() {
         DispatchQueue::main().exec_async(move || match end {
             Ok(()) => {
                 set(State::Here);
-                toast::show("Mailwoot can write drafts in more languages now. Press Draft Reply in an answer.", None, 6.0);
+                toast::show("Mailwoot can write drafts in more languages now. Press the star in an answer.", None, 6.0);
             }
             Err("") => set(State::Missing),
             Err(why) => set(State::Failed(why)),
@@ -154,22 +154,23 @@ pub fn remove() {
     set(State::Missing);
 }
 
-/// Writes one draft for the answer with this marker, which hears of it word by word. Whoever sets what comes back stops it.
-pub fn write(marker: String, ask: Ask) -> Arc<AtomicBool> {
+/// Writes one draft, of which `composer::drafted` hears. Whoever sets what comes back stops it.
+pub fn write(ask: Ask) -> Arc<AtomicBool> {
     let (dir, model, helper, stop) = (dir(), model(), helper(), Arc::new(AtomicBool::new(false)));
     let mine = stop.clone();
     std::thread::spawn(move || {
-        let tell = |text: &str| {
-            let (marker, mine, text) = (marker.clone(), mine.clone(), text.to_string());
-            DispatchQueue::main().exec_async(move || composer::drafted(&marker, &mine, &text, None));
-        };
-        let end = draft::write(&dir, model, &ask, &mine, &tell).or_else(|why| {
-            let apple = helper.map_or(Ok(None), |helper| draft::apple(&helper, &ask, &mine, &tell));
+        let end = draft::write(&dir, model, &ask, &mine, &|_| {}).or_else(|why| {
+            let apple = helper.map_or(Ok(None), |helper| draft::apple(&helper, &ask, &mine, &|_| {}));
             apple.ok().flatten().ok_or(why)
         });
-        DispatchQueue::main().exec_async(move || composer::drafted(&marker, &mine, "", Some(end)));
+        DispatchQueue::main().exec_async(move || composer::drafted(&mine, end));
     });
     stop
+}
+
+/// Whether that script stands in for the model.
+pub fn is_played() -> bool {
+    PLAYED.get()
 }
 
 /// For the tour: a script that writes as slowly as a model does.
