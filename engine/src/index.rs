@@ -24,7 +24,7 @@ pub const BACK: u16 = 1024;
 pub const WAITS: u16 = 4096;
 /// It says how to be taken off the list that it was sent to.
 pub const LIST: u16 = 2048;
-/// Only of a row: it speaks for its own mail, which was sent, and not for the newest one of its conversation.
+/// Only of a row: it speaks for its own mail, which was sent or is a draft, and not for the newest one of its conversation.
 pub const OWN: u16 = 1 << 13;
 /// Deleted for good. Its number is never used again.
 pub const GONE: u16 = 1 << 15;
@@ -63,7 +63,14 @@ impl Default for Filter {
     }
 }
 
-/// One line of a list: a conversation, shown by its newest mail. Among what was sent it is the newest one that was, and the row has the flag `OWN`.
+impl Filter {
+    /// Whether a row here speaks for its own mail and not for the newest one of its conversation. So it is where drafts are left out, and among drafts.
+    pub fn is_own(&self) -> bool {
+        (self.all | self.none) & DRAFT != 0
+    }
+}
+
+/// One line of a list: a conversation, shown by its newest mail. Among what was sent and among drafts it is the newest one of those, and the row has the flag `OWN`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub mail: u32,
@@ -316,16 +323,16 @@ impl Index {
     /// A place in one step.
     pub fn place(&mut self, filter: &Filter) -> Vec<Row> {
         let found = self.select(filter);
-        if filter.none & DRAFT != 0 {
+        if filter.is_own() {
             return self.own_rows(&found, filter.none);
         }
         let shown = if filter.none & (TRASH | SPAM) == TRASH | SPAM { self.select(&Filter::default()) } else { found.clone() };
         self.rows(&found, &shown)
     }
 
-    /// The conversations that have a mail in `found`, each with the newest of those and in the order of those. A draft or an answer that came later neither
+    /// The conversations that have a mail in `found`, each with the newest of those and in the order of those. Any other mail that came later neither
     /// moves a line nor puts its words there. What the conversation has besides, without the mails in `none`, still counts for the number and the marks.
-    fn own_rows(&mut self, found: &Bits, none: u16) -> Vec<Row> {
+    pub(crate) fn own_rows(&mut self, found: &Bits, none: u16) -> Vec<Row> {
         let mut rows = self.rows(found, found);
         for row in &mut rows {
             let own = self.flags[row.mail as usize];
@@ -334,7 +341,7 @@ impl Index {
                 count = count.saturating_add(1);
                 flags |= self.flags[one as usize];
             });
-            // The files on a line are the ones that went out with this mail.
+            // The files on a line are the ones of this mail.
             (row.count, row.flags) = (count, flags & !FILES | own & FILES | OWN);
         }
         rows
@@ -395,6 +402,10 @@ mod tests {
         // Everywhere else the newest mail still speaks, also when it is a draft.
         let inbox: Vec<_> = index.place(&Folder::Inbox.filter(None, 0)).iter().map(|row| (row.mail, row.flags & (DRAFT | OWN))).collect();
         assert_eq!(inbox, [(4, DRAFT), (6, DRAFT), (10, 0), (14, DRAFT)]);
+        // Among drafts the draft does, also when somebody has written since.
+        index.put(&Mail { id: 15, account: 0, thread: 1, date: 950, flags: INBOX | UNREAD, labels: vec![] });
+        let drafts: Vec<_> = index.place(&Folder::Drafts.filter(None, 0)).iter().map(|row| (row.mail, row.count, row.flags & (DRAFT | FILES | OWN))).collect();
+        assert_eq!(drafts, [(1, 3, DRAFT | FILES | OWN), (4, 3, DRAFT | OWN), (6, 2, DRAFT | OWN), (7, 1, DRAFT | OWN), (8, 1, DRAFT | OWN), (13, 4, DRAFT | OWN)]);
     }
 
     /// Random mails and changes in random order, against lists worked out in the slowest and plainest way.
