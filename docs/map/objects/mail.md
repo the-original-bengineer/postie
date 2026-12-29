@@ -10,7 +10,7 @@ entity: engine/src/store.rs
 
 # A message and its list row
 
-Reviewed: 833461556ae38c2e
+Reviewed: c38f024166b32186
 Sources: `engine/src/store.rs`, `engine/src/index.rs`, `engine/src/outbox.rs`
 
 A stored message is a `Mail`. The conversation a person sees is a `Row`.
@@ -21,7 +21,7 @@ A conversation can contain several messages. Changing a flag on one message can 
 
 ## Shape
 
-[Store](../../../engine/src/store.rs#L91) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L31-L75) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L289) builds rows from selected messages. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
+[Store](../../../engine/src/store.rs#L91) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L33-L77) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L291) builds rows from selected messages. Sent leaves drafts out, and its rows [speak for the newest message that was sent](../../../engine/src/index.rs#L328) and carry the flag `OWN`. A command on such a row still goes to the [newest message](../../../mac/src/mails.rs#L563) of the conversation. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
 
 ## Connected to
 
@@ -38,8 +38,8 @@ Engine transactions write messages. Mac and assistant readers query the stored d
 
 ## See
 
-[Store insertion](../../../engine/src/store.rs#L942) and [folder selection](../../../engine/src/index.rs#L315).
+[Store insertion](../../../engine/src/store.rs#L942) and [folder selection](../../../engine/src/index.rs#L317).
 
 ## Verification
 
-Run `cargo test --locked -p engine --lib lists_what_a_plain_look_lists`. Compare the [reference listing](../../../engine/src/index.rs#L353) and use [delivery fixtures](fixtures.md) for outbox changes.
+Run `cargo test --locked -p engine --lib lists_what_a_plain_look_lists` and `what_is_not_sent_changes_nothing_in_sent`. Compare the [reference listing](../../../engine/src/index.rs#L402) and use [delivery fixtures](fixtures.md) for outbox changes.

@@ -334,7 +334,7 @@ impl Needs {
     /// The conversations where the person waits for others, the newest first: those that an agent says so about, and those where the person asked something and
     /// has had no answer for some days. Where they want to be ready with a nudge (`chased`) it does not take days.
     pub fn waits(&mut self, store: &Store, index: &mut Index, notes: &Notes, chased: &[Chase], account: Option<u16>, now: u32) -> Result<Vec<Row>> {
-        let mut filter = Folder::Sent.filter(account, 0);
+        let mut filter = Folder::Waits.filter(account, 0);
         filter.since = now.saturating_sub(WAITED);
         let sent: Vec<u32> = index.place(&filter).into_iter().map(|row| row.mail).collect();
         let named = notes.0.iter().filter(|(mail, note)| {

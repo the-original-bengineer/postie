@@ -24,6 +24,8 @@ pub const BACK: u16 = 1024;
 pub const WAITS: u16 = 4096;
 /// It says how to be taken off the list that it was sent to.
 pub const LIST: u16 = 2048;
+/// Only of a row: it speaks for its own mail, which was sent, and not for the newest one of its conversation.
+pub const OWN: u16 = 1 << 13;
 /// Deleted for good. Its number is never used again.
 pub const GONE: u16 = 1 << 15;
 
@@ -61,7 +63,7 @@ impl Default for Filter {
     }
 }
 
-/// One line of a list: a conversation, shown by its newest mail.
+/// One line of a list: a conversation, shown by its newest mail. Among what was sent it is the newest one that was, and the row has the flag `OWN`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub mail: u32,
@@ -314,8 +316,28 @@ impl Index {
     /// A place in one step.
     pub fn place(&mut self, filter: &Filter) -> Vec<Row> {
         let found = self.select(filter);
+        if filter.none & DRAFT != 0 {
+            return self.own_rows(&found, filter.none);
+        }
         let shown = if filter.none & (TRASH | SPAM) == TRASH | SPAM { self.select(&Filter::default()) } else { found.clone() };
         self.rows(&found, &shown)
+    }
+
+    /// The conversations that have a mail in `found`, each with the newest of those and in the order of those. A draft or an answer that came later neither
+    /// moves a line nor puts its words there. What the conversation has besides, without the mails in `none`, still counts for the number and the marks.
+    fn own_rows(&mut self, found: &Bits, none: u16) -> Vec<Row> {
+        let mut rows = self.rows(found, found);
+        for row in &mut rows {
+            let own = self.flags[row.mail as usize];
+            let (mut count, mut flags) = (0u16, 0);
+            self.along(row.mail, |one| if self.flags[one as usize] & none == 0 {
+                count = count.saturating_add(1);
+                flags |= self.flags[one as usize];
+            });
+            // The files on a line are the ones that went out with this mail.
+            (row.count, row.flags) = (count, flags & !FILES | own & FILES | OWN);
+        }
+        rows
     }
 
     /// How many conversations in the Inbox of each account have an unread mail. The place for unread mail lists exactly these.
@@ -347,6 +369,33 @@ impl Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A draft that is being written stood in Sent with its own words, at the top and under Today.
+    #[test]
+    fn what_is_not_sent_changes_nothing_in_sent() {
+        use crate::place::Folder;
+        let mut index = Index::new(false);
+        let all = [
+            // Sent, then a draft.
+            (1, 100, SENT), (1, 900, DRAFT | FILES),
+            // Sent, then an answer that nobody read yet, with a file.
+            (2, 200, SENT | FILES), (2, 800, INBOX | UNREAD), (2, 810, DRAFT),
+            // Never answered but in a draft, a draft alone, and a draft that a service also calls sent.
+            (3, 300, INBOX), (3, 700, DRAFT), (4, 600, DRAFT), (5, 500, SENT | DRAFT),
+            // The only one that was sent is in Trash.
+            (6, 400, SENT | TRASH), (6, 410, INBOX),
+            // Sent twice, with an old draft and a file from somebody else.
+            (7, 50, SENT), (7, 60, INBOX | FILES), (7, 70, DRAFT), (7, 150, SENT),
+        ];
+        for (id, (thread, date, flags)) in all.into_iter().enumerate() {
+            index.put(&Mail { id: id as u32, account: 0, thread, date, flags, labels: vec![] });
+        }
+        let rows: Vec<_> = index.place(&Folder::Sent.filter(None, 0)).iter().map(|row| (row.mail, row.count, row.flags)).collect();
+        assert_eq!(rows, [(2, 2, SENT | FILES | INBOX | UNREAD | OWN), (14, 3, SENT | INBOX | OWN), (0, 1, SENT | OWN)]);
+        // Everywhere else the newest mail still speaks, also when it is a draft.
+        let inbox: Vec<_> = index.place(&Folder::Inbox.filter(None, 0)).iter().map(|row| (row.mail, row.flags & (DRAFT | OWN))).collect();
+        assert_eq!(inbox, [(4, DRAFT), (6, DRAFT), (10, 0), (14, DRAFT)]);
+    }
 
     /// Random mails and changes in random order, against lists worked out in the slowest and plainest way.
     #[test]

@@ -18,7 +18,7 @@ pub enum Folder {
     /// What waits for the person. It stays in the Inbox as well. Which conversations these are is more than flags can say, so whoever shows it works
     /// that out (the crate `agent`), and its filter is the one of the Inbox.
     Needs,
-    /// What the person waits for: they asked something, and nobody has answered. Worked out in the same place, and its filter is the one of Sent.
+    /// What the person waits for: they asked something, and nobody has answered. Worked out in the same place, and its filter asks for a mail that was sent.
     Waits,
     /// The companies that the person works with (`firms`). Which conversations these are is worked out there, and its filter is the one of the Inbox.
     Clients,
@@ -93,7 +93,9 @@ impl Folder {
             Self::Pinned => Filter { all: PINNED, ..usual },
             Self::Snoozed => Filter { all: SNOOZED, ..usual },
             Self::Drafts => Filter { all: DRAFT, ..usual },
-            Self::Sent | Self::Waits => Filter { all: SENT, ..usual },
+            // Without the drafts, so that a line there tells of the last mail that really left.
+            Self::Sent => Filter { all: SENT, none: usual.none | DRAFT, ..usual },
+            Self::Waits => Filter { all: SENT, ..usual },
             Self::Subscriptions => Filter { all: LIST, ..usual },
             Self::Calls => usual,
             Self::Files => Filter { all: FILES, none: GONE | TRASH | SPAM | LIST, ..usual },

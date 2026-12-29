@@ -10,7 +10,7 @@ entity: mac/src/main.rs
 
 # The Mac window and its workers
 
-Reviewed: e290a7f1a5acd060
+Reviewed: cc450a22c80354ef
 Sources: `mac/src/main.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 The `email-mac` package builds the native window and the headless bridge in one executable.
@@ -21,7 +21,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Shape
 
-[Startup](../../../mac/src/main.rs#L2281-L2290) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1807) builds the UI. [Mail requests](../../../mac/src/mails.rs#L750-L761) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1322) receives results.
+[Startup](../../../mac/src/main.rs#L2281-L2290) handles the bridge flag. [Window setup](../../../mac/src/main.rs#L1807) builds the UI. [Mail requests](../../../mac/src/mails.rs#L755-L766) carry a changing list number and selection. [List::show](../../../mac/src/list.rs#L1332) receives results.
 
 ## Connected to
 
@@ -46,7 +46,7 @@ The app starts [agent access, morning scheduling and calendar work](../../../mac
 
 ## See
 
-[AppKit change guide](../../../mac/CONTEXT.md) and [list presentation](../../../mac/src/list.rs#L1322).
+[AppKit change guide](../../../mac/CONTEXT.md) and [list presentation](../../../mac/src/list.rs#L1332).
 
 ## Verification
 
