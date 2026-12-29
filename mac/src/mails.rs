@@ -615,6 +615,23 @@ impl Mails {
         self.store.marked(marker).ok().flatten()
     }
 
+    /// What there is to know about a mail for `heir`, as long as it is here.
+    pub fn standing(&self, mail: u32) -> Option<(Mail, String)> {
+        self.store.mail(mail).ok().filter(|one| one.flags & GONE == 0).map(|one| (one, self.marker_of(mail)))
+    }
+
+    /// The mail that stands where this one stood.
+    pub fn heir(&self, (was, marker): &(Mail, String)) -> Option<u32> {
+        self.store.heir(was, marker, settings::is_apart()).ok().flatten()
+    }
+
+    /// The people of a draft as they stand in the window where it is written.
+    pub fn crowd(&self, from: &str, to: &str) -> Crowd {
+        let accounts = self.accounts.borrow();
+        let own = addresses(from).into_iter().next().and_then(|(_, address)| accounts.iter().find(|own| own.address.eq_ignore_ascii_case(&address)).map(|own| own.id));
+        Crowd::new(from, "", to, when::now(), true, |(name, address)| shown(name, address, false, own.unwrap_or_default(), &accounts))
+    }
+
     /// Whom a draft goes to, by name or address, and its subject.
     pub fn drafted(&self, draft: u32) -> Option<((String, String), String)> {
         let head = self.store.head(draft).ok()?;

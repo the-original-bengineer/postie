@@ -17,7 +17,7 @@ use objc2_foundation::{NSArray, NSAttributedString, NSPoint, NSRect, NSSize, NSS
 use crate::button;
 use crate::calls;
 use crate::composer::{self, Start};
-use crate::crowd;
+use crate::crowd::{self, Crowd};
 use crate::deed::{self, Deed};
 use crate::draw::{Color, Font, Pen, Theme, rect, rgb, themed};
 use crate::faces;
@@ -1254,24 +1254,53 @@ impl Paper {
     }
 
     /// The same conversation with a mail more or less. What was open and where the person reads stays as it is, and what is new is open.
-    pub fn renew(&self, talk: Talk) {
+    /// Gives the drafts that have another number now, each with its old one before it.
+    pub fn renew(&self, talk: Talk) -> Vec<(u32, u32)> {
         let state = self.ivars();
         let mut old = state.parts.take();
+        let new: Vec<u32> = talk.mails.iter().map(|letter| letter.id).collect();
+        let mut follows = vec![];
         let parts = talk.mails.into_iter().map(|letter| match old.iter().position(|part| part.letter.id == letter.id) {
             Some(n) => {
                 files::renamed(letter.id, &letter.files);
                 Part { letter, ..old.swap_remove(n) }
             }
+            // A draft has another number after every time that it was saved. What it showed stays until its new page is there, so that nothing flickers.
+            None if letter.draft && let Some(n) = old.iter().position(|part| part.letter.draft && !new.contains(&part.letter.id)) => {
+                follows.push((old[n].letter.id, letter.id));
+                Part { letter, web: None, ..old.swap_remove(n) }
+            }
             None => Part { open: true, newest: false, letter, top: 0.0, high: 0.0, page: None, web: None, head: HEAD, crowd: 0.0, under: CROWD, warn: 0.0, card: 0.0, files: 0.0, wide: false, every: false, seam: (0.0, 0.0) },
         });
-        let parts = parts.collect();
+        let parts: Vec<_> = parts.collect();
+        let is_empty = parts.is_empty();
         state.parts.replace(parts);
+        // A draft that is alone gives the conversation its subject.
+        state.subject.replace(if talk.subject.is_empty() && !is_empty { "(No Subject)".into() } else { talk.subject });
         state.tags.replace(talk.tags);
         state.aside.set(talk.aside);
         state.chosen.set(None);
         // Nobody sees a mail that comes while the window lies behind others, so that one stays unread.
         if self.window().is_some_and(|window| window.isKeyWindow()) {
             state.fresh.set(state.mail.get());
+        }
+        follows
+    }
+
+    /// The drafts on the paper.
+    pub fn drafts(&self) -> Vec<u32> {
+        self.ivars().parts.borrow().iter().filter(|part| part.letter.draft).map(|part| part.letter.id).collect()
+    }
+
+    /// Whom a draft goes to by now, and its subject, which is the one of the conversation when nothing else is in it.
+    pub fn readdress(&self, draft: u32, crowd: Crowd, subject: &str) {
+        let state = self.ivars();
+        let mut parts = state.parts.borrow_mut();
+        if parts.len() == 1 {
+            state.subject.replace(if subject.is_empty() { "(No Subject)".into() } else { subject.into() });
+        }
+        if let Some(part) = parts.iter_mut().find(|part| part.letter.id == draft) {
+            part.letter.crowd = crowd;
         }
     }
 

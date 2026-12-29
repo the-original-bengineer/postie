@@ -17,7 +17,7 @@ use engine::message::Attached;
 use engine::outbox::Unsent;
 use engine::page::layout::Sizes;
 use engine::page::scene::Scene;
-use engine::people::{People, addresses};
+use engine::people::{People, addresses, kept};
 use engine::ready;
 use engine::rich::{self, Line, List, Look, Piece, Side};
 use engine::when;
@@ -72,6 +72,8 @@ const TEXT: f64 = 78.0;
 const INSIDE: f64 = 5.0;
 /// So long after the last key a draft is saved.
 const PAUSE: Duration = Duration::from_secs(10);
+/// So long after a key the conversation behind the window shows it.
+const SOON: Duration = Duration::from_millis(250);
 /// Gmail takes no more than this in one mail.
 const MOST: usize = 25 << 20;
 /// The button that shows the row with the looks of the text.
@@ -120,6 +122,8 @@ pub struct Sheet {
     original: OnceCell<[Retained<Button>; 2]>,
     quoted: Cell<u32>,
     people: OnceCell<People>,
+    /// The marker under which the conversation behind the window is about to show what was changed.
+    follows: RefCell<String>,
     /// Counts the changes, and what was saved last.
     version: Cell<u64>,
     saved: Cell<u64>,
@@ -227,6 +231,31 @@ pub fn is_writing(marker: &str) -> bool {
     let mut is_old = false;
     with_mails(|mails| is_old = old.iter().any(|mail| mails.marker_of(*mail) == marker));
     is_old || find(marker).is_some()
+}
+
+/// The window in which this draft is written, once the person has changed something in it.
+fn written(mail: u32) -> Option<Rc<Sheet>> {
+    let all = OPEN.with_borrow(Clone::clone);
+    if all.is_empty() {
+        return None;
+    }
+    let mut marker = String::new();
+    with_mails(|mails| marker = mails.marker_of(mail));
+    // While its files come, and while the model writes, its text is not the one of the person.
+    all.into_iter().find(|sheet| sheet.is_about(mail, &marker) && sheet.version.get() > 0 && sheet.waiting.get() == 0 && sheet.drafting.borrow().is_none())
+}
+
+/// The text of a draft as it is in its window, which may not be saved yet. A picture in it has to be saved before anything else can show it.
+pub fn text_of(mail: u32) -> Option<String> {
+    let sheet = written(mail)?;
+    (!rich::to_html(&sheet.text.read()).contains("<img")).then(|| sheet.html())
+}
+
+/// Whom a draft is from, whom it goes to as the store keeps it, and its subject, as they are in its window.
+pub fn heads_of(mail: u32) -> Option<(String, String, String)> {
+    let sheet = written(mail)?;
+    let (_, name, address) = sheet.account();
+    Some((person(name, address), kept(sheet.lines()), sheet.subject.stringValue().to_string()))
 }
 
 /// The mail with this marker has left.
@@ -885,7 +914,7 @@ impl Sheet {
         let this = Rc::new(Self {
             mtm, window, fields, subject, scroll, desk, text, buttons: OnceCell::new(), bar: OnceCell::new(), shown: Cell::new([true, true, false]), accounts, account: Cell::new(0),
             marker: RefCell::default(), thread: Cell::new(None), origin: RefCell::default(), old: Cell::new(false), files: RefCell::default(), quote: RefCell::default(),
-            folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
+            folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), follows: RefCell::default(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
             waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), drafting: RefCell::default(), first: RefCell::default(), refused: RefCell::default(),
         });
         *ground.ivars().borrow_mut() = Rc::downgrade(&this);
@@ -1541,7 +1570,29 @@ impl Sheet {
         later(PAUSE, move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.version.get() == version && !sheet.away.get() && sheet.drafting.borrow().is_none()) {
             sheet.save();
         });
+        self.follow();
         self.show_look();
+    }
+
+    /// Lets the conversation behind the window show what was changed. That only draws it: nothing is saved, and one that is scheduled stays as it was.
+    fn follow(&self) {
+        let marker = self.marker.borrow().clone();
+        if self.follows.replace(marker.clone()) == marker {
+            return;
+        }
+        later(SOON, move || if let Some(sheet) = find(&marker) {
+            sheet.follows.take();
+            crate::reader::written(&|mail| {
+                let mut marker = String::new();
+                with_mails(|mails| marker = mails.marker_of(mail));
+                sheet.is_about(mail, &marker)
+            });
+        });
+    }
+
+    /// To, Cc and Bcc. A line that is out of sight counts for nothing.
+    fn lines(&self) -> [String; 3] {
+        [TO, CC, BCC].map(|n| if self.shown.get()[n] { line(&self.fields[n]) } else { String::new() })
     }
 
     /// Puts in what the app has written for the person, and whom it goes to. Gives the marker of this mail.
@@ -1589,7 +1640,7 @@ impl Sheet {
         // A picture that was taken out of the text again stays here.
         let mut files: Vec<File> = self.files.borrow().iter().filter(|file| file.id.is_empty() || html.contains(&format!("cid:{}", file.id))).cloned().collect();
         files.append(&mut pictures);
-        let [to, cc, bcc] = [TO, CC, BCC].map(|n| if self.shown.get()[n] { line(&self.fields[n]) } else { String::new() });
+        let [to, cc, bcc] = self.lines();
         let letter = Letter { from: person(name, address), to, cc, bcc, subject: self.subject.stringValue().to_string(), html, files, origin: self.origin.borrow().clone(), calendar: None };
         let marker = self.marker.borrow().clone();
         let raw = letter.raw(&marker, when::now());

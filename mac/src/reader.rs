@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use engine::changes::Action;
+use engine::index::Mail;
 use engine::page::layout::Sizes;
+use engine::page::scene::Scene;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAnimatablePropertyContainer, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSScrollView, NSView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask};
@@ -25,7 +27,7 @@ use crate::paper::{BASE, Paper};
 use crate::pictures::Pictures;
 use crate::settings;
 use crate::stack::Stack;
-use crate::touch::{come, fade, glide};
+use crate::touch::{at_once, come, fade, glide};
 
 /// So long the window waits for a page before it shows the head of the mail without it. Nearly every page takes less than one.
 const PATIENCE: Duration = Duration::from_millis(12);
@@ -45,6 +47,10 @@ pub struct Reader {
     under: RefCell<Option<Retained<NSView>>>,
     stack: RefCell<Option<Retained<Stack>>>,
     open: Cell<Option<u32>>,
+    /// What the open mail was when it was last here, and its marker if it is a draft. It leads on to the mail that takes its place.
+    was: RefCell<Option<(Mail, String)>>,
+    /// Drafts whose text is laid out again while the person writes it.
+    live: RefCell<HashSet<u32>>,
     /// Nothing is on the paper, and that is drawn already.
     empty: Cell<bool>,
     /// Its mails in Trash and Spam show as well.
@@ -182,6 +188,11 @@ pub fn laid() {
     all().iter().for_each(|reader| reader.renew());
 }
 
+/// The person has changed something in a draft whose window lies over these. `is` tells whether a mail is that draft.
+pub fn written(is: &dyn Fn(u32) -> bool) {
+    all().iter().for_each(|reader| reader.written(is));
+}
+
 /// Some pictures have come.
 pub fn pictured() {
     all().iter().for_each(|reader| reader.pictured());
@@ -212,7 +223,7 @@ impl Reader {
         let (scroll, paper) = Paper::new(mtm, area);
         panes::enlarge(&scroll);
         let room = Cell::new(paper.room());
-        Self { scroll, paper, pictures, pages, window, header, finder: RefCell::default(), under: RefCell::default(), stack: RefCell::default(), open: Cell::new(None), empty: Cell::new(false), all: Cell::new(false), room, asked: RefCell::default(), seen_logo: RefCell::default() }
+        Self { scroll, paper, pictures, pages, window, header, finder: RefCell::default(), under: RefCell::default(), stack: RefCell::default(), open: Cell::new(None), was: RefCell::default(), live: RefCell::default(), empty: Cell::new(false), all: Cell::new(false), room, asked: RefCell::default(), seen_logo: RefCell::default() }
     }
 
     /// The buttons of the toolbar need a conversation to work on.
@@ -240,7 +251,11 @@ impl Reader {
     pub fn show(&self, mail: u32, all: bool) {
         self.all.set(all);
         self.seen_logo.borrow_mut().clear();
-        part("conversation", || crate::with_mails(|mails| self.paper.show(Some(mails.talk(mail, all)), Some(mail))));
+        part("conversation", || crate::with_mails(|mails| {
+            self.was.replace(mails.standing(mail));
+            self.paper.show(Some(mails.talk(mail, all)), Some(mail));
+        }));
+        self.readdress(&|_| true);
         crate::files::let_go();
         self.bring(true);
     }
@@ -313,9 +328,10 @@ impl Reader {
 
     fn ask(&self, mail: u32, sizes: Sizes, now: bool) {
         self.asked.borrow_mut().insert(mail, sizes.len());
+        let written = composer::text_of(mail);
         crate::with_mails(|mails| {
             let handed = mails.brief(mail).is_some_and(|(_, subject, _)| ["fw:", "fwd:"].iter().any(|start| subject.trim_start().get(..start.len()).is_some_and(|had| had.eq_ignore_ascii_case(start))));
-            self.pages.ask(mail, format!("<!doctype html>{BASE}{}", mails.body(mail)), self.room.get(), sizes, !handed, now);
+            self.pages.ask(mail, format!("<!doctype html>{BASE}{}", written.unwrap_or_else(|| mails.body(mail))), self.room.get(), sizes, !handed, now);
         });
     }
 
@@ -355,8 +371,15 @@ impl Reader {
 
     /// Puts on the paper what was laid out for it.
     fn renew(&self) {
+        let old: Vec<_> = self.paper.opened().into_iter().map(|(mail, _)| (mail, self.paper.page(mail).map(|page| page.scene.clone()))).collect();
         if self.collect(None) {
-            fade(&self.paper);
+            let is_new = |(mail, old): &(u32, Option<Arc<Scene>>)| self.paper.page(*mail).is_some_and(|page| old.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &page.scene)));
+            let mut live = self.live.borrow_mut();
+            let mut is_live = true;
+            old.iter().filter(|one| is_new(one)).for_each(|(mail, _)| is_live &= live.remove(mail));
+            drop(live);
+            // Words that somebody types come one after the other, and blending each of them in would flicker.
+            if is_live { at_once(&self.paper) } else { fade(&self.paper) }
             self.paper.place(false);
             self.settle();
         }
@@ -456,13 +479,23 @@ impl Reader {
 
     /// The open conversation may have other labels now, or an answer that came or was sent.
     pub fn relabel(&self) {
+        // A draft that was saved is another mail now, and nothing leads from the old one to its conversation.
+        if let Some((mail, heir)) = self.open.get().zip(self.heir()) {
+            self.stand_for(mail, heir);
+        }
         let Some(mail) = self.open.get() else { return };
         let (mut other, asked) = (false, self.paper.asks_who());
         crate::with_mails(|mails| {
+            if let Some(standing) = mails.standing(mail) {
+                self.was.replace(Some(standing));
+            }
             let talk = mails.talk(mail, self.all.get());
             other = !talk.mails.is_empty() && !self.paper.has(&talk);
-            if other { self.paper.renew(talk) } else { self.paper.relabel(talk.tags) }
+            if other { self.paper.renew(talk).into_iter().for_each(|(old, new)| self.pages.follow(old, new)) } else { self.paper.relabel(talk.tags) }
         });
+        if other {
+            self.readdress(&|_| true);
+        }
         match asked {
             // Who was in Cc is known now, so the open card gets another height.
             Some(fold) if other => self.paper.unfold(fold, || self.bring(false)),
@@ -472,6 +505,42 @@ impl Reader {
             }
             _ => {}
         }
+    }
+
+    /// The mail that has taken the place of the open one, if that one is not here any more.
+    pub fn heir(&self) -> Option<u32> {
+        let (open, mut heir) = (self.open.get()?, None);
+        crate::with_mails(|mails| if mails.standing(open).is_none() {
+            heir = self.was.borrow().as_ref().and_then(|was| mails.heir(was));
+        });
+        heir
+    }
+
+    /// Shows a draft here as it is in the window where the person writes it, before it is saved.
+    fn written(&self, is: &dyn Fn(u32) -> bool) {
+        if !self.readdress(is) {
+            return;
+        }
+        for (mail, _) in self.paper.opened().into_iter().filter(|(mail, _)| is(*mail)) {
+            // Without its first page it is laid out anyway. What only the web view can show waits until it is saved.
+            if let Some(page) = self.paper.page(mail).filter(|page| !page.scene.unsure) && composer::text_of(mail).is_some() {
+                self.live.borrow_mut().insert(mail);
+                self.ask(mail, self.pictures.sizes(mail, &page.scene.pictures), false);
+            }
+        }
+        self.paper.place(false);
+        at_once(&self.paper);
+    }
+
+    /// Whom the drafts here go to, and their subject, as the person has them by now. Says whether one of them is being written.
+    fn readdress(&self, is: &dyn Fn(u32) -> bool) -> bool {
+        let mut any = false;
+        for draft in self.paper.drafts().into_iter().filter(|draft| is(*draft)) {
+            let Some((from, to, subject)) = composer::heads_of(draft) else { continue };
+            crate::with_mails(|mails| self.paper.readdress(draft, mails.crowd(&from, &to), &subject));
+            any = true;
+        }
+        any
     }
 
     /// `mail` goes, and another one of the same conversation stands for it from now on.

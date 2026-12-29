@@ -538,6 +538,11 @@ impl Window {
         let next = self.acting.take() && settings::with(|settings| settings.action_after_remove != "return");
         match measure::part("list shown", || self.list.show(found)) {
             Shown::Same => reader::all().iter().for_each(|reader| reader.relabel()),
+            // A draft that is alone can begin a conversation of its own when it is saved again. It is still the one that is open.
+            Shown::Gone(_) if let Some(n) = self.reader.heir().and_then(|heir| self.list.find(&[heir])) => {
+                self.list.mark(n);
+                reader::all().iter().for_each(|reader| reader.relabel());
+            }
             Shown::Gone(n) if next && self.list.len() > 0 => {
                 let before = settings::with(|settings| settings.action_after_remove == "previous");
                 self.list.go(n.saturating_sub(before.into()).min(self.list.len() - 1));
