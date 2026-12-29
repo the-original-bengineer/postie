@@ -1612,6 +1612,7 @@ impl Sheet {
         }
         self.desk.setFrameSize(NSSize::new(room.width, (top + under + 20.0).max(room.height)));
         self.desk.setNeedsDisplay(true);
+        self.word_fits();
     }
 
     /// The window is called after the subject, as every window is after what is in it.
