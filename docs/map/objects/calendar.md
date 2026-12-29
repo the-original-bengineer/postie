@@ -2,7 +2,7 @@
 type: object
 universe: live
 status: verified
-verified: 2026-12-28
+verified: 2026-12-29
 revision: main
 cluster: calendar
 entity: agenda/src/lib.rs
@@ -10,8 +10,8 @@ entity: agenda/src/lib.rs
 
 # Google events and proposed edits
 
-Reviewed: ff6a67adff224f85
-Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`, `agent/src/holds.rs`, `mac/src/holds.rs`
+Reviewed: 479b168f82e54ec9
+Sources: `agenda/src/lib.rs`, `agenda/src/book.rs`, `agenda/src/work.rs`, `agenda/src/series.rs`, `agent/src/holds.rs`, `mac/src/holds.rs`
 
 A `Wish` is a proposed edit. An `Event` is a calendar entry, and `Book` holds the local calendar view.
 
@@ -21,11 +21,13 @@ A proposal can be incomplete or cancelled. Showing an invitation before the prov
 
 ## Shape
 
-[Event](../../../agenda/src/lib.rs#L88) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L188) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L36-L85) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+[Event](../../../agenda/src/lib.rs#L89) carries provider identity and timing. [Wish](../../../agenda/src/lib.rs#L201) represents a requested change. The [worker messages](../../../agenda/src/work.rs#L37-L90) distinguish saves, removals, answers, mail acknowledgements and busy-time queries.
+
+An event that repeats stands in the book once for each day. Its rule is kept beside it, and [series](../../../agenda/src/series.rs) works out what a change means for this one, all later ones or all of them, and which of these the person is offered. See [cutting a series](../lessons/cut-series.md).
 
 ## Connected to
 
-The [Mac planner](../../../mac/src/planner.rs#L167) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience. The book tracks confirmed coverage separately for each account and calendar. Automatic holds require permission for the sending account’s primary calendar and confirmed free time. [Reserve the provider IDs](../../../agent/src/holds.rs#L113) in the offer before dispatch. [Reconciliation](../../../agent/src/holds.rs#L127) checks the calendar, account, time and version before a release, including after an interrupted save. See [lost hold receipts](../lessons/hold-receipts.md).
+The [Mac planner](../../../mac/src/planner.rs#L176) consumes updates from the worker. [Assistant availability](../lessons/availability.md) uses time ranges. A full calendar record has a different audience. The book tracks confirmed coverage separately for each account and calendar. Automatic holds require permission for the sending account’s primary calendar and confirmed free time. [Reserve the provider IDs](../../../agent/src/holds.rs#L113) in the offer before dispatch. [Reconciliation](../../../agent/src/holds.rs#L127) checks the calendar, account, time and version before a release, including after an interrupted save. See [lost hold receipts](../lessons/hold-receipts.md).
 
 ## If you change this
 
@@ -42,8 +44,8 @@ A typed line becomes a time and a title in [said](../../../agenda/src/said.rs#L1
 
 ## See
 
-[Save handling](../../../agenda/src/work.rs#L178-L228) and [invitation path](../processes/invitation.md).
+[Save handling](../../../agenda/src/work.rs#L185-L252) and [invitation path](../processes/invitation.md).
 
 ## Verification
 
-Run `cargo test --locked -p agenda`. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L296), [RSVPs](../../../agenda/tests/whole.rs#L389) and [missing access](../../../agenda/tests/whole.rs#L444).
+Run `cargo test --locked -p agenda`. A [series as a whole](../../../agenda/tests/series.rs) has a fake service of its own. Compare [invites and cancellation](../../../agenda/tests/whole.rs#L297), [RSVPs](../../../agenda/tests/whole.rs#L390) and [missing access](../../../agenda/tests/whole.rs#L445).

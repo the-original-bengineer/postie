@@ -22,6 +22,10 @@ pub struct Book {
     pub hold_calendars: BTreeMap<String, String>,
     /// Saved before posting an event so a lost reply or restart cannot turn a retry into a new invite.
     pub pending_creates: BTreeMap<String, crate::Wish>,
+    /// How often each series comes back, by account and by its name at Google.
+    pub rules: BTreeMap<String, BTreeMap<String, crate::series::Rule>>,
+    /// Series that were cut in two, until the second part is known to be there. By its name.
+    pub splits: BTreeMap<String, Split>,
     pub from: u32,
     pub till: u32,
     /// Those that the person has switched on or off here: the account and the name, and whether it shows.
@@ -32,6 +36,17 @@ pub struct Book {
     pub names: BTreeMap<String, String>,
     /// These accounts have to be connected again.
     pub locked: BTreeSet<String>,
+}
+
+/// The old series ends already, and its later part may be missing. Enough to put it back.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Split {
+    pub account: String,
+    pub calendar: String,
+    pub series: String,
+    /// The end that it was given, and what it has to get back.
+    pub until: String,
+    pub was: serde_json::Value,
 }
 
 fn file(dir: &Path) -> PathBuf {
@@ -108,7 +123,14 @@ impl Book {
         self.events.push(event);
     }
 
+    /// The rule of the series that this one is of, if it is known.
+    pub fn rule(&self, event: &Event) -> Option<&crate::series::Rule> {
+        self.rules.get(&event.account)?.get(&event.series)
+    }
+
     pub fn forget(&mut self, account: &str) {
+        self.rules.remove(account);
+        self.splits.retain(|_, one| one.account != account);
         self.pending_creates.retain(|_, wish| wish.account != account);
         self.hold_calendars.remove(account);
         self.coverage.remove(account);

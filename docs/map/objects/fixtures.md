@@ -2,7 +2,7 @@
 type: object
 universe: live
 status: verified
-verified: 2026-12-29
+verified: 2026-12-28
 revision: main
 cluster: testing
 entity: sample/src/lib.rs
@@ -10,7 +10,7 @@ entity: sample/src/lib.rs
 
 # Invented mail and provider fixtures
 
-Reviewed: f04d60b4438fc517
+Reviewed: 6ae261e90757912b
 Sources: `sample/src/lib.rs`, `trial/src/main.rs`, `agent/tests/whole.rs`, `agenda/tests/whole.rs`
 
 Postie tests mail, calendar and assistant behaviour with different substitutes.
@@ -42,4 +42,4 @@ Cargo tests and local development commands use these fixtures. [Race](../../../r
 
 ## Verification
 
-Run the [crate suites](../../../tools/CONTEXT.md#check). Confirm the [stand-in model](../../../agent/tests/whole.rs#L1130) stays within the fixture and a [provider refusal](../../../agenda/tests/whole.rs#L444) remains observable.
+Run the [crate suites](../../../tools/CONTEXT.md#check). Confirm the [stand-in model](../../../agent/tests/whole.rs#L1130) stays within the fixture and a [provider refusal](../../../agenda/tests/whole.rs#L445) remains observable.

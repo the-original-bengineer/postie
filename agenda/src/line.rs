@@ -10,6 +10,7 @@ use engine::when;
 use engine::worker::{Done, Request};
 use serde_json::{Value, json};
 
+use crate::series::{self, Grip, Rule};
 use crate::staff::{self, Mate};
 use crate::{Answer, Calendar, Event, Guest, Repeat, Wish, clock};
 
@@ -155,6 +156,8 @@ pub fn event(calendar: &Calendar, given: &Value) -> Option<Event> {
         said: guests.iter().find(|guest| guest.is_me).map_or(Answer::Yes, |me| me.said),
         host: Some(text(&given["organizer"]["displayName"])).filter(|name| !name.is_empty()).unwrap_or_else(|| text(&given["organizer"]["email"])),
         call: call(given), page: text(&given["htmlLink"]), series: text(&given["recurringEventId"]),
+        // An hour that was moved to whole days still has its hour here.
+        due: given["originalStartTime"]["dateTime"].as_str().and_then(moment).or_else(|| clock::read(&format!("{}T00:00", given["originalStartTime"]["date"].as_str()?))).unwrap_or(0),
         is_free: given["transparency"] == "transparent" || matches!(kind, "workingLocation" | "birthday"),
         may_change: calendar.may_write && (is_mine || given["guestsCanModify"] == true) && matches!(kind, "" | "default"),
         guests, is_mine, is_veiled,
@@ -425,19 +428,91 @@ impl Line {
             .ok_or_else(|| Trouble::Other("the saved event could not be verified. Check your calendar before trying again.".into()))
     }
 
-    /// Takes it out, and with `all` every one of its series. The guests hear that it does not take place.
-    pub fn remove(&mut self, event: &Event, all: bool) -> Result<()> {
-        let id = if all && !event.series.is_empty() { &event.series } else { &event.id };
-        let path = format!("/calendars/{}/events/{}", escape(&event.calendar), escape(id));
-        let version = if id == &event.id { event.etag.clone() } else {
-            text(&self.ask(&event.account, Method::Get, &path, None, vec![])?["etag"])
-        };
-        if id.is_empty() || version.is_empty() { return Err(Trouble::Changed); }
-        match self.ask(&event.account, Method::Delete, &format!("{path}?sendUpdates=all"), None, vec![("If-Match", version)]) {
-            // It is gone, which is what was wanted.
+    /// How often everything comes back that repeats in this time. Without it Postie still knows its days.
+    pub fn rules(&mut self, calendar: &Calendar, from: u32, till: u32) -> Result<BTreeMap<String, Rule>> {
+        let (mut all, mut page) = (BTreeMap::new(), String::new());
+        loop {
+            let path = format!("/calendars/{}/events?singleEvents=false&maxResults=2500&fields=nextPageToken,items(id,status,start,recurrence)&timeMin={}&timeMax={}{page}", escape(&calendar.id), escape(&written(from)), escape(&written(till)));
+            let said = self.ask(&calendar.account, Method::Get, &path, None, vec![])?;
+            for one in said["items"].as_array().into_iter().flatten() {
+                let start = one["start"]["dateTime"].as_str().and_then(moment).or_else(|| clock::read(&format!("{}T00:00", one["start"]["date"].as_str()?)));
+                if let (Some(lines), Some(start)) = (one["recurrence"].as_array(), start) {
+                    all.insert(text(&one["id"]), Rule { lines: lines.iter().map(text).collect(), start });
+                }
+            }
+            match said["nextPageToken"].as_str() {
+                Some(next) => page = format!("&pageToken={}", escape(next)),
+                None => return Ok(all),
+            }
+        }
+    }
+
+    fn path(calendar: &str, id: &str) -> String {
+        format!("/calendars/{}/events/{}", escape(calendar), escape(id))
+    }
+
+    /// One event as Google has it, with its times by the clock of this zone.
+    pub fn raw(&mut self, account: &str, calendar: &str, id: &str, zone: &str) -> Result<Value> {
+        self.ask(account, Method::Get, &format!("{}?timeZone={}", Self::path(calendar, id), escape(zone)), None, vec![])
+    }
+
+    /// Changes what stands there, if it is still that. The guests hear of it from Google.
+    pub fn patch(&mut self, account: &str, calendar: &str, now: &Value, patch: &Value) -> Result<Value> {
+        let path = format!("{}?sendUpdates=all&conferenceDataVersion=1", Self::path(calendar, &text(&now["id"])));
+        self.ask(account, Method::Patch, &path, Some(patch), vec![("If-Match", text(&now["etag"]))])
+    }
+
+    pub fn insert(&mut self, account: &str, calendar: &str, new: &Value) -> Result<Value> {
+        let more = if new["attachments"].is_array() { "&supportsAttachments=true" } else { "" };
+        let path = format!("/calendars/{}/events?sendUpdates=all&conferenceDataVersion=1{more}", escape(calendar));
+        self.ask(account, Method::Post, &path, Some(new), vec![])
+    }
+
+    pub fn delete(&mut self, account: &str, calendar: &str, now: &Value) -> Result<()> {
+        let path = format!("{}?sendUpdates=all", Self::path(calendar, &text(&now["id"])));
+        match self.ask(account, Method::Delete, &path, None, vec![("If-Match", text(&now["etag"]))]) {
             Ok(_) | Err(Trouble::Gone | Trouble::Deleted) => Ok(()),
             Err(trouble) => Err(trouble),
         }
+    }
+
+    /// Everything about the series of this event: the event, its master and the zone of both, when those would begin that were taken out of it, and how many came before.
+    pub fn whole(&mut self, event: &Event) -> Result<Whole> {
+        let mut zone = self.zone.clone();
+        let mut one = self.raw(&event.account, &event.calendar, &event.id, &zone)?;
+        if text(&one["etag"]) != event.etag || text(&one["recurringEventId"]) != event.series {
+            return Err(Trouble::Changed);
+        }
+        let mut all = self.raw(&event.account, &event.calendar, &event.series, &zone)?;
+        if let Some(other) = all["start"]["timeZone"].as_str().filter(|other| *other != zone).map(String::from) {
+            zone = other;
+            one = self.raw(&event.account, &event.calendar, &event.id, &zone)?;
+            all = self.raw(&event.account, &event.calendar, &event.series, &zone)?;
+        }
+        let due = series::due(&one).ok_or(Trouble::Changed)?;
+        let (mut gone, mut before, mut page) = (vec![], 0, String::new());
+        loop {
+            let path = format!("{}/instances?showDeleted=true&maxResults=2500&fields=nextPageToken,items(status,start,originalStartTime)&timeZone={}{page}", Self::path(&event.calendar, &event.series), escape(&zone));
+            let said = self.ask(&event.account, Method::Get, &path, None, vec![])?;
+            for (at, one) in said["items"].as_array().into_iter().flatten().filter_map(|one| Some((series::due(one)?, one))) {
+                before += usize::from(at < due);
+                if one["status"] == "cancelled" { gone.push(at); }
+            }
+            match said["nextPageToken"].as_str() {
+                Some(next) => page = format!("&pageToken={}", escape(next)),
+                None => break,
+            }
+        }
+        Ok(Whole { one, all, zone, gone, before })
+    }
+
+    /// Takes it out, and with `all` every one of its series. The guests hear that it does not take place.
+    pub fn remove(&mut self, event: &Event, all: bool) -> Result<()> {
+        let id = if all && !event.series.is_empty() { &event.series } else { &event.id };
+        let version = if id == &event.id { event.etag.clone() } else { text(&self.ask(&event.account, Method::Get, &Self::path(&event.calendar, id), None, vec![])?["etag"]) };
+        if id.is_empty() || version.is_empty() { return Err(Trouble::Changed); }
+        // One that is gone already is what was wanted.
+        self.delete(&event.account, &event.calendar, &json!({ "id": id, "etag": version }))
     }
 
     /// Says whether the person comes. With `quiet` the host hears it from somebody else, such as a mail.
@@ -461,6 +536,20 @@ impl Line {
         let calendar = Calendar { account: account.into(), id: account.into(), may_write: true, ..Calendar::default() };
         let said = self.ask(account, Method::Get, &format!("/calendars/{}/events?iCalUID={}", escape(account), escape(uid)), None, vec![])?;
         said["items"].as_array().into_iter().flatten().find_map(|one| event(&calendar, one)).ok_or(Trouble::Gone)
+    }
+}
+
+pub struct Whole {
+    pub one: Value,
+    pub all: Value,
+    pub zone: String,
+    pub gone: Vec<i64>,
+    pub before: usize,
+}
+
+impl Whole {
+    pub fn grip(&self, here: &str) -> Grip<'_> {
+        Grip { one: &self.one, all: &self.all, zone: &self.zone, is_here: self.zone == here, gone: &self.gone, before: self.before }
     }
 }
 

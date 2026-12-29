@@ -37,6 +37,9 @@ use crate::sidebar::{delete_label, make_label, rename_label};
 use crate::touch::{Touch, fade};
 use crate::{login, panes, place, with_mails};
 
+mod away;
+pub use away::away_is_known;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
     General,
@@ -51,6 +54,7 @@ pub enum Tab {
     Signatures,
     Templates,
     Times,
+    Away,
     Brief,
     Calendar,
     Calls,
@@ -58,7 +62,7 @@ pub enum Tab {
 }
 
 /// The pages in the order of the sidebar. Two of them have a second side, see `Tab::sides`.
-const TABS: [(Tab, &str, Pick); 14] = [
+const TABS: [(Tab, &str, Pick); 15] = [
     (Tab::General, "General", |i| &i.general),
     (Tab::Accounts, "Accounts", |i| &i.accounts),
     (Tab::Appearance, "Appearance", |i| &i.appearance),
@@ -69,6 +73,7 @@ const TABS: [(Tab, &str, Pick); 14] = [
     (Tab::Rules, "Rules and Blocked", |i| &i.rules),
     (Tab::Signatures, "Signatures, Templates", |i| &i.signatures),
     (Tab::Times, "Snooze, Send Later", |i| &i.snooze),
+    (Tab::Away, "Out of Office", |i| &i.away),
     (Tab::Brief, "Brief", |i| &i.sun),
     (Tab::Calendar, "Calendar", |i| &i.today),
     (Tab::Calls, "Calls", |i| &i.calls),
@@ -80,7 +85,7 @@ impl Tab {
     fn group(self) -> &'static str {
         match self {
             Tab::General | Tab::Accounts | Tab::Appearance | Tab::Notifications | Tab::Shortcuts => "Postie",
-            Tab::Labels | Tab::Actions | Tab::Rules | Tab::Blocked | Tab::Signatures | Tab::Templates | Tab::Times => "Mail",
+            Tab::Labels | Tab::Actions | Tab::Rules | Tab::Blocked | Tab::Signatures | Tab::Templates | Tab::Times | Tab::Away => "Mail",
             Tab::Brief | Tab::Calendar | Tab::Calls | Tab::Agents => "Your Day",
         }
     }
@@ -351,7 +356,7 @@ pub fn closed(window: &NSWindow) {
 pub fn renew() {
     with(|prefs| {
         let typing = prefs.window.firstResponder().is_some_and(|there| there.downcast::<objc2_app_kit::NSText>().is_ok());
-        if !typing && matches!(prefs.tab.get(), Tab::Labels | Tab::Accounts | Tab::Notifications | Tab::Calendar) {
+        if !typing && matches!(prefs.tab.get(), Tab::Labels | Tab::Accounts | Tab::Notifications | Tab::Calendar | Tab::Away) {
             again();
         }
     });
@@ -554,6 +559,7 @@ impl Prefs {
                 times(&mut form, "Snooze", "What the clock button of a message offers. A snoozed message leaves the Inbox and comes back at that time.", (now.snooze, now.snooze_day), |settings| (&mut settings.snooze, &mut settings.snooze_day));
                 times(&mut form, "Send Later", "What Send Later offers in a new message. The message leaves by itself at that time.", (now.later, now.later_day), |settings| (&mut settings.later, &mut settings.later_day));
             }
+            Tab::Away => self.away(&mut form),
             Tab::Brief => brief(&mut form, &now),
             Tab::Calendar => calendar(&mut form, &now),
             Tab::Calls => calls(&mut form, &now),
@@ -832,6 +838,7 @@ impl Prefs {
             crate::ask(&format!("Remove {address}?"), &text, &["Remove Account".into()], move |_| {
                 with_mails(|mails| mails.tell(Event::Forget(id)));
                 crate::planner::disconnect(&gone);
+                crate::away::forget(&gone);
                 faces::forget(&gone);
                 let gone = gone.clone();
                 crate::with_window(|w| if w.place().account == Some(id) { w.places.choose(crate::mails::START) });

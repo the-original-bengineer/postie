@@ -121,6 +121,17 @@ When you press **Send**, the app looks at your own words, on your Mac and withou
 
 **Go Back** is what Return does, and it marks the gap, so that you can type over it. **Send Anyway** sends it. The older mail under your text does not count.
 
+## Out of office
+
+**Settings, Out of Office**, or **Out of Office…** in the menu Postie. Choose the first and the last day, whom the answer goes to, and what it says, then press **Turn On**. Until you write words of your own, the app suggests some that name the day when you are back, and never a Saturday or a Sunday.
+
+- **Google sends the answers**, not Postie, so they go out while your Mac sleeps or is off. It is the same setting as in Gmail: whatever you set there shows here, and the other way round. Whoever writes gets your answer once, and again if they write after four days. Spam and mailing lists get none. A signature that you have in Gmail itself is put below.
+- **Google asks you once** in your browser, when you turn it on for the first time, whether the app may change your Gmail settings. You stay signed in to your mail. If you say no, nothing changes.
+- **While it is on**, a button at the foot of the sidebar says until when. A press on it leads to the settings, where **Turn Off** ends it. It ends by itself after the last day, unless you switch that off.
+- If it was changed in Gmail while you filled in the page, the app shows you that and does not write over it.
+
+It works for accounts at Gmail and Google Workspace. Claude cannot turn it on or off.
+
 ## Clients
 
 `G` then `L`, or **Clients** in the sidebar. It lists the companies that you write with by itself: everybody at one place whom you have written to at least twice in the last two years and who wrote back. Your own company, addresses at Gmail and the like, and machines are not among them. It is worked out on your Mac, without an agent.
@@ -283,11 +294,18 @@ The slider at the top of the sidebar goes from **Mail** to **Calendar** and back
 - **Drag a mail onto an hour.** Pull it from the list to **My Day**, which opens when you come near the right edge of the window, or hold it over **Calendar** in the slider for a moment to get to the week. Drop it, and choose: **Block** puts half an hour for it into your calendar, called like the mail, without guests and with **Undo**. **Invite** opens the card with everybody who is on the mail, and nothing goes out before you save it.
 - **Hold the times you offer.** In **Settings, Calendar**, turn on holds and allow them for each sending account you want to use. When you offer several times by email, Postie checks the connected calendars on your Mac. It adds *Time held* to the sending account’s approved primary calendar for each confirmed free slot. The event has no guests, subject from the email or recipient details. If a calendar is unavailable, Postie skips unverified slots. When someone picks a time, the others are released. **Invite** opens the meeting for you to review. A hold you edit stays under your control.
 - **Answer.** Click an event for its card: when it is, who comes, and **Going**, **Maybe** or **Not going** in green, orange and red. Press the faces to see everybody with what they have said. Join the call from there, with or without [recording](#calls) it, and change or remove the event with the signs at the top. An invite that you answer in the mail is answered in the calendar too. The number on the slider is how many wait for your answer.
-- **Move.** Pull an event to another hour or day, or its lower edge to make it longer or shorter. It goes by quarters of an hour, and Escape puts it back. With guests the app asks first, because they get an email. Without, it moves at once, and **Undo** brings it back. `Cmd+Z` in the calendar does so too, also later, and each further press takes back the change before that. An event of somebody else stays where it is, and the app says who can move it.
+- **Move.** Pull an event to another hour or day, or its lower edge to make it longer or shorter. It goes by quarters of an hour, and Escape puts it back. With guests the app asks first, because they get an email, and for an event that repeats it asks which of them you mean. Without, it moves at once, and **Undo** brings it back. `Cmd+Z` in the calendar does so too, also later, and each further press takes back the change before that. An event of somebody else stays where it is, and the app says who can move it.
 - **Right click.** On an event: join its call or copy the link, answer, write to its guests, show the mail with them, have the panel get you ready, copy the details, change, move, duplicate or remove it. A mail opens for you to send, and nobody is invited to a copy before you save it. On a free hour: a new event there, or **Block** it for focus, which puts an event without guests into your calendar at once, with **Undo** beside it.
 - **Reminders.** 10 minutes before a meeting, or as **Settings, Calendar** says.
 
-Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before. For an event that repeats, a change is for that one alone, and answering or deleting asks whether you mean all of them. To change a whole series, use Google Calendar.
+Google sends the invites, changes and cancellations to your guests. Whatever goes to others goes when you press the button, and not before.
+
+**Events that repeat.** Move, change or delete one of them, and the app asks which you mean before anything goes out: **Only This One**, **This and All Later**, or **All of Them**. The same question says how often it repeats and how many guests get an email. It offers only what makes sense: the Friday of a meeting on every weekday cannot take the others to Saturday, and what somebody else has made cannot be divided. **Repeats** under **More Options** on the card changes how often it comes back, from that day on.
+
+- **This and All Later** ends the old series before that day and begins a new one on it, because Google keeps it so. What is over stays as it was. The guests get two emails, and the new series gets a Meet link of its own. If you changed the time, they are asked again.
+- **All of Them** changes those that are over as well. Those that you had changed on their own follow, and those that you had taken out stay out.
+- `Cmd+Z` in the calendar takes back a change of a series, and brings back what you have deleted. With guests the app asks first, because they get another email. Single events that were changed on their own do not get that back. If somebody has changed the series in the meantime, it stays as it is.
+- If the connection breaks between the two steps, the app puts the later ones back by itself.
 
 The app looks for news every 5 minutes, and at once when you choose **Check for Mail** (`Shift+Cmd+N`) in the menu File. It keeps a copy from 3 months ago to 6 weeks ahead in `agenda.json` in the folder with the mail, so your week is there without a network too. A failed refresh leaves your events visible and marks availability as unknown. If a save is interrupted, use the reopened event card to check Google for the original invitation before retrying. It can see and change events, see the list of your calendars, and see when others are busy. It cannot delete a calendar or share one.
 
