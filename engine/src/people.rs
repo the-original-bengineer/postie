@@ -15,8 +15,8 @@ pub struct Person {
 #[derive(Clone, Default)]
 pub struct People {
     list: Vec<Person>,
-    /// The words of name and address, each after a space.
-    words: Vec<String>,
+    /// The words of name and address, each after a space, and where those of the address begin.
+    words: Vec<(String, usize)>,
 }
 
 /// To, Cc and Bcc of a mail as the store keeps them, a line for each. Mail that came before the store told them apart has a single line.
@@ -76,7 +76,11 @@ pub fn is_machine(address: &str) -> bool {
 
 impl People {
     pub fn new(list: Vec<Person>) -> Self {
-        let words = list.iter().map(|p| spaced(&format!("{} {}", p.name, p.address))).collect();
+        let words = list.iter().map(|p| {
+            let name = spaced(&p.name);
+            let at = name.len();
+            (name + &spaced(&p.address), at)
+        }).collect();
         Self { list, words }
     }
 
@@ -84,38 +88,71 @@ impl People {
         &self.list
     }
 
-    /// The best `count` people for what was typed so far, without the ones in `chosen`. Nothing typed gives the ones dealt with most.
+    /// The best `count` people for what was typed so far, without the ones in `chosen`. Nothing typed gives the ones dealt with most. Whose name or address begins
+    /// with it comes first, then whoever else the person writes to, then those who only write, and last who has the letters in the middle of a word.
     pub fn suggest(&self, typed: &str, now: u32, chosen: &[&str], count: usize) -> Vec<&Person> {
         let mut typed_words = vec![];
         split(typed, |word| typed_words.push(format!(" {word}")));
-        let mut best: Vec<(f64, &Person)> = vec![];
-        for (person, words) in self.list.iter().zip(&self.words) {
-            let mut fit = 1.0;
+        let whole = typed_words.concat();
+        let mut best: Vec<(u8, f64, &Person)> = vec![];
+        for (person, (words, at)) in self.list.iter().zip(&self.words) {
+            let (mut fit, mut inside) = (1.0, false);
             for word in &typed_words {
                 fit *= if words.starts_with(word) {
                     1.0
                 } else if words.contains(word) {
                     0.6
-                } else if word.len() > 2 && words.contains(&word[1..]) {
-                    // In the middle of a word: below everybody whose name starts like this, however well known.
-                    1e-9
+                } else if word.len() > 3 && words.contains(&word[1..]) {
+                    // Two letters are in the middle of nearly every name and mean nobody.
+                    inside = true;
+                    0.6
                 } else {
                     0.0
                 };
             }
             if fit > 0.0 && !is_machine(&person.address) && !chosen.contains(&person.address.as_str()) {
                 // Somebody without a mail so far still stands where their name puts them.
-                best.push((fit * closeness(person, now).max(1e-4), person));
+                let begins = words.starts_with(&whole) || words[*at..].starts_with(&whole);
+                // Newsletters come from somebody whom the person never wrote to. A colleague without any mail so far is none of them.
+                let rank = match (inside, begins, person.sent > 0) {
+                    (true, ..) => 0,
+                    (_, true, true) => 4,
+                    (_, true, false) if person.received == 0 => 4,
+                    (_, false, true) => 3,
+                    (_, true, false) => 2,
+                    (_, false, false) => 1,
+                };
+                best.push((rank, fit * closeness(person, now).max(1e-4), person));
             }
         }
-        let first = |a: &(f64, &Person), b: &(f64, &Person)| b.0.total_cmp(&a.0).then_with(|| a.1.address.cmp(&b.1.address));
+        let first = |a: &(u8, f64, &Person), b: &(u8, f64, &Person)| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)).then_with(|| a.2.address.cmp(&b.2.address));
         if best.len() > count && count > 0 {
             best.select_nth_unstable_by(count - 1, first);
             best.truncate(count);
         }
         best.sort_by(first);
-        best.into_iter().take(count).map(|(_, person)| person).collect()
+        best.into_iter().take(count).map(|(.., person)| person).collect()
     }
+}
+
+/// Whether `whole` only goes on where the person stopped typing. A field may fill in nothing else by itself, because it would write over their letters.
+pub fn goes_on(typed: &str, whole: &str) -> bool {
+    !typed.trim().is_empty() && whole.to_lowercase().starts_with(&typed.to_lowercase())
+}
+
+/// Takes the people in `moved` out of `from` and puts them at the end of `to`, as when they are dragged from one field to another. Whoever stands in `to` already is
+/// not there twice. What is no address stays where it is.
+pub fn hand_over(from: &[String], to: &[String], moved: &[String]) -> (Vec<String>, Vec<String>) {
+    let who = |one: &String| addresses(one).into_iter().next().map(|(_, address)| address);
+    let (mut left, mut there) = (from.to_vec(), to.to_vec());
+    for one in moved {
+        let Some(address) = who(one) else { continue };
+        left.retain(|other| who(other).as_ref() != Some(&address));
+        if !there.iter().any(|other| who(other).as_ref() == Some(&address)) {
+            there.push(one.clone());
+        }
+    }
+    (left, there)
 }
 
 /// The words of a text in small letters without accents, each behind a space.
@@ -168,13 +205,58 @@ mod tests {
             person("José Ábudi", "jose@mail.example", 1, 0, 0),
         ]);
         let names = |typed: &str, chosen: &[&str]| people.suggest(typed, 1000 * DAY, chosen, 5).iter().map(|p| p.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names("budi", &[]), ["Budi New", "Shop Budi Jaya", "Budi Old", "Bulletin Budi", "Sinta Rambudi"]);
-        assert_eq!(names("Budi", &["budi@new.example"])[0], "Shop Budi Jaya");
+        assert_eq!(names("budi", &[]), ["Budi New", "Budi Old", "Shop Budi Jaya", "Bulletin Budi", "Sinta Rambudi"]);
+        assert_eq!(names("Budi", &["budi@new.example"])[0], "Budi Old");
         assert_eq!(names("budi@n", &[])[0], "Budi New");
         assert_eq!(names("jaya bud", &[]), ["Shop Budi Jaya"]);
         assert_eq!(names("abu", &[]), ["José Ábudi"]);
         assert_eq!(names("", &[])[0], "Sinta Rambudi");
         assert!(names("no such", &[]).is_empty());
         assert!(people.suggest("budi", 0, &[], 0).is_empty());
+    }
+
+    #[test]
+    fn a_name_is_never_taken_for_another() {
+        let person = |name: &str, address: &str, sent, received| Person { name: name.into(), address: address.into(), sent, received, last: 1000 };
+        let people = People::new(vec![
+            person("Asti Wijaya", "asti@mail.example", 1, 0),
+            person("Asti News", "news@asti.example", 0, 5000),
+            person("Rina Asti", "rina@mail.example", 90, 90),
+            person("Asti Colleague", "colleague@work.example", 0, 0),
+            person("Kasturi Clinic", "gifts@clinic.example", 0, 400),
+        ]);
+        let names = |typed: &str| people.suggest(typed, 1000, &[], 8).iter().map(|one| &*one.name).collect::<Vec<_>>();
+        assert_eq!(names("asti"), ["Asti Wijaya", "Asti Colleague", "Rina Asti", "Asti News"]);
+        // "as" is in the middle of Kasturi, who is not meant.
+        assert!(!names("as").contains(&"Kasturi Clinic"));
+        assert_eq!(names("news@as"), ["Asti News"]);
+    }
+
+    #[test]
+    fn fills_in_only_what_goes_on() {
+        for (typed, whole, good) in [
+            ("ast", "Asti Wijaya <asti@mail.example>", true),
+            ("Asti w", "Asti Wijaya <asti@mail.example>", true),
+            ("ast", "Kasturi Clinic <gifts@clinic.example>", false),
+            ("wijaya", "Asti Wijaya <asti@mail.example>", false),
+            ("asti@", "Asti Wijaya <asti@mail.example>", false),
+            ("asti@", "asti@mail.example", true),
+            ("", "Asti Wijaya <asti@mail.example>", false),
+        ] {
+            assert_eq!(goes_on(typed, whole), good, "{typed}");
+        }
+    }
+
+    #[test]
+    fn dragged_people_leave_the_field_they_came_from() {
+        let all = |line: &[&str]| line.iter().map(|one| (*one).to_string()).collect::<Vec<_>>();
+        let (ana, budi, citra) = ("Ana <ana@mail.example>", "\"Budi, B\" <budi@mail.example>", "citra@mail.example");
+        assert_eq!(hand_over(&all(&[ana, budi, citra]), &all(&["dodi@mail.example"]), &all(&[ana, budi])), (all(&[citra]), all(&["dodi@mail.example", ana, budi])));
+        // Once is enough, however the name is written there.
+        assert_eq!(hand_over(&all(&[ana]), &all(&["ANA@mail.example"]), &all(&[ana])), (vec![], all(&["ANA@mail.example"])));
+        // AppKit may have taken them out already.
+        assert_eq!(hand_over(&all(&[citra]), &[], &all(&[ana])), (all(&[citra]), all(&[ana])));
+        // What is no address does not move.
+        assert_eq!(hand_over(&all(&["ana"]), &[], &all(&["ana"])), (all(&["ana"]), vec![]));
     }
 }

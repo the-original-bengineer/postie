@@ -17,7 +17,7 @@ use engine::message::Attached;
 use engine::outbox::Unsent;
 use engine::page::layout::Sizes;
 use engine::page::scene::Scene;
-use engine::people::{People, addresses};
+use engine::people::{self, People, addresses, goes_on};
 use engine::ready;
 use engine::rich::{self, Line, List, Look, Piece, Side};
 use engine::when;
@@ -27,10 +27,10 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication, NSBackingStoreType, NSControlStateValueOn, NSColorPanel, NSControl, NSControlTextEditingDelegate,
-    NSEvent, NSFocusRingType, NSFont, NSFontWeightSemibold, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSScrollerStyle, NSSound, NSTextField, NSTextFieldDelegate, NSTextView, NSTokenField,
+    NSEvent, NSFocusRingType, NSFont, NSFontWeightSemibold, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSScrollView, NSScrollerStyle, NSSound, NSTextField, NSTextFieldDelegate, NSTextView, NSTokenField,
     NSTokenFieldDelegate, NSTokenStyle, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_foundation::{NSArray, NSData, NSInteger, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSArray, NSData, NSDefaultRunLoopMode, NSInteger, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSRunLoop, NSSize, NSString, ns_string};
 use objc2_quartz_core::CALayer;
 
 use crate::bar::{Bar, Item};
@@ -41,6 +41,7 @@ use crate::editor::{Editor, Format, Given, hex};
 use crate::pages::Page;
 use crate::paper::BASE;
 use crate::touch::{drift, is_still};
+use crate::recipients::{self, Recipients};
 use crate::{chase, pictures, planner, scenes, settings, with_mails, with_window};
 
 /// What to begin with.
@@ -89,7 +90,7 @@ const BCC: usize = 2;
 pub struct Sheet {
     mtm: MainThreadMarker,
     window: Retained<NSWindow>,
-    fields: [Retained<NSTokenField>; 3],
+    fields: [Retained<Recipients>; 3],
     subject: Retained<NSTextField>,
     scroll: Retained<NSScrollView>,
     desk: Retained<Desk>,
@@ -446,12 +447,24 @@ define_class!(
     // SAFETY: the methods have the signatures that AppKit calls.
     unsafe impl NSTokenFieldDelegate for Ground {
         #[unsafe(method_id(tokenField:completionsForSubstring:indexOfToken:indexOfSelectedItem:))]
-        fn complete(&self, _field: &NSTokenField, typed: &NSString, _token: NSInteger, chosen: *mut NSInteger) -> Option<Retained<NSArray>> {
+        fn complete(&self, field: &NSTokenField, typed: &NSString, _token: NSInteger, chosen: *mut NSInteger) -> Option<Retained<NSArray>> {
+            let typed = typed.to_string();
+            let found = self.sheet().map(|sheet| sheet.suggest(field, &typed)).unwrap_or_default();
             if !chosen.is_null() {
+                // AppKit writes the chosen one over what was typed, so with -1 it only shows the list.
+                let first = if found.first().is_some_and(|one| goes_on(&typed, one)) { 0 } else { -1 };
                 // SAFETY: AppKit gives a place for the number.
-                unsafe { *chosen = 0 };
+                unsafe { *chosen = first };
             }
-            self.sheet().map(|sheet| sheet.suggest(&typed.to_string()))
+            let found: Vec<_> = found.iter().map(|one| NSString::from_str(one)).collect();
+            // SAFETY: an array of strings is an array of objects.
+            Some(unsafe { Retained::cast_unchecked(NSArray::from_retained_slice(&found)) })
+        }
+
+        /// Copied or dragged, a recipient is more than the name that shows.
+        #[unsafe(method(tokenField:writeRepresentedObjects:toPasteboard:))]
+        fn lift(&self, field: &NSTokenField, people: &NSArray, board: &NSPasteboard) -> bool {
+            recipients::lift(field, people.to_vec().iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect(), board)
         }
 
         /// A recipient shows by name, and by address when there is none.
@@ -543,17 +556,47 @@ const DEED: isize = 700;
 /// The last one, because there can be more than a hundred.
 const ACCOUNT: isize = 1000;
 
+fn each(field: &NSTokenField) -> Vec<String> {
+    let all = field.objectValue().and_then(|all| all.downcast::<NSArray>().ok()).map(|all| all.to_vec()).unwrap_or_default();
+    all.iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect()
+}
+
 fn line(field: &NSTokenField) -> String {
-    field.objectValue().and_then(|all| all.downcast::<NSArray>().ok()).map(|all| {
-        let all: Vec<String> = all.to_vec().iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect();
-        all.join(", ")
-    }).unwrap_or_default()
+    each(field).join(", ")
+}
+
+fn put(field: &NSTokenField, all: &[String]) {
+    let all: Vec<_> = all.iter().map(|one| NSString::from_str(one)).collect();
+    // SAFETY: a token field takes an array of strings.
+    unsafe { field.setObjectValue(Some(&NSArray::from_retained_slice(&all))) };
+}
+
+/// These people were dragged from one field to another of the same mail.
+pub fn hand_over(from: &Retained<NSTokenField>, to: &Recipients, moved: Vec<String>) {
+    let (from, to) = (from.clone(), to.retain());
+    let act = RcBlock::new(move || {
+        let has = |sheet: &Sheet, one: &NSTokenField| sheet.fields.iter().any(|field| std::ptr::eq::<NSTokenField>(&***field, one));
+        let Some(sheet) = OPEN.with_borrow(|all| all.iter().find(|sheet| has(sheet, &from) && has(sheet, &to)).cloned()) else { return };
+        // Leaving a field turns what was typed into a recipient, and gives back the one editor that all fields share.
+        sheet.window.makeFirstResponder(None);
+        let (left, there) = people::hand_over(&each(&from), &each(&to), &moved);
+        put(&from, &left);
+        put(&to, &there);
+        sheet.touched();
+        sheet.place();
+        sheet.name();
+        sheet.window.makeFirstResponder(Some(&to));
+        // Behind the last one, because a field that gets the keyboard chooses everybody in it, and the next letter would replace them.
+        // SAFETY: the method takes any sender.
+        to.currentEditor().inspect(|editor| unsafe { let () = msg_send![&**editor, moveToEndOfDocument: None::<&AnyObject>]; });
+    });
+    // Only once the drag is over: until then AppKit still holds the field that it came from. The usual mode does not run while something is dragged.
+    // SAFETY: the block runs on this same thread, and AppKit exports the name.
+    unsafe { NSRunLoop::mainRunLoop().performInModes_block(&NSArray::from_slice(&[NSDefaultRunLoopMode]), &act) };
 }
 
 fn fill(field: &NSTokenField, people: &str) {
-    let all: Vec<_> = addresses(people).iter().map(|(name, address)| NSString::from_str(&person(name, address))).collect();
-    // SAFETY: a token field takes an array of strings.
-    unsafe { field.setObjectValue(Some(&NSArray::from_retained_slice(&all))) };
+    put(field, &addresses(people).iter().map(|(name, address)| person(name, address)).collect::<Vec<_>>());
 }
 
 /// Text of the model as lines that can be edited, with an empty one between two paragraphs. The points of a list stay together.
@@ -854,7 +897,7 @@ impl Sheet {
         };
         crate::capsule::round();
         let fields = ["To", "Cc", "Bcc"].map(|name| {
-            let field = NSTokenField::initWithFrame(NSTokenField::alloc(mtm), rect(TEXT, 0.0, 200.0, 24.0));
+            let field = Recipients::new(mtm, rect(TEXT, 0.0, 200.0, 24.0));
             bare(&field);
             field.setCompletionDelay(0.05);
             field.setTokenStyle(NSTokenStyle::Rounded);
@@ -1009,13 +1052,11 @@ impl Sheet {
         self.people.get_or_init(crate::planner::people)
     }
 
-    /// Whom the typed letters can mean, without those who are on the mail already.
-    fn suggest(&self, typed: &str) -> Retained<NSArray> {
-        let known: Vec<String> = self.fields.iter().flat_map(|field| addresses(&line(field))).map(|(_, address)| address).collect();
+    /// Whom the typed letters can mean, without those who stand in this field already. Who is in another one is still found.
+    fn suggest(&self, field: &NSTokenField, typed: &str) -> Vec<String> {
+        let known: Vec<String> = addresses(&line(field)).into_iter().map(|(_, address)| address).collect();
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
-        let found: Vec<_> = self.people().suggest(typed, when::now(), &known, 8).iter().map(|one| NSString::from_str(&person(&one.name, &one.address))).collect();
-        // SAFETY: an array of strings is an array of objects.
-        unsafe { Retained::cast_unchecked(NSArray::from_retained_slice(&found)) }
+        self.people().suggest(typed, when::now(), &known, 8).iter().map(|one| person(&one.name, &one.address)).collect()
     }
 
     /// Puts what there is so far into the window, and asks Gmail for the rest.
@@ -1696,6 +1737,7 @@ impl Sheet {
         later(Duration::ZERO, move || {
             let gone = OPEN.with_borrow_mut(|all| all.iter().position(|sheet| *sheet.marker.borrow() == marker).map(|n| all.remove(n)));
             drop(gone);
+            crate::recipients::forget();
             crate::quiet::look();
         });
     }

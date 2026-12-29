@@ -78,6 +78,7 @@ mod scenes;
 mod web;
 mod reader;
 mod recorder;
+mod recipients;
 mod settings;
 mod shelf;
 mod side;

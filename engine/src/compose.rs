@@ -84,6 +84,14 @@ pub fn person(name: &str, address: &str) -> String {
     }
 }
 
+/// Recipients as text for another field or another program. A field splits what comes in at each comma, so a name loses its own.
+pub fn carried(people: &[String]) -> String {
+    people.iter().map(|one| match &*addresses(one) {
+        [(name, address)] => person(&name.replace([',', ';'], ""), address),
+        _ => one.clone(),
+    }).collect::<Vec<_>>().join(", ")
+}
+
 /// `Re: ` or `Fwd: ` in front, unless it is there already.
 pub fn prefixed(subject: &str, prefix: &str) -> String {
     let start = subject.trim_start().get(..prefix.len()).unwrap_or_default();
@@ -416,6 +424,15 @@ mod tests {
         let long = file_name(&format!("{}.pdf", "\u{8acb}".repeat(200)));
         assert!(long.len() <= 240 && long.ends_with("\u{8acb}.pdf"), "{}", long.len());
         assert_eq!(file_name(&format!("a.{}", "b".repeat(300))).len(), 240);
+    }
+
+    #[test]
+    fn copied_recipients_keep_their_addresses() {
+        let people = ["Ana <ana@mail.example>", "\"Budi, B\" <budi@mail.example>", "citra@mail.example", "no address"].map(String::from);
+        let text = carried(&people);
+        assert_eq!(text, "Ana <ana@mail.example>, Budi B <budi@mail.example>, citra@mail.example, no address");
+        // Split at each comma, as a field does it, every one is still somebody.
+        assert!(text.split(", ").take(3).all(is_address));
     }
 
     #[test]
