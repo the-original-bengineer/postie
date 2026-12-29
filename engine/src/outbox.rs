@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, Result, Transaction, params};
 use serde::Deserialize;
 
 use crate::changes;
-use crate::index::{DRAFT, GONE, Mail};
+use crate::index::{DRAFT, GONE, Mail, SPAM, TRASH};
 use crate::message::Message;
 use crate::mime;
 use crate::store::{self, Store};
@@ -387,6 +387,21 @@ impl Store {
     /// The draft of the mail in the outbox with this marker.
     pub fn marked(&self, marker: &str) -> Result<Option<u32>> {
         self.0.prepare_cached("SELECT mails.id FROM outbox JOIN mails USING (account) WHERE marker = ? AND mail = gmail AND marker != ''")?.query_row([marker], |row| row.get(0)).optional()
+    }
+
+    /// The mail that stands where this one stood, which is not here any more. A draft gets another number with every new text, so its marker comes first. A mail
+    /// that was sent or thrown away leaves its place to the newest one of its conversation on the same side of Trash and Spam. Where each mail is
+    /// `apart`, only a draft has another one after it.
+    pub fn heir(&self, was: &Mail, marker: &str, apart: bool) -> Result<Option<u32>> {
+        if let Some(draft) = self.marked(marker)? && self.mail(draft)?.flags & GONE == 0 {
+            return Ok(Some(draft));
+        }
+        let draft = if apart { DRAFT } else { 0 };
+        if was.flags & draft != draft {
+            return Ok(None);
+        }
+        self.0.prepare_cached("SELECT id FROM mails WHERE account = ?1 AND thread = ?2 AND flags & ?3 = 0 AND (flags & ?4 != 0) = ?5 AND flags & ?6 = ?6 ORDER BY date DESC, id DESC LIMIT 1")?
+            .query_row(params![was.account, was.thread.cast_signed(), GONE, TRASH | SPAM, was.flags & (TRASH | SPAM) != 0, draft], |row| row.get(0)).optional()
     }
 
     /// When the mail of this draft leaves, in seconds since 1970, and whether it should have left and does not get any further.
@@ -768,6 +783,40 @@ mod tests {
         assert_eq!((leaves(0xcd, 0), leaves(0xef, 0)), (None, None));
         drop(store);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_draft_is_found_again_after_every_new_text() {
+        let path = std::env::temp_dir().join(format!("email-heir-{}.db", std::process::id()));
+        let mut store = Store::open(&path).unwrap();
+        store.0.execute_batch("INSERT INTO accounts (id, name, address, color) VALUES (1, 'a', 'a@mail.example', 0)").unwrap();
+        let raw = |marker: &str, text: &str| format!("From: a@mail.example\r\nTo: b@mail.example\r\nSubject: Plan\r\nMessage-ID: <{marker}>\r\nContent-Type: text/html\r\n\r\n{text}").into_bytes();
+        let mail = store.step(|db| place(db, 1, &raw("first@mail.example", "Hello"), (0xaa, 0xaa), "SENT", 1_000)).unwrap().unwrap();
+        let mut save = |text: &str, now| {
+            let id = store.write(&Written { account: 1, raw: &raw("mine@mail.example", text), marker: "mine@mail.example", thread: Some(0xaa), old: false, remind: 0 }, None).unwrap().unwrap();
+            store.show(id, None, now).unwrap().last().unwrap().clone()
+        };
+        let (old, new) = (save("One", 10_000), save("One two", 20_000));
+        assert_ne!(old.id, new.id);
+        // The window still has the first one open, and nothing leads from that to its conversation.
+        assert!(store.conversation(old.id).unwrap().is_empty());
+        for apart in [false, true] {
+            assert_eq!(store.heir(&old, "mine@mail.example", apart).unwrap(), Some(new.id));
+            // One that came from Gmail had no marker before it was first saved here.
+            assert_eq!(store.heir(&old, "", apart).unwrap(), Some(new.id));
+        }
+        assert!(store.body(new.id).unwrap().unwrap().contains("One two"));
+        // Thrown away, it leaves its place to the rest of the conversation, unless each mail is on its own.
+        store.throw_away(1, "mine@mail.example", None, 30_000).unwrap();
+        assert_eq!(store.heir(&new, "mine@mail.example", false).unwrap(), Some(mail.id));
+        assert_eq!(store.heir(&new, "mine@mail.example", true).unwrap(), None);
+        // Taken back, it is there again.
+        store.keep(1, "mine@mail.example", 31_000).unwrap();
+        assert_eq!(store.heir(&old, "mine@mail.example", false).unwrap(), Some(new.id));
+        // What was open in Trash is not followed by a mail outside of it.
+        assert_eq!(store.heir(&Mail { flags: TRASH, ..old }, "", false).unwrap(), None);
+        drop(store);
+        ["", "-wal", "-shm"].iter().for_each(|end| drop(std::fs::remove_file(format!("{}{end}", path.display()))));
     }
 
     fn reply(store: &mut Store, wanted: Ask, answer: Reply, now: i64) -> Option<Post> {

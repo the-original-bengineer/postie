@@ -1574,7 +1574,7 @@ impl List {
         state.ahead.replace((!looks.is_empty()).then(|| (looks, Ahead::new(work))));
     }
 
-    fn mark(&self, n: usize) {
+    pub fn mark(&self, n: usize) {
         let before = self.ivars().selected.replace(Some(n));
         for row in self.ivars().rows.borrow().iter() {
             let state = row.ivars();
