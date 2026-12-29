@@ -121,6 +121,17 @@ When you press **Send**, the app looks at your own words, on your Mac and withou
 
 **Go Back** is what Return does, and it marks the gap, so that you can type over it. **Send Anyway** sends it. The older mail under your text does not count.
 
+## Out of office
+
+**Settings, Out of Office**, or **Out of Office…** in the menu Postie. Choose the first and the last day, whom the answer goes to, and what it says, then press **Turn On**. Until you write words of your own, the app suggests some that name the day when you are back, and never a Saturday or a Sunday.
+
+- **Google sends the answers**, not Postie, so they go out while your Mac sleeps or is off. It is the same setting as in Gmail: whatever you set there shows here, and the other way round. Whoever writes gets your answer once, and again if they write after four days. Spam and mailing lists get none. A signature that you have in Gmail itself is put below.
+- **Google asks you once** in your browser, when you turn it on for the first time, whether the app may change your Gmail settings. You stay signed in to your mail. If you say no, nothing changes.
+- **While it is on**, a button at the foot of the sidebar says until when. A press on it leads to the settings, where **Turn Off** ends it. It ends by itself after the last day, unless you switch that off.
+- If it was changed in Gmail while you filled in the page, the app shows you that and does not write over it.
+
+It works for accounts at Gmail and Google Workspace. Claude cannot turn it on or off.
+
 ## Clients
 
 `G` then `L`, or **Clients** in the sidebar. It lists the companies that you write with by itself: everybody at one place whom you have written to at least twice in the last two years and who wrote back. Your own company, addresses at Gmail and the like, and machines are not among them. It is worked out on your Mac, without an agent.

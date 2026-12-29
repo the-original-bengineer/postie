@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-12-28
+verified: 2026-12-29
 revision: main
 consumes: [../objects/assistant.md, ../objects/calendar.md]
 produces: [../objects/window.md, ../objects/calendar.md]
@@ -10,7 +10,7 @@ produces: [../objects/window.md, ../objects/calendar.md]
 
 # From invitation proposal to calendar save
 
-Reviewed: 07061455561dc941
+Reviewed: 7aec8545346312a3
 Sources: `agent/src/desk.rs`, `mac/src/agents.rs`, `mac/src/plan.rs`, `mac/src/planner.rs`, `agenda/src/work.rs`, `agenda/src/line.rs`
 
 ## Input → Movement → Output

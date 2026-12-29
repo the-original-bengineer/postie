@@ -207,7 +207,7 @@ const NOT_THERE: i32 = -25300;
 /// each time it is read. So it is asked once: after that the entry is made anew and belongs to this signature. Without `asks` no question comes up,
 /// and `None` also means that the Mac is locked.
 pub fn keys(asks: bool) -> Option<Keys> {
-    all_keys(asks).map(|keys| keys.into_iter().filter(|(name, _)| !name.starts_with(CALENDAR)).collect())
+    all_keys(asks).map(|keys| keys.into_iter().filter(|(name, _)| !name.starts_with(CALENDAR) && !name.starts_with(SETTINGS)).collect())
 }
 
 /// Before the address of a calendar's key. They stand beside the ones for mail, so that macOS asks for both at once, and mail never sees them.
@@ -221,6 +221,19 @@ pub fn calendars() -> Option<Keys> {
 
 pub fn keep_calendar(address: &str, key: &str) -> bool {
     keep(&Keys::from([(format!("{CALENDAR}{address}"), key.to_string())]))
+}
+
+/// The same before the address of a key that may change the settings at Gmail, and nothing else.
+const SETTINGS: &str = "settings ";
+
+/// The key for the settings of this address. Empty when there is none, or while the Mac is locked.
+pub fn settings_key(address: &str) -> String {
+    let known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    known.or_else(|| all_keys(false)).and_then(|keys| keys.get(&format!("{SETTINGS}{address}")).cloned()).unwrap_or_default()
+}
+
+pub fn keep_settings(address: &str, key: &str) -> bool {
+    keep(&Keys::from([(format!("{SETTINGS}{address}"), key.to_string())]))
 }
 
 fn all_keys(asks: bool) -> Option<Keys> {
