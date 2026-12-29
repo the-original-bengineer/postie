@@ -26,6 +26,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) · verified · calendar, permission, assistant, read
 - [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) · verified · assistant, permission
 - [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) · verified · draft, assistant, mutation
+- [docs/map/lessons/floating-ground.md](../../../docs/map/lessons/floating-ground.md) · verified · visual
 - [docs/map/lessons/forecast-hours.md](../../../docs/map/lessons/forecast-hours.md) · verified · api, read
 - [docs/map/lessons/hold-receipts.md](../../../docs/map/lessons/hold-receipts.md) · verified · calendar, integration
 - [docs/map/lessons/open-microphone.md](../../../docs/map/lessons/open-microphone.md) · verified · integration, job
@@ -46,6 +47,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/lessons/availability.md](../../../docs/map/lessons/availability.md) `a57755b2036b`
 - [docs/map/lessons/codex-tools.md](../../../docs/map/lessons/codex-tools.md) `3efdf6633960`
 - [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `960b815781b4`
+- [docs/map/lessons/floating-ground.md](../../../docs/map/lessons/floating-ground.md) `3c2ebb11138d`
 - [docs/map/lessons/forecast-hours.md](../../../docs/map/lessons/forecast-hours.md) `0dd29442757b`
 - [docs/map/lessons/hold-receipts.md](../../../docs/map/lessons/hold-receipts.md) `28301253aba0`
 - [docs/map/lessons/open-microphone.md](../../../docs/map/lessons/open-microphone.md) `cd62ea8138f7`
@@ -296,7 +298,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/header.rs](../../../mac/src/header.rs) `c5f39c4207e1` · Do, Header, HeaderState, symbol()
 - [mac/src/holds.rs](../../../mac/src/holds.rs) `9b790c465e9b` · begin(), beside(), free_all(), held(), invite(), is_hold(), look()
 - [mac/src/hotkey.rs](../../../mac/src/hotkey.rs) `8fd716a23d91` · is_taken(), settle()
-- [mac/src/hover.rs](../../../mac/src/hover.rs) `1b29ba85c01c` · begin(), has_notes(), hide(), is_away(), is_bar(), is_notes(), note(), renew(), said(), shut(), tick(), turn_notes()
+- [mac/src/hover.rs](../../../mac/src/hover.rs) `90f03f2a6f23` · begin(), has_notes(), hide(), is_away(), is_bar(), is_notes(), note(), renew(), said(), shut(), tick(), turn_notes()
 - [mac/src/icons.rs](../../../mac/src/icons.rs) `68307a47049d` · Icon, Icons, of_file(), outline()
 - [mac/src/import.rs](../../../mac/src/import.rs) `24323713da08` · ended(), look(), open()
 - [mac/src/inside.rs](../../../mac/src/inside.rs) `1453bd6aac9b` · read(), read_later()
@@ -313,7 +315,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/mates.rs](../../../mac/src/mates.rs) `2988873c0429` · Mates, State, arrived(), close(), dress(), faced(), open(), renew(), told()
 - [mac/src/measure.rs](../../../mac/src/measure.rs) `41b80b47602a` · lap(), listed(), log(), mark(), on(), painted(), part(), proof(), shoot(), shoot_all(), start()
 - [mac/src/meet.rs](../../../mac/src/meet.rs) `8f8f16b10e62` · Eyes, ask(), is_allowed(), locked(), look()
-- [mac/src/meeting.rs](../../../mac/src/meeting.rs) `3384f912bed1` · Panel, close(), prepared(), rest(), show(), takes(), tick(), window()
+- [mac/src/meeting.rs](../../../mac/src/meeting.rs) `f6f868b0bd10` · Panel, close(), prepared(), rest(), round(), show(), takes(), tick(), window()
 - [mac/src/missed.rs](../../../mac/src/missed.rs) `356a1667a0ca` · all(), of(), pretend(), put_off(), want(), words()
 - [mac/src/moment.rs](../../../mac/src/moment.rs) `350a56da75e8` · State, ask()
 - [mac/src/month.rs](../../../mac/src/month.rs) `e6a1ec07e60f` · Month, State
