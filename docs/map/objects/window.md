@@ -25,7 +25,7 @@ The bridge can start without opening the window. The window keeps AppKit state s
 
 ## Connected to
 
-[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L119) and the [calendar planner](../../../mac/src/planner.rs#L246) connect the fork's features to the window. Their policies live in the respective crates.
+[Mail](mail.md) provides rows. [Assistant callbacks](../../../mac/src/agents.rs#L120) and the [calendar planner](../../../mac/src/planner.rs#L246) connect the fork's features to the window. Their policies live in the respective crates.
 
 The search field opens [a panel of its own](../../../mac/src/anything.rs) that never takes the keys from it. It reads the mail from [the list behind](../../../mac/src/list.rs) and never searches it a second time, so an answer that [is not the last one](../../../mac/src/mails.rs) must not reach it. Everything else it finds with [Things](../../../agent/src/anything.rs), put together when it opens and dropped when it closes.
 

@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-12-28
+verified: 2026-12-29
 revision: main
 consumes: [../objects/assistant.md, ../objects/mail.md]
 produces: [../objects/mail.md, ../objects/window.md]
@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From MCP request to app action
 
-Reviewed: dc58225428e8c066
+Reviewed: d6df4dcbbea9ab95
 Sources: `agent/src/talk.rs`, `agent/src/door.rs`, `agent/src/desk.rs`, `mac/src/agents.rs`
 
 ## Input → Movement → Output
@@ -25,7 +25,7 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 1. The [headless entry](../../../mac/src/agents.rs#L50-L58) selects reach. [Protocol handling](../../../agent/src/talk.rs#L44-L79) separates tool listing from invocation.
 2. [Line::may](../../../agent/src/talk.rs#L84-L108) checks the requested tool and unattended draft arguments. The [socket bridge](../../../agent/src/talk.rs#L112) passes the call to [the listener](../../../agent/src/door.rs#L47-L67).
-3. [Desk::call](../../../agent/src/desk.rs#L135-L177) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L278-L288) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
+3. [Desk::call](../../../agent/src/desk.rs#L135-L177) checks the user's current setting. The [Mac adapter](../../../mac/src/agents.rs#L279-L289) waits for the mail worker to confirm each write. A timeout leaves the outcome unknown. A later user change to the same field expires that part of Undo.
 
 ## If you change this
 
@@ -38,8 +38,8 @@ The process speaking MCP can start before the UI. Tool names alone cannot prove 
 
 ## See
 
-[Socket startup](../../../mac/src/agents.rs#L60-L73), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
+[Socket startup](../../../mac/src/agents.rs#L60-L74), [draft ownership](../lessons/draft-ownership.md) and [unattended restrictions](../lessons/restricted-tools.md).
 
 ## Verification
 
-Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L967) and [bridge reconnection](../../../agent/tests/whole.rs#L1188).
+Run `cargo test --locked -p agent --test whole`. Inspect [direct calls](../../../agent/tests/whole.rs#L994) and [bridge reconnection](../../../agent/tests/whole.rs#L1215).
