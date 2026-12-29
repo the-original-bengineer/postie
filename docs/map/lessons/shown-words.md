@@ -12,7 +12,7 @@ test: keeps_looks_and_pictures
 
 # Keep shown words apart from written ones
 
-Reviewed: 81df8bec755fcaa1
+Reviewed: facfde4fcf4c64a7
 Sources: `agent/src/reword.rs`, `mac/src/composer/reword.rs`
 
 ## Mistake

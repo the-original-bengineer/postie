@@ -21,9 +21,10 @@ use super::{OPEN, Sheet};
 use crate::bar::Bar;
 use crate::button::Pick;
 use crate::drafts;
-use crate::draw::{Pen, Theme, rect, rgb, rgba};
+use crate::draw::{Pen, Theme, rect, rgb, rgba, themed};
 use crate::flow::Flow;
 use crate::forms::{Form, Page};
+use crate::shimmer::Shimmer;
 use crate::spark::{self, Light, Play};
 use crate::{agents, claude, prefs, recorder, toast, with_mails};
 
@@ -97,6 +98,8 @@ pub struct Word {
     number: Cell<u64>,
     job: RefCell<Option<Job>>,
     own: RefCell<Option<Own>>,
+    /// The light in the words that are being changed.
+    shimmer: RefCell<Option<Retained<Shimmer>>>,
     /// The lines that the last question was about, how they were written for the helper, and what came back.
     about: RefCell<Vec<Line>>,
     marked: RefCell<Option<Marked>>,
@@ -194,7 +197,7 @@ impl Sheet {
         let mouse = self.window.mouseLocationOutsideOfEventStream();
         let x = if mouse.y > ground.bounds().size.height && (0.0..wide).contains(&mouse.x) { mouse.x } else { wide - 240.0 };
         let word = Rc::new(Word {
-            flow: Flow::new(&ground, &page), page, ring: Light::ring(self.mtm, ROUND), by, step: Cell::new(Step::Asks), number: Cell::new(0), job: RefCell::default(), own: RefCell::default(), about: RefCell::default(), marked: RefCell::default(), new: RefCell::default(),
+            flow: Flow::new(&ground, &page), page, ring: Light::ring(self.mtm, ROUND), by, step: Cell::new(Step::Asks), number: Cell::new(0), job: RefCell::default(), own: RefCell::default(), shimmer: RefCell::default(), about: RefCell::default(), marked: RefCell::default(), new: RefCell::default(),
             way: Cell::new(None), wish: RefCell::default(), typed: RefCell::default(), wrong: RefCell::default(), sees_own: Cell::new(false), is_part: Cell::new(self.text.selectedRange().length > 0), is_blank: Cell::new(self.is_blank_in(self.part())),
         });
         word.ring.is_on(true);
@@ -295,6 +298,10 @@ impl Sheet {
         word.about.replace(about);
         word.marked.replace(Some(marked));
         self.text.setAlphaValue(DIM);
+        // Whoever wants more contrast keeps the letters in their own colour.
+        if !themed(|t| t.contrast) {
+            word.shimmer.replace(Some(Shimmer::over(&self.text, range)));
+        }
         self.show_word(&word, Step::Works);
         toast::speak(&self.text, self.doing(&word));
     }
@@ -356,7 +363,7 @@ impl Sheet {
     /// Shows the text of the person, or the new one with the new words in it marked.
     fn see(&self, word: &Word, own: bool) {
         word.sees_own.set(own);
-        self.text.setAlphaValue(1.0);
+        self.calm(word);
         if let Some(kept) = &*word.own.borrow() {
             if own {
                 self.text.put_back(&kept.text);
@@ -380,12 +387,29 @@ impl Sheet {
         word.number.set(0);
         let own = word.own.take()?;
         self.text.put_back(&own.text);
-        self.text.setAlphaValue(1.0);
+        self.calm(word);
         self.text.setEditable(true);
         self.text.setSelectedRange(own.chosen);
         ["Send", "Send Later"].iter().for_each(|name| Bar::enable(&self.window, name, true));
         self.fit();
         Some(own)
+    }
+
+    /// The light goes out of the words, and they are as plain to read as before.
+    fn calm(&self, word: &Word) {
+        if let Some(shimmer) = word.shimmer.take() {
+            shimmer.removeFromSuperview();
+            crate::touch::fade(&self.text);
+        }
+        self.text.setAlphaValue(1.0);
+    }
+
+    /// The text has another width, so the words under the light stand elsewhere.
+    pub(super) fn word_fits(&self) {
+        let Some(word) = self.word() else { return };
+        if let (Some(shimmer), Some(own)) = (&*word.shimmer.borrow(), &*word.own.borrow()) {
+            shimmer.lay(&self.text, own.range);
+        }
     }
 
     fn stop_word(&self) {
@@ -675,7 +699,7 @@ fn middle(pen: &Pen, t: &Theme, area: CGRect, words: &str, is_main: bool) {
 /// A few small lines. Gives how high they are.
 fn say(form: &Form, words: &str, y: f64) -> f64 {
     let (wide, all) = (INNER - 10.0, words.to_string());
-    let count = crate::draw::themed(|t| Pen::lines(&t.time, words, wide)).clamp(1, 6);
+    let count = themed(|t| Pen::lines(&t.time, words, wide)).clamp(1, 6);
     let area = rect(EDGE + 5.0, y, wide, count as f64 * FOOT);
     form.known(words, area);
     form.paint(area, move |pen, t, area| pen.paragraph(&t.time, &t.text, &all, area.origin.x, area.origin.y, FOOT, area.size.width, count));

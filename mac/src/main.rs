@@ -82,6 +82,7 @@ mod recorder;
 mod recipients;
 mod settings;
 mod shelf;
+mod shimmer;
 mod side;
 mod sidebar;
 mod sky;
