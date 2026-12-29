@@ -266,6 +266,11 @@ impl Cut {
         }
     }
 
+    /// Somebody speaks right now, or has only just stopped.
+    pub fn is_open(&self) -> bool {
+        !self.piece.sound.is_empty()
+    }
+
     /// Somebody wants to know what is being said right now, so what there is of a piece goes out before it is over. Where somebody pauses that is all of it, and otherwise it ends at a quiet moment, as in a long
     /// speech, and the word that is being spoken comes with the next piece.
     pub fn hurry(&mut self, mut give: impl FnMut(Piece)) {

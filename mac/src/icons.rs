@@ -127,7 +127,7 @@ icons! {
     clients "preference-accounts" "building.2"  calls "attachment-other" "waveform"  record "attachment-other" "record.circle"  play "attachment-other" "play.fill"  pause "attachment-other" "pause.fill"  sooner "attachment-other" "gobackward.15"  papers "drafts" "doc.on.doc"  star "flag" "star"  star_full "flag" "star.fill"  needs "reply" "checklist"  waits "snoozed" "hourglass"  turns "preference-customizeactions" "rectangle.split.3x1"  cards "preference-customizeactions" "square.grid.2x2"  rows "bull-list" "list.bullet"  weeks "preference-customizeactions" "chart.bar"  shelf "drafts" "books.vertical"  spark "emoji" "sparkles"
     sun "today" "sun.max"  moon "snoozed" "moon.stars"  fair "today" "cloud.sun"  fair_night "snoozed" "cloud.moon"  cloud "today" "cloud"
     wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"  share "popout" "square.and.arrow.up"
-    mended "check-alone" "text.badge.checkmark"  turned "refresh" "arrow.triangle.2.circlepath"  shorter "format-align-left" "line.3.horizontal.decrease"  warm "today" "sun.max"  formal "attachment-other" "briefcase"  go "arrow-dropup" "arrow.up"  halt "square" "stop.fill"
+    mended "check-alone" "text.badge.checkmark"  turned "refresh" "arrow.triangle.2.circlepath"  shorter "format-align-left" "line.3.horizontal.decrease"  warm "today" "sun.max"  formal "attachment-other" "briefcase"  go "arrow-dropup" "arrow.up"  halt "square" "stop.fill"  mic "attachment-other" "mic"
     away "send-later" "airplane"
     ring "ring" "circle"  ring_full "ring-full" "checkmark.circle.fill"  ring_some "ring-some" "minus.circle.fill"
 }

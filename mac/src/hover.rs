@@ -1,6 +1,7 @@
 //! What floats over a call that is recorded: a bar with the time and what can be done, and a panel for the person's own notes with what is being said under them and a line to ask about it, which `ask` has. Both can be put away, and the
 //! menu bar brings them back. Whoever sees the shared screen does not see them, and neither takes the keyboard from the call until somebody types in it.
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::f64::consts::TAU;
 use std::rc::Rc;
 use std::time::Instant;
@@ -181,8 +182,8 @@ fn screen(mtm: MainThreadMarker) -> CGRect {
     NSScreen::mainScreen(mtm).map_or(rect(0.0, 0.0, 1440.0, 900.0), |screen| screen.visibleFrame())
 }
 
-/// The ground of both windows, over what macOS lets through of the call behind them.
-fn ground(form: &Form, area: CGRect) {
+/// The ground of these windows, over what macOS lets through of the call behind them.
+pub fn ground(form: &Form, area: CGRect) {
     form.paint(area, |pen, t, area| {
         let (color, much) = if t.dark { meeting::GROUND } else { (0xf7faff, 0.94) };
         pen.fill(area, &rgba(color, much));
@@ -214,9 +215,8 @@ fn fill(page: &Page) -> f64 {
                 pen.disc(area, &rgba(color, much));
             });
             x = words(x + 9.0 + GAP, if rests { "Paused, nothing is kept" } else { "Recording" });
-            let wide = BARS.len() as f64 * 2.0 * BAR - BAR;
-            form.paint(rect(x, (HIGH - 22.0) / 2.0, wide, 22.0), move |pen, _, area| wave(pen, area, rests));
-            x += wide + GAP;
+            form.paint(rect(x, (HIGH - 22.0) / 2.0, WAVE, 22.0), move |pen, _, area| wave(pen, area, rests));
+            x += WAVE + GAP;
             // As wide as the time will be in an hour, so that the buttons stay where they are.
             let wide = width(|l| &l.time, if recorder::with(|now| now.seconds > 3_500.0) == Some(true) { "0:00:00" } else { "00:00" }).max(38.0);
             form.paint(rect(x, 0.0, wide, HIGH), |pen, t, area| {
@@ -288,15 +288,20 @@ fn glint() -> f64 {
 
 /// How loud it was in the last moments, as a few bars in the colours of the mark.
 fn wave(pen: &Pen, area: CGRect, rests: bool) {
-    recorder::with(|now| {
-        // The newest is at the right.
-        for (n, color) in BARS.iter().enumerate() {
-            let level = now.wave.len().checked_sub(BARS.len() - n).and_then(|at| now.wave.get(at)).copied().unwrap_or(0.0);
-            // The ear hears quiet things louder than they are.
-            let high = if rests { 4.0 } else { 4.0 + (f64::from(level).sqrt() * 2.2).min(1.0) * (area.size.height - 4.0) };
-            pen.round(rect(area.origin.x + n as f64 * 2.0 * BAR, area.origin.y + (area.size.height - high) / 2.0, BAR, high), BAR / 2.0, &rgba(*color, if rests { 0.45 } else { 1.0 }));
-        }
-    });
+    recorder::with(|now| bars(pen, area, &now.wave, rests));
+}
+
+/// So wide are the bars together.
+pub const WAVE: f64 = BARS.len() as f64 * 2.0 * BAR - BAR;
+
+pub fn bars(pen: &Pen, area: CGRect, wave: &VecDeque<f32>, rests: bool) {
+    // The newest is at the right.
+    for (n, color) in BARS.iter().enumerate() {
+        let level = wave.len().checked_sub(BARS.len() - n).and_then(|at| wave.get(at)).copied().unwrap_or(0.0);
+        // The ear hears quiet things louder than they are.
+        let high = if rests { 4.0 } else { 4.0 + (f64::from(level).sqrt() * 2.2).min(1.0) * (area.size.height - 4.0) };
+        pen.round(rect(area.origin.x + n as f64 * 2.0 * BAR, area.origin.y + (area.size.height - high) / 2.0, BAR, high), BAR / 2.0, &rgba(*color, if rests { 0.45 } else { 1.0 }));
+    }
 }
 
 /// Another moment has passed.

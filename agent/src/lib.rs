@@ -34,6 +34,7 @@ pub mod reword;
 pub mod slots;
 pub mod style;
 pub mod talk;
+pub mod tell;
 pub mod tools;
 
 /// The first argument of the app that makes it the agent's end of the line.
@@ -69,6 +70,8 @@ pub enum Reach {
     During,
     /// Words the text that the person is writing. It has no tools at all, because all it needs is in the question.
     Reword,
+    /// Writes a new mail from one sentence that the person says in any app. It has no tools either.
+    Tell,
 }
 
 /// Before the number of the mail, as `Reach::Chase` and `Reach::Answer` are called.
@@ -76,7 +79,7 @@ const CHASE: &str = "chase-";
 const ANSWER: &str = "answer-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 9] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::During, "during"), (Self::Reword, "reword")];
+    pub const NAMED: [(Self, &str); 10] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::During, "during"), (Self::Reword, "reword"), (Self::Tell, "tell")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -109,14 +112,19 @@ impl Reach {
 
     /// What a helper with this name is told about its place here.
     pub(crate) fn who(self, name: &str) -> String {
-        match self { Self::Reword => reword::who(name), Self::During => calls::live::who(name), _ => claude::who(name) }
+        match self { Self::Reword => reword::who(name), Self::During => calls::live::who(name), Self::Tell => tell::who(name), _ => claude::who(name) }
+    }
+
+    /// All that it needs is in the question, so it starts without a server and without a tool.
+    pub(crate) fn is_alone(self) -> bool {
+        matches!(self, Self::Reword | Self::Tell)
     }
 
     /// So many drafts at most in one go, when nobody watches.
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::During | Self::Reword => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::During | Self::Reword | Self::Tell => 0,
             Self::Chase(_) | Self::Answer(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -125,7 +133,7 @@ impl Reach {
     }
 
     pub fn has(self, tool: &str) -> bool {
-        if self == Self::Reword {
+        if self.is_alone() {
             return false;
         }
         if self == Self::Brief {

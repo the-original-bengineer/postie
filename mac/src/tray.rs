@@ -12,14 +12,14 @@ use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSColor, NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuDelegate, NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
+use objc2_app_kit::{NSColor, NSEventModifierFlags as Held, NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuDelegate, NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::NSString;
 
 use crate::brief::dir;
 use crate::keys::{self, KEYS, What};
 use crate::recorder::{self, Offer, Stage};
 use crate::side::{self, Side};
-use crate::{bring, deed, header, hover, needs, planner, settings, week, with_mails};
+use crate::{bring, deed, header, hotkey, hover, needs, planner, settings, tell, week, with_mails};
 
 /// The keys that begin and end a recording, also from another app (`hotkey`).
 pub const RECORD: &str = "ctrl+opt+cmd+r";
@@ -55,6 +55,12 @@ define_class!(
             let act = self.ivars().borrow().get(item.tag() as usize).cloned();
             // It can take the icon away, and this menu with it.
             act.into_iter().for_each(|act| DispatchQueue::main().exec_async(move || run(act)));
+        }
+
+        #[unsafe(method(tellSomebody:))]
+        fn tell_somebody(&self, _item: &NSMenuItem) {
+            // The menu has to be gone, or it would keep the keyboard.
+            DispatchQueue::main().exec_async(tell::open);
         }
 
         /// Opens the panel, and never closes it as its key does.
@@ -303,6 +309,16 @@ impl Tray {
             deed::picture(&item, symbol);
             menu.addItem(&item);
         }
+        let tells = item(mtm, "Tell Somebody\u{2026}", sel!(tellSomebody:));
+        // SAFETY: as above.
+        unsafe { tells.setTarget(Some(self)) };
+        if let Some(keys) = hotkey::tell_key() {
+            tells.setKeyEquivalent(&NSString::from_str(if keys.ends_with("space") { " " } else { keys.rsplit('+').next().unwrap_or_default() }));
+            let held = [("ctrl", Held::Control), ("opt", Held::Option), ("shift", Held::Shift), ("cmd", Held::Command)];
+            tells.setKeyEquivalentModifierMask(held.iter().filter(|one| keys.contains(one.0)).fold(Held::empty(), |all, one| all | one.1));
+        }
+        deed::picture(&tells, "mic");
+        menu.addItem(&tells);
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         for (title, action, keys) in [("Open Mailwoot", sel!(messageViewer:), ""), ("Settings\u{2026}", sel!(showSettings:), "cmd+,"), ("Quit Mailwoot", sel!(terminate:), "cmd+q")] {
             let item = item(mtm, title, action);

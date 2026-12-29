@@ -60,6 +60,8 @@ pub fn talk() {
 pub fn settle() {
     let on = settings::with(|settings| settings.agents);
     IS_OPEN.store(on, Ordering::Relaxed);
+    // Without a helper nobody could write what the person tells there.
+    crate::hotkey::settle();
     if !on { return crate::recorder::revoke_summaries(); }
     crate::hover::ask::lay();
     if HAS_DOOR.get() {

@@ -230,6 +230,19 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 - macOS asks for the microphone, and for recording the sound of other apps. If Postie hears only you, the bar and the page of the call say so, and **Allow…** has macOS ask you again, also in the middle of a call. If macOS does not ask, Postie leads you to System Settings, Privacy & Security, **Screen & System Audio Recording**. Postie belongs in the lower list there, **System Audio Recording Only**. If it is missing, press **+** under that list and choose it in the folder that Postie names. Of a call with one side the summary has only your side, and it says so instead of guessing the rest.
 - After a new build or an update macOS may ask for both again. Once you have recorded a call, it does so when the new version starts and not in the middle of your next call. An update waits until a call is recorded and written up.
 
+## Tell Postie from any app
+
+`⌥⇧Space` opens a small window over the app you are in. Say or type **tell Laura I'm running 10 late**, and the email is written. Stop talking, or press Return, and it begins.
+
+- **Who it is for.** Postie finds the person in your mail, your colleagues and your meetings of today. If two people have the name it asks which one, and it also asks when a name only sounds alike or when you never wrote to that person. Press the number beside a name, or type another name or an address.
+- **Before it leaves** you see the address and the words, and can change both. `⌘Return` sends, and a plain Return only makes a new line. Where only you know something the email has a gap in [brackets], and it does not leave before that is filled. After sending there is **Undo** for as long as **Settings** gives you.
+- **Open in Postie** takes it to the window for writing, for files, Cc or a later time. It writes new emails. To answer one, open it in Postie.
+- **Esc** closes the window. What you had is still there when you press the keys again within ten minutes.
+- **What goes where.** Your voice becomes text on your Mac, as in a recorded call, and the sound is not kept. Claude or ChatGPT gets the sentence, your name, the day and time, and the notes about how you write. It gets none of your contacts or meetings, and has no tools.
+- **In a call** it opens without listening, so that the others do not hear you. The first time macOS asks for the microphone, and the part that reads speech may have to be fetched.
+
+**Settings, Agents** has other keys, turns them off, and says so if macOS does not give them to Postie. It needs Claude or ChatGPT turned on there.
+
 ## The menu bar
 
 The envelope in the menu bar opens a menu that changes with the moment, also while Postie has no window.
@@ -238,7 +251,7 @@ The envelope in the menu bar opens a menu that changes with the moment, also whi
 
 **While it records** the icon is red with the time beside it, and the menu has only **Stop Recording**, **Pause Recording** and the bar. No other meetings, people or mail stand there, because you may be sharing your screen. Afterwards your last call is at the top until you open it, and says when its summary is ready.
 
-**The rest** is what is left of today, up to three people who need you today, and a new message, a new event, the search and Claude. The envelope has a dot while somebody needs you today. **Settings, General** chooses what stands beside it: the minutes to a meeting in the last ten, how many need you today, or nothing.
+**The rest** is what is left of today, up to three people who need you today, and a new message, a new event, the search, Claude and **Tell Somebody**. The envelope has a dot while somebody needs you today. **Settings, General** chooses what stands beside it: the minutes to a meeting in the last ten, how many need you today, or nothing.
 
 ## Files
 

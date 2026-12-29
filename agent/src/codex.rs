@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::{ONLY, Reach};
+use crate::ONLY;
 use crate::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste, command};
 
 const NAME: &str = "ChatGPT";
@@ -153,7 +153,7 @@ fn words(question: &Question, off: &[String], model: &Model, who: &Path, models:
         all.extend(["--config".into(), setting]);
     }
     // Without a server there is nothing that it could use.
-    if question.reach != Reach::Reword {
+    if !question.reach.is_alone() {
         all.extend(["--config".into(), format!("mcp_servers.{SERVER}={{command={},args={},required=true,default_tools_approval_mode=\"approve\",tool_timeout_sec=120}}", text(&question.app.0), json!(app))]);
     }
     if model.efforts.contains(&question.taste.effort) {
@@ -286,6 +286,7 @@ fn account(told: &Value) -> SignIn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Reach;
 
     const LIST: &str = "apply_patch_freeform                     removed            false\ncode_mode_host                           stable             true\nshell_tool                               stable             true\n\
         collaboration_modes                      removed            true\nmulti_agent                              deprecated         true\nnew_thing                                under development  true\nweb                                      stable             false\nWARNING: true\n";
@@ -336,9 +337,11 @@ mod tests {
         // The question is in no list of programs that others can read.
         assert!(!all.iter().any(|word| word.contains("secret")));
         // For the words of a mail there is not even the server with the mail.
-        question.reach = Reach::Reword;
-        let alone = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
-        assert!(!alone.iter().any(|word| word.contains("mcp_servers")) && alone.len() == all.len() - 2);
+        for reach in [Reach::Reword, Reach::Tell] {
+            question.reach = reach;
+            let alone = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
+            assert!(!alone.iter().any(|word| word.contains("mcp_servers")) && alone.len() == all.len() - 2);
+        }
         question.reach = Reach::Sort;
         question.session = Some("t-1".into());
         let again = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));

@@ -26,7 +26,7 @@
   <key>NSDesktopFolderUsageDescription</key><string>Mailwoot attaches files from this folder that you promised somebody or chose yourself. Nothing is sent before you send it.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Mailwoot attaches files from this folder that you promised somebody or chose yourself. Nothing is sent before you send it.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Mailwoot attaches files from this folder that you promised somebody or chose yourself. Nothing is sent before you send it.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Mailwoot records what you say in your calls, so that you get a transcript and a summary. The sound stays on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Mailwoot records what you say in your calls, so that you get a transcript and a summary. It also listens when you tell it to write an email. The sound stays on this Mac.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>
