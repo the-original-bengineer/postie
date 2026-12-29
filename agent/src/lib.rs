@@ -30,6 +30,7 @@ pub mod morning;
 pub mod needs;
 pub mod promises;
 pub mod rest;
+pub mod reword;
 pub mod slots;
 pub mod style;
 pub mod talk;
@@ -64,6 +65,8 @@ pub enum Reach {
     Agreed,
     /// Reads one recorded call and hands in its summary. It sees no mail and no calendar.
     Call,
+    /// Words the text that the person is writing. It has no tools at all, because all it needs is in the question.
+    Reword,
 }
 
 /// Before the number of the mail, as `Reach::Chase` and `Reach::Answer` are called.
@@ -71,7 +74,7 @@ const CHASE: &str = "chase-";
 const ANSWER: &str = "answer-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 7] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call")];
+    pub const NAMED: [(Self, &str); 8] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::Reword, "reword")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -102,11 +105,16 @@ impl Reach {
         }
     }
 
+    /// What a helper with this name is told about its place here.
+    pub(crate) fn who(self, name: &str) -> String {
+        if self == Self::Reword { reword::who(name) } else { claude::who(name) }
+    }
+
     /// So many drafts at most in one go, when nobody watches.
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed | Self::Call => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::Reword => 0,
             Self::Chase(_) | Self::Answer(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -115,6 +123,9 @@ impl Reach {
     }
 
     pub fn has(self, tool: &str) -> bool {
+        if self == Self::Reword {
+            return false;
+        }
         if self == Self::Brief {
             return matches!(tool, "read_meeting" | "search_mail" | "read_conversation" | "save_meeting_brief");
         }

@@ -286,7 +286,11 @@ fn words(question: &Question) -> Vec<String> {
         "--tools", "", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--strict-mcp-config", "--permission-mode", "dontAsk",
         "--disallowedTools", "mcp__claude-artifacts__*", "--max-turns", "40",
     ].map(String::from).into();
-    all.extend(["--allowedTools".into(), format!("{MAIL}*"), "--mcp-config".into(), server, "--system-prompt".into(), who("Claude")]);
+    // Without a server there is nothing that it could use. `--strict-mcp-config` keeps those of the person out in both cases.
+    if question.reach != Reach::Reword {
+        all.extend(["--allowedTools".into(), format!("{MAIL}*"), "--mcp-config".into(), server]);
+    }
+    all.extend(["--system-prompt".into(), question.reach.who("Claude")]);
     let Taste { model, effort } = &question.taste;
     if let Some(model) = models().into_iter().find(|one| one.id == *model) {
         all.extend(["--model".into(), model.id]);
@@ -305,7 +309,7 @@ pub fn ask(question: &Question, stop: &Stop, mut say: impl FnMut(Said)) {
     settle("Claude", stop, &mut say, |say| {
         let mut start = command(&question.program);
         start.args(words(question));
-        let mut reads = Reads::default();
+        let mut reads = Reads { is_alone: question.reach == Reach::Reword, ..Reads::default() };
         hear(start, "Claude", question, stop, &mut |line| reads.line(line), say)
     });
 }
@@ -459,6 +463,8 @@ pub(crate) fn hear(mut start: Command, name: &str, question: &Question, stop: &S
 /// Reads the lines that Claude Code writes, one JSON object in each.
 #[derive(Default)]
 struct Reads {
+    /// It has no tools, not even those for the mail.
+    is_alone: bool,
     has_begun: bool,
     model: String,
     /// Something was said, so the next piece begins a new paragraph.
@@ -518,10 +524,10 @@ impl Reads {
             return vec![];
         }
         let tools: Vec<&str> = said["tools"].as_array().map(|all| all.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-        if let Some(other) = tools.iter().find(|name| !name.starts_with("mcp__") && !HARMLESS.contains(name)) {
+        if let Some(other) = tools.iter().find(|name| (self.is_alone || !name.starts_with("mcp__")) && !HARMLESS.contains(name)) {
             return vec![Said::Wrong(format!("This version of Claude Code brings a tool along that does not belong here ({other}), so nothing was asked. Update Mailwoot Agent."))];
         }
-        if !tools.iter().any(|name| name.starts_with(MAIL)) {
+        if !self.is_alone && !tools.iter().any(|name| name.starts_with(MAIL)) {
             return vec![Said::Wrong("Claude could not reach your mail. Restart Mailwoot and try again.".into())];
         }
         let mut start = vec![Said::Began(said["session_id"].as_str().unwrap_or_default().into())];
@@ -602,6 +608,20 @@ mod tests {
             assert!(matches!(&read(&[init(&["mcp__mailwoot__undo", tool])])[..], [Said::Wrong(why)] if why.contains(tool)));
         }
         assert!(matches!(&read(&[init(&["EndConversation"])])[..], [Said::Wrong(why)] if why.contains("could not reach your mail")));
+        // For the words of a mail it has no tools, and then the mail is one too many as well.
+        let alone = |tools: &[&str]| Reads { is_alone: true, ..Reads::default() }.line(&init(tools).to_string());
+        assert_eq!(alone(&["EndConversation"]), [Said::Began("s-1".into())]);
+        assert!(["Read", "mcp__mailwoot__search_mail", "mcp__other__send"].iter().all(|tool| matches!(&alone(&[tool])[..], [Said::Wrong(why)] if why.contains(tool))));
+    }
+
+    #[test]
+    fn gets_no_server_for_the_words_of_a_mail() {
+        let ask = |reach: Reach| words(&Question { program: "/claude".into(), at: "/at".into(), app: ("/app".into(), vec![]), session: None, reach, taste: Taste::default(), text: "secret".into() });
+        let has = |all: &[String], word: &str| all.iter().any(|one| one == word);
+        let (mail, alone) = (ask(Reach::Sort), ask(Reach::Reword));
+        assert!(has(&mail, "--mcp-config") && has(&mail, "--allowedTools") && !has(&alone, "--mcp-config") && !has(&alone, "--allowedTools"));
+        assert!(["--tools", "--strict-mcp-config", "--setting-sources", "dontAsk"].iter().all(|word| has(&alone, word)) && !has(&alone, "secret"));
+        assert!(has(&alone, &crate::reword::who("Claude")) && has(&mail, &who("Claude")));
     }
 
     #[test]

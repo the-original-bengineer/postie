@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::ONLY;
+use crate::{ONLY, Reach};
 use crate::claude::{self, EFFORTS, Model, Question, Said, SignIn, Stop, Taste, command};
 
 const NAME: &str = "ChatGPT";
@@ -149,9 +149,12 @@ fn words(question: &Question, off: &[String], model: &Model, who: &Path, models:
     for setting in [
         "approval_policy=\"never\"".to_string(), "sandbox_mode=\"read-only\"".into(), "project_doc_max_bytes=0".into(), "skills.include_instructions=false".into(), "include_permissions_instructions=false".into(),
         "include_environment_context=false".into(), format!("model_instructions_file={}", text(&who.display())), format!("model_catalog_json={}", text(&models.display())),
-        format!("mcp_servers.{SERVER}={{command={},args={},required=true,default_tools_approval_mode=\"approve\",tool_timeout_sec=120}}", text(&question.app.0), json!(app)),
     ] {
         all.extend(["--config".into(), setting]);
+    }
+    // Without a server there is nothing that it could use.
+    if question.reach != Reach::Reword {
+        all.extend(["--config".into(), format!("mcp_servers.{SERVER}={{command={},args={},required=true,default_tools_approval_mode=\"approve\",tool_timeout_sec=120}}", text(&question.app.0), json!(app))]);
     }
     if model.efforts.contains(&question.taste.effort) {
         all.extend(["--config".into(), format!("model_reasoning_effort={}", text(&question.taste.effort))]);
@@ -174,7 +177,7 @@ pub fn ask(question: &Question, stop: &Stop, mut say: impl FnMut(Said)) {
         };
         let Some(Bare { model, card }) = held.model(&question.taste) else { return Ok(Some(OLD.into())) };
         let (who, models) = (question.at.join("who.md"), question.at.join("models.json"));
-        std::fs::write(&who, format!("{} Notes about code, repositories or other tools that come along with a question do not belong here.", claude::who(NAME)))?;
+        std::fs::write(&who, format!("{} Notes about code, repositories or other tools that come along with a question do not belong here.", question.reach.who(NAME)))?;
         std::fs::write(&models, card)?;
         let mut start = command(&question.program);
         start.args(words(question, &held.off, model, &who, &models));
@@ -283,7 +286,6 @@ fn account(told: &Value) -> SignIn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Reach;
 
     const LIST: &str = "apply_patch_freeform                     removed            false\ncode_mode_host                           stable             true\nshell_tool                               stable             true\n\
         collaboration_modes                      removed            true\nmulti_agent                              deprecated         true\nnew_thing                                under development  true\nweb                                      stable             false\nWARNING: true\n";
@@ -333,6 +335,11 @@ mod tests {
         assert_eq!(all[all.len() - 5..], ["--disable", "shell_tool", "--disable", "hooks", "-"]);
         // The question is in no list of programs that others can read.
         assert!(!all.iter().any(|word| word.contains("secret")));
+        // For the words of a mail there is not even the server with the mail.
+        question.reach = Reach::Reword;
+        let alone = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
+        assert!(!alone.iter().any(|word| word.contains("mcp_servers")) && alone.len() == all.len() - 2);
+        question.reach = Reach::Sort;
         question.session = Some("t-1".into());
         let again = words(&question, &off, &model, Path::new("/at/who.md"), Path::new("/at/models.json"));
         assert_eq!((&*again[1], &again[again.len() - 2..]), ("resume", &["t-1".to_string(), "-".into()][..]));
