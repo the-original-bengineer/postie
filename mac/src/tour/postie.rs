@@ -82,6 +82,8 @@ fn calendar() {
     for one in &book.calendars {
         book.coverage.entry(one.account.clone()).or_default().insert(one.id.clone(), (book.from, book.till));
     }
+    let rule = agenda::series::Rule { lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into()], start: at(-30, 9, 0) };
+    book.rules.entry(ANA.into()).or_default().insert("standup".into(), rule);
     book.colleagues.push((ANA.into(), JOAO.1.into()));
     book.names.insert(JOAO.1.into(), JOAO.0.into());
     planner::pretend(book, Staff::default());
@@ -210,6 +212,8 @@ pub fn steps() -> Vec<Step> {
         ("a call on the page of its client", || { calls::turn_to(0); client::open("chenandmoss.example"); }, Late(|| stead::is(stead::What::Client) && client::chosen().is_some()), Main),
         ("a call goes on", || recorder::pretend(calls::live().map(|call| (call, recorder::Stage::Records, 754.0))), Here(|| visible_window(hover::is_bar).is_some()), Of::Window(hover::is_bar)),
         ("notes beside a call", || (), Here(|| visible_window(hover::is_notes).is_some()), Of::Window(hover::is_notes)),
+        ("a question in the middle of it", || hover::ask::pretend("What did I miss?", ""), Here(hover::ask::is_working), Of::Window(hover::is_notes)),
+        ("what came back", || hover::ask::pretend("What did I miss?", "**Laura asked you for the price in writing.**\n- They take the thicker paper, for $240 more (#1798413456@221)\n- The allergens go on the back"), Here(|| !hover::ask::is_working()), Of::Window(hover::is_notes)),
         ("a call that is over", || recorder::pretend(calls::live().map(|call| (call, recorder::Stage::Writes, 754.0))), Here(|| visible_window(hover::is_bar).is_some()), Of::Window(hover::is_bar)),
         ("no call any more", || recorder::pretend(None), Here(|| visible_window(hover::is_bar).is_none()), Nothing),
         ("the week", || { theme("light"); week::open(); }, Here(week::is_shown), Main),

@@ -14,6 +14,9 @@ const LOUD: usize = 6;
 /// The model takes 15 seconds at once. A piece that gets that long is cut at its quietest moment, which is looked for in its last seconds.
 const MOST: usize = 14 * 50;
 const LOOK: usize = 4 * 50;
+/// In a hurry a piece is cut from this length on, and so many quiet steps are a pause.
+const LEAST: usize = 2 * 50;
+const PAUSES: usize = 10;
 /// So much from before the first loud step belongs to the word that begins there.
 const BEFORE: usize = 12;
 /// What is not louder than this is nobody who speaks.
@@ -263,6 +266,19 @@ impl Cut {
         }
     }
 
+    /// Somebody wants to know what is being said right now, so what there is of a piece goes out before it is over. Where somebody pauses that is all of it, and otherwise it ends at a quiet moment, as in a long
+    /// speech, and the word that is being spoken comes with the next piece.
+    pub fn hurry(&mut self, mut give: impl FnMut(Piece)) {
+        if self.loud < LOUD {
+            return;
+        }
+        if self.quiet >= PAUSES {
+            self.finish(&mut give);
+        } else if self.levels.len() >= LEAST {
+            self.split(&mut give);
+        }
+    }
+
     /// The call is over, or it rests: what there is goes out.
     pub fn end(&mut self, mut give: impl FnMut(Piece)) {
         self.finish(&mut give);
@@ -317,7 +333,7 @@ impl Cut {
 
     /// Somebody speaks on and on. The piece ends where it is quietest, and the next one begins there.
     fn split(&mut self, give: &mut impl FnMut(Piece)) {
-        let from = self.levels.len() - LOOK;
+        let from = self.levels.len().saturating_sub(LOOK).max(LEAST / 2);
         // A pause is a few steps long, and one quiet step can be within a word.
         let calm = |n: usize| self.levels[n - 2..=n + 2].iter().sum::<f32>();
         let at = (from..self.levels.len() - 3).min_by(|one, two| calm(*one).total_cmp(&calm(*two))).unwrap_or(from);
@@ -483,6 +499,33 @@ mod tests {
         assert!(all.iter().all(|piece| piece.sound.len() <= 14 * RATE) && all.len() >= 3);
         assert!((12 * RATE..12 * RATE + 3_200).contains(&all[1].at), "{}", all[1].at);
         assert!(all.windows(2).all(|two| two[0].at + two[0].sound.len() == two[1].at), "nothing is lost");
+    }
+
+    #[test]
+    fn in_a_hurry_a_piece_ends_early_and_nothing_is_lost() {
+        let mut sound = tone(12 * RATE, 16_000.0, 300.0, 0.1);
+        sound[4 * RATE..4 * RATE + 3_200].fill(0.0);
+        let (mut cut, mut all) = (Cut::default(), vec![]);
+        cut.take(&sound[..5 * RATE], |piece| all.push(piece));
+        assert!(all.is_empty(), "somebody still speaks");
+        cut.hurry(|piece| all.push(piece));
+        assert!(all.len() == 1 && (4 * RATE..4 * RATE + 3_200).contains(&all[0].sound.len()), "{}", all[0].sound.len());
+        // Asked again right away there is too little for another one.
+        cut.hurry(|piece| all.push(piece));
+        assert_eq!(all.len(), 1);
+        cut.take(&sound[5 * RATE..], |piece| all.push(piece));
+        cut.end(|piece| all.push(piece));
+        assert!(all.windows(2).all(|two| two[0].at + two[0].sound.len() == two[1].at));
+        assert_eq!(all.iter().flat_map(|piece| piece.sound.clone()).collect::<Vec<_>>(), sound);
+        // In a pause all of it goes, and where nobody speaks there is nothing.
+        let (mut cut, mut all) = (Cut::default(), vec![]);
+        cut.hurry(|piece| all.push(piece));
+        cut.take(&[tone(RATE, 16_000.0, 300.0, 0.1), vec![0.0; RATE / 2]].concat(), |piece| all.push(piece));
+        cut.hurry(|piece| all.push(piece));
+        assert!(all.len() == 1 && all[0].sound.len() == RATE * 3 / 2);
+        cut.take(&vec![0.0; RATE], |piece| all.push(piece));
+        cut.hurry(|piece| all.push(piece));
+        assert_eq!(all.len(), 1);
     }
 
     #[test]

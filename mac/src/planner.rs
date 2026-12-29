@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use agenda::book::Book;
 use agenda::line::{Line, SCOPES};
+use agenda::series::{self, Back, Deed, Reach};
 use agenda::staff::{self, Staff, Why};
 use agenda::work::{Ask, Tell, Work};
-use agenda::{Answer, Event, Wish};
+use agenda::{Answer, Event, Repeat, Wish};
 use dispatch2::DispatchQueue;
 use engine::invite::Said;
 use engine::people::People;
@@ -53,6 +54,8 @@ struct Flight {
     pending_undo: bool,
     /// The event and its new time, which the window shows already.
     moves: Option<(Box<Event>, u32, u32)>,
+    /// The same for more than one of a series.
+    wave: Option<Box<Wish>>,
     /// It can be taken back with one press, or it takes back another one.
     is_step: bool,
     is_back: bool,
@@ -60,8 +63,14 @@ struct Flight {
 
 struct Undo {
     order: u64,
-    before: Option<Box<Event>>,
-    saved: Box<Event>,
+    how: How,
+}
+
+enum How {
+    /// One event has moved, or it is a new one where there was none before.
+    One { before: Option<Box<Event>>, saved: Box<Event> },
+    /// Google can put this back.
+    Back(Box<Back>),
 }
 
 /// How long before a meeting the person can hear of it, in minutes.
@@ -124,7 +133,7 @@ pub fn accounts() -> Vec<String> {
 }
 
 /// Random letters, which nobody can guess.
-fn random<const N: usize>() -> Option<[u8; N]> {
+pub fn random<const N: usize>() -> Option<[u8; N]> {
     let mut random = [0; N];
     // SAFETY: the system fills as many bytes as it is told.
     (unsafe { libc::getentropy(random.as_mut_ptr().cast(), N) } == 0).then_some(random)
@@ -288,6 +297,20 @@ fn heard(tell: Tell) {
                 toast::show(&words, None, 5.0);
             }
         }
+        Tell::Turned { operation, back, words } => {
+            let flight = landed(&operation);
+            let Some(back) = back else { return toast::show(&words, None, 5.0) };
+            let (order, waiting, is_quiet) = (flight.as_ref().map_or_else(next, |flight| flight.order), flight.is_some_and(|flight| flight.pending_undo), back.guests == 0);
+            step(Undo { order, how: How::Back(back) });
+            if waiting {
+                undo_step(order);
+            } else if is_quiet {
+                toast::show(&words, Some(("Undo", Box::new(move || undo_step(order)))), 10.0);
+            } else {
+                // To take it back is another email to the guests, so that is no single press. Cmd+Z asks first.
+                toast::show(&words, None, 5.0);
+            }
+        }
         Tell::Key(account, key) => if !net::keep_calendar(&account, &key) && !key.is_empty() {
             toast::warn("macOS did not keep the sign-in of your calendar. After the next start it has to be connected again.");
         },
@@ -327,15 +350,64 @@ fn landed(operation: &str) -> Option<Flight> {
 /// What Google has said last, with everything that is still on its way there.
 fn ahead(book: &Arc<Book>) -> Arc<Book> {
     let mut ahead = (**book).clone();
-    FLIGHTS.with_borrow(|all| for (event, start, end) in all.iter().filter_map(|one| one.moves.as_ref()) {
-        ahead.events.iter_mut().filter(|one| is_same(one, event)).for_each(|one| (one.start, one.end) = (*start, *end));
+    FLIGHTS.with_borrow(|all| for one in all {
+        if let Some((event, start, end)) = &one.moves {
+            ahead.events.iter_mut().filter(|one| is_same(one, event)).for_each(|one| (one.start, one.end) = (*start, *end));
+        }
+        if let Some(wish) = &one.wave {
+            series::carried(&mut ahead.events, wish);
+        }
     });
     Arc::new(ahead)
 }
 
+fn next() -> u64 {
+    ORDER.set(ORDER.get() + 1);
+    ORDER.get()
+}
+
 /// Saves what the person has planned. Whoever is invited hears of it from Google.
 pub fn save(wish: Wish) {
-    send(wish, Flight::default());
+    if wish.reach == Reach::One { send(wish, Flight::default()) } else { save_many(wish) }
+}
+
+/// Shows all of a series that are meant at their new time at once, while Google hears of it.
+fn save_many(wish: Wish) {
+    let now = book();
+    BEFORE.with_borrow_mut(|before| _ = before.get_or_insert_with(|| now.clone()));
+    let mut ahead = (*now).clone();
+    series::carried(&mut ahead.events, &wish);
+    BOOK.set(Arc::new(ahead));
+    crate::week::renew();
+    send(wish.clone(), Flight { wave: Some(Box::new(wish)), ..Flight::default() });
+}
+
+/// "Repeats every week on Tuesday", or only that it does.
+pub fn often(event: &Event) -> String {
+    let words = book().rule(event).map(|rule| series::words(&rule.lines, event.due())).unwrap_or_default();
+    if words.is_empty() { "Repeats".into() } else { format!("Repeats {words}") }
+}
+
+/// How often the series of this event comes back: what the card calls it, or nothing where that is none of its choices.
+pub fn repeats(event: &Event) -> Option<Repeat> {
+    book().rule(event).and_then(|rule| Repeat::of(&rule.lines))
+}
+
+/// Asks which of a series the person means, and says who hears of it. Nothing has gone out before.
+pub fn which(event: &Event, deed: &Deed, then: impl Fn(Reach) + 'static) {
+    let book = book();
+    let others: Vec<&Event> = book.events.iter().filter(|one| one.is_of(event)).collect();
+    let asked = series::question(event, book.rule(event), &others, deed, when::now());
+    let (buttons, reaches): (Vec<String>, Vec<Reach>) = asked.answers.iter().map(|(words, reach)| ((*words).to_string(), *reach)).unzip();
+    crate::ask(&asked.title, &asked.about, &buttons, move |n| if let Some(reach) = reaches.get(n) { then(*reach) });
+}
+
+/// Takes it out of the calendar, or more of its series. Its guests hear that it does not take place.
+pub fn remove(event: &Event, reach: Reach) {
+    match name() {
+        Some(operation) => ask(Ask::Remove { event: Box::new(event.clone()), reach, operation }),
+        None => toast::warn("macOS could not generate a name for this. Nothing was sent."),
+    }
 }
 
 fn send(mut wish: Wish, mut flight: Flight) {
@@ -350,9 +422,8 @@ fn send(mut wish: Wish, mut flight: Flight) {
         return toast::warn("macOS could not generate an event ID. Nothing was sent.");
     };
     flight.operation.clone_from(&operation);
-    flight.order = ORDER.get() + 1;
-    ORDER.set(flight.order);
-    if flight.is_step || flight.moves.is_some() { toast::pass(); }
+    flight.order = next();
+    if flight.is_step || flight.moves.is_some() || flight.wave.is_some() { toast::pass(); }
     FLIGHTS.with_borrow_mut(|all| all.push_back(flight));
     let request = Ask::Save { wish: Box::new(wish), random: operation.clone() };
     let failed = match ASK.with(|own| own.get().cloned()) {
@@ -383,7 +454,7 @@ fn record(flight: Flight, saved: Box<Event>) -> bool {
     } else if !flight.is_step || !saved.is_mine || saved.others().next().is_some() {
         return false;
     }
-    step(Undo { order: flight.order, before, saved });
+    step(Undo { order: flight.order, how: How::One { before, saved } });
     true
 }
 
@@ -414,12 +485,19 @@ pub fn shift(event: &Event, start: u32, end: u32) {
     }
     let guests = event.others().filter(|guest| !guest.is_room).count();
     let (event, wish) = (event.clone(), Wish { start, end, ..Wish::of(event) });
+    let to = crate::card::time(&Event { start, end, ..event.clone() });
+    if !event.series.is_empty() {
+        let (own, moved) = (event.clone(), wish.clone());
+        return which(&event, &Deed::Move(&wish, to), move |reach| match reach {
+            Reach::One => go_ahead(own.clone(), moved.clone(), false),
+            reach => save_many(Wish { reach, ..moved.clone() }),
+        });
+    }
     if guests == 0 {
         return go_ahead(event, wish, false);
     }
-    let to = crate::card::time(&Event { start, end, ..event.clone() });
     let who = if guests == 1 { "Its guest gets".to_string() } else { format!("Its {guests} guests get") };
-    let about = format!("{who} an email with the new time.{}", if event.series.is_empty() { "" } else { " Only this one moves. The others of its series stay where they are." });
+    let about = format!("{who} an email with the new time.");
     let word = if guests == 1 { "Move and Tell Them" } else { "Move and Tell Everyone" };
     crate::ask(&format!("Move \u{201c}{}\u{201d} to {to}?", event.title), &about, &[word.into()], move |_| go_ahead(event.clone(), wish.clone(), false));
 }
@@ -446,7 +524,7 @@ fn is_same(one: &Event, other: &Event) -> bool {
 pub fn undo() -> bool {
     let last = STEPS.with_borrow(|steps| steps.last().map_or(0, |one| one.order));
     let waits = FLIGHTS.with_borrow_mut(|all| {
-        let Some(flight) = all.iter_mut().rev().find(|one| one.order > last && !one.is_back && (one.is_step || one.moves.is_some())) else { return false };
+        let Some(flight) = all.iter_mut().rev().find(|one| one.order > last && !one.is_back && (one.is_step || one.moves.is_some() || one.wave.is_some())) else { return false };
         flight.pending_undo = true;
         true
     });
@@ -461,13 +539,17 @@ fn undo_step(order: u64) {
         let at = steps.iter().position(|one| one.order == order)?;
         Some(steps.remove(at))
     }) else { return };
-    if !book().events.iter().any(|one| one == last.saved.as_ref()) {
+    let (before, saved) = match &last.how {
+        How::One { before, saved } => (before, saved),
+        How::Back(back) => return put_back(back.clone(), last),
+    };
+    if !book().events.iter().any(|one| one == saved.as_ref()) {
         return toast::warn("This event changed or was removed. Undo left your calendar alone.");
     }
-    let Some(old) = last.before.as_ref() else {
-        return ask(Ask::UndoCreate(last.saved));
+    let Some(old) = before.as_ref() else {
+        return ask(Ask::UndoCreate(saved.clone()));
     };
-    let now = *last.saved.clone();
+    let now = *saved.clone();
     let (start, wish) = (old.start, Wish { start: old.start, end: old.end, ..Wish::of(&now) });
     let guests = now.others().filter(|guest| !guest.is_room).count();
     if guests == 0 {
@@ -483,6 +565,19 @@ fn undo_step(order: u64) {
         if !book().events.contains(&now) { return toast::warn("This event changed. It was left alone."); }
         go_ahead(now.clone(), wish.clone(), true);
         crate::week::look_at(start);
+    });
+}
+
+/// A series gets back what it was, or what was deleted is here again. With guests the person is asked before, because they get another email.
+fn put_back(back: Box<Back>, last: Undo) {
+    let go = |back: Box<Back>| if let Some(operation) = name() { ask(Ask::Back { back, operation }) };
+    if back.guests == 0 {
+        return go(back);
+    }
+    let (order, who) = (last.order, if back.guests == 1 { "Its guest gets".to_string() } else { format!("Its {} guests get", back.guests) });
+    step(last);
+    crate::ask(&format!("Put \u{201c}{}\u{201d} back as it was?", back.title), &format!("{who} another email."), &["Put Back and Tell Them".into()], move |_| {
+        if STEPS.with_borrow_mut(|steps| steps.iter().position(|one| one.order == order).map(|at| steps.remove(at))).is_some() { go(back.clone()); }
     });
 }
 

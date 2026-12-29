@@ -12,7 +12,7 @@ test: hears_that_a_headset_gives_fewer_samples
 
 # Take the rate of a call's sound from the running device
 
-Reviewed: 0ad712042f1e21b3
+Reviewed: d5f2dcdd87f2c702
 Sources: `agent/src/calls/hear.rs`, `mac/src/sound.rs`
 
 ## Mistake
@@ -21,8 +21,8 @@ A tap tells its format before anything runs. A Bluetooth headset lowers its rate
 
 ## Correction
 
-[The source](../../../mac/src/sound.rs#L360) reads the rate of the device after it has started, and counts as old when that changes. [Pace](../../../agent/src/calls/hear.rs#L67) counts the samples that really come and corrects the rate when two spans in a row agree on another one. Silence is no error either: a tap without permission gives zeros, so it is made anew after a while.
+[The source](../../../mac/src/sound.rs#L360) reads the rate of the device after it has started, and counts as old when that changes. [Pace](../../../agent/src/calls/hear.rs#L70) counts the samples that really come and corrects the rate when two spans in a row agree on another one. Silence is no error either: a tap without permission gives zeros, so it is made anew after a while.
 
 ## Verification
 
-Run `cargo test --locked -p agent hears_that_a_headset_gives_fewer_samples`. The [regression](../../../agent/src/calls/hear.rs#L489) has headsets at 24 and 16 kHz that claim 48, devices that tell the truth, and a Mac that slept. A real headset needs a Mac.
+Run `cargo test --locked -p agent hears_that_a_headset_gives_fewer_samples`. The [regression](../../../agent/src/calls/hear.rs#L532) has headsets at 24 and 16 kHz that claim 48, devices that tell the truth, and a Mac that slept. A real headset needs a Mac.
