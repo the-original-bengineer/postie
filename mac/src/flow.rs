@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSGlassEffectContainerView, NSGlassEffectView, NSView};
+use objc2_app_kit::{NSAutoresizingMaskOptions as Fit, NSCursor, NSGlassEffectContainerView, NSGlassEffectView, NSView};
 use objc2_core_foundation::CGSize;
 use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSPoint, NSRunLoop, NSRunLoopCommonModes, NSSize};
@@ -15,6 +15,7 @@ use crate::draw::{rect, rgb, rgba, themed};
 use crate::drops::Spring;
 use crate::forms::Page;
 use crate::glass;
+use crate::spark::Light;
 use crate::touch::is_still;
 
 /// How round the panel is, and how far it stays from the edges of its window.
@@ -70,6 +71,11 @@ fn rest(wide: f64, right: f64, size: (f64, f64)) -> [f64; 4] {
     [x, TOP + size.1 / 2.0, half, size.1 / 2.0]
 }
 
+/// What is left of the neck while the panel is open. Only glass runs together with the panel, so on a plain ground there is nothing.
+fn tail(x: f64) -> [f64; 4] {
+    if glass::is_there() { [x, 4.0, 9.0, 6.0] } else { [x, -DROP, 1.0, 1.0] }
+}
+
 #[derive(Default)]
 pub struct State {
     /// The glass of the panel and of the neck, and what lies in the first one.
@@ -77,6 +83,8 @@ pub struct State {
     ground: OnceCell<Retained<NSView>>,
     shade: OnceCell<Retained<CALayer>>,
     page: OnceCell<Retained<Page>>,
+    /// The breath of the colours of the star over the top of the panel.
+    light: OnceCell<Retained<Light>>,
     springs: RefCell<Springs>,
     /// The size of the panel, and how far the button is from the right edge.
     size: Cell<(f64, f64)>,
@@ -112,6 +120,15 @@ define_class!(
             let is_on = self.ivars().is_open.get() && (own.x - x).abs() <= wide && (self.bounds().size.height - own.y - y).abs() <= high;
             // SAFETY: the method of the class above takes the same point.
             if is_on { unsafe { msg_send![super(self), hitTest: at] } } else { None }
+        }
+
+        /// Over the panel the pointer is no beam, although there is text under it.
+        #[unsafe(method(resetCursorRects))]
+        fn cursors(&self) {
+            if self.ivars().is_open.get() {
+                let [x, y, wide, high] = self.rest();
+                self.addCursorRect_cursor(rect(x - wide, self.bounds().size.height - y - high, 2.0 * wide, 2.0 * high), &NSCursor::arrowCursor());
+            }
         }
 
         /// What is between the buttons of the panel does nothing, and does not reach the text behind it either.
@@ -170,6 +187,10 @@ impl Flow {
             (Retained::into_super(glass), ground)
         };
         let ((panel, holder), (neck, _)) = (piece(mtm), piece(mtm));
+        let light = Light::top(mtm, rect(0.0, 0.0, 2.0, 2.0));
+        light.setAutoresizingMask(all);
+        light.setAlphaValue(0.6);
+        holder.addSubview(&light);
         holder.addSubview(page);
         inside.addSubview(&neck);
         inside.addSubview(&panel);
@@ -187,6 +208,7 @@ impl Flow {
         state.ground.set(holder).ok();
         state.shade.set(shade).ok();
         state.page.set(page.clone()).ok();
+        state.light.set(light).ok();
         ground.addSubview(&this);
         this
     }
@@ -198,7 +220,10 @@ impl Flow {
     /// The window has another size, so the panel is at its place at once.
     fn place(&self) {
         if self.ivars().is_open.get() && self.ivars().link.borrow().is_none() {
-            self.ivars().springs.borrow_mut().panel.set(self.rest());
+            let (rest, x) = (self.rest(), self.bounds().size.width - self.ivars().right.get());
+            let mut springs = self.ivars().springs.borrow_mut();
+            springs.panel.set(rest);
+            springs.neck.set(tail(x));
         } else if self.ivars().is_open.get() {
             self.ivars().springs.borrow_mut().panel.aim(self.rest());
         }
@@ -230,6 +255,7 @@ impl Flow {
         // What stands on it keeps its size and hangs from its upper edge, and the drop lets more and more of it be seen.
         let (own, size) = (ground.bounds().size, page.frame().size);
         page.setFrameOrigin(NSPoint::new((own.width - size.width) / 2.0, own.height - size.height));
+        state.light.get().inspect(|light| light.setFrame(rect(0.0, 0.0, own.width, own.height)));
         page.setAlphaValue(springs.seen.now.clamp(0.0, 1.0));
         CATransaction::commit();
     }
@@ -258,6 +284,7 @@ impl Flow {
 
     fn halt(&self) {
         self.ivars().last.set(None);
+        self.window().inspect(|window| window.invalidateCursorRectsForView(self));
         if let Some(link) = self.ivars().link.take() {
             link.invalidate();
         }
@@ -314,7 +341,8 @@ impl Flow {
             this.change(|all| all.panel.aim(rest));
         });
         self.then(210, |this| this.change(|all| all.seen.to = 1.0));
-        self.then(260, move |this| this.change(|all| all.neck.aim([x, -DROP, 1.0, 1.0])));
+        // A little of it stays between the panel and the button, so that one sees where the panel hangs.
+        self.then(260, move |this| this.change(|all| all.neck.aim(tail(x))));
     }
 
     /// There is something else on it now, and it is as large as this.
@@ -336,7 +364,7 @@ impl Flow {
         self.change(|all| {
             all.seen.to = 0.0;
             all.panel.aim([x, DOWN, DROP, DROP]);
-            all.neck.set([x, -DROP, 1.0, 1.0]);
+            all.neck.set(tail(x));
             all.neck.aim([x, 2.0, DROP * 0.8, DROP * 0.8]);
         });
         self.then(230, move |this| this.change(|all| {

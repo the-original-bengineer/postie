@@ -195,7 +195,7 @@ impl Sheet {
         let x = if mouse.y > ground.bounds().size.height && (0.0..wide).contains(&mouse.x) { mouse.x } else { wide - 240.0 };
         let word = Rc::new(Word {
             flow: Flow::new(&ground, &page), page, ring: Light::ring(self.mtm, ROUND), by, step: Cell::new(Step::Asks), number: Cell::new(0), job: RefCell::default(), own: RefCell::default(), about: RefCell::default(), marked: RefCell::default(), new: RefCell::default(),
-            way: Cell::new(None), wish: RefCell::default(), typed: RefCell::default(), wrong: RefCell::default(), sees_own: Cell::new(false), is_part: Cell::new(self.text.selectedRange().length > 0), is_blank: Cell::new(self.text.is_empty()),
+            way: Cell::new(None), wish: RefCell::default(), typed: RefCell::default(), wrong: RefCell::default(), sees_own: Cell::new(false), is_part: Cell::new(self.text.selectedRange().length > 0), is_blank: Cell::new(self.is_blank_in(self.part())),
         });
         word.ring.is_on(true);
         self.word.replace(Some(word.clone()));
@@ -241,8 +241,10 @@ impl Sheet {
         }
         let is_first = word.own.borrow().is_none();
         if is_first {
+            // One that was to leave by itself waits until the person has chosen, and has closed the window.
+            self.hold();
             let range = if word.by == By::Mac { self.whole() } else { self.part() };
-            word.is_blank.set(self.text.part(range).iter().all(|line| line.pieces.iter().all(|piece| matches!(piece, Piece::Text(text, _) if text.trim().is_empty()))));
+            word.is_blank.set(self.is_blank_in(range));
             word.own.replace(Some(Own { text: self.text.keep(), lines: self.text.read(), chosen: self.text.selectedRange(), range, is_blank: self.text.is_empty() }));
             self.text.setEditable(false);
             ["Send", "Send Later"].iter().for_each(|name| Bar::enable(&self.window, name, false));
@@ -295,6 +297,11 @@ impl Sheet {
         self.text.setAlphaValue(DIM);
         self.show_word(&word, Step::Works);
         toast::speak(&self.text, self.doing(&word));
+    }
+
+    /// Whether nothing of the person stands there, not even a picture.
+    fn is_blank_in(&self, range: NSRange) -> bool {
+        self.text.part(range).iter().all(|line| line.pieces.iter().all(|piece| matches!(piece, Piece::Text(text, _) if text.trim().is_empty())))
     }
 
     /// All that the person has written, whatever is picked.
@@ -411,7 +418,7 @@ impl Sheet {
         self.text.setSelectedRange(own.range);
         self.text.insert(&word.new.borrow(), &self.source());
         self.fit();
-        let there = self.desk.ivars_sheet();
+        let there = self.desk.owner();
         toast::show(if word.is_blank.get() { "Written" } else { "Reworded" }, Some(("Undo", Box::new(move || if let Some(sheet) = there.upgrade() {
             sheet.text.undoManager().inspect(|undo| undo.undo());
             sheet.fit();
@@ -419,11 +426,21 @@ impl Sheet {
         self.told.set(Some(toast::turn()));
     }
 
+    /// Escape in the text. Says whether there was a panel to close.
+    pub(super) fn word_escaped(&self) -> bool {
+        let is_open = self.word().is_some();
+        if is_open {
+            self.keep_mine();
+        }
+        is_open
+    }
+
     /// Other words are picked while the panel is open.
     pub(super) fn word_moved(&self) {
         let is_part = self.text.selectedRange().length > 0;
-        if let Some(word) = self.word().filter(|word| word.step.get() == Step::Asks && word.is_part.get() != is_part) {
+        if let Some(word) = self.word().filter(|word| word.own.borrow().is_none() && word.is_part.get() != is_part) {
             word.is_part.set(is_part);
+            word.is_blank.set(self.is_blank_in(self.part()));
             self.show_word(&word, Step::Asks);
         }
     }
@@ -473,7 +490,7 @@ impl Sheet {
         let (page, step, is_blank) = (&word.page, word.step.get(), word.is_blank.get());
         page.halt();
         page.clear();
-        let there = self.desk.ivars_sheet();
+        let there = self.desk.owner();
         let act = |f: fn(&Self)| {
             let there = there.clone();
             move || if let Some(sheet) = there.upgrade() { f(&sheet) }

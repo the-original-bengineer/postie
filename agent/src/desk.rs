@@ -373,7 +373,7 @@ impl Desk {
             // The person had the last word. To themselves they write no answers.
             let owners = self.owners()?;
             let mut rows = vec![];
-            for row in index.place(&Filter { since, ..Folder::Sent.filter(account, 0) }) {
+            for row in index.place(&Filter { since, ..Folder::Waits.filter(account, 0) }) {
                 let mails = self.store.assistant_conversation(row.mail).map_err(broken)?;
                 if let Some((last, head)) = needs::last(&mails)
                     && last.flags & SENT != 0

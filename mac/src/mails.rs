@@ -559,6 +559,11 @@ impl Mails {
         mails
     }
 
+    /// The mail that a command for the whole conversation begins with: its newest one, also where the list shows it by an older one.
+    pub fn newest_of(&self, mail: u32) -> u32 {
+        self.meant(mail, false).last().map_or(mail, |last| last.id)
+    }
+
     /// The flags of a row in the list. It only has the one of a draft where that is what the person means with it.
     pub fn meant_by(&self, row: &Row) -> u16 {
         let drafts = row.flags & DRAFT != 0 && self.meant(row.mail, false).iter().all(|one| one.flags & DRAFT != 0);
@@ -613,6 +618,23 @@ impl Mails {
     /// The draft with this marker, for whoever knows nothing else of it.
     pub fn marked(&self, marker: &str) -> Option<u32> {
         self.store.marked(marker).ok().flatten()
+    }
+
+    /// What there is to know about a mail for `heir`, as long as it is here.
+    pub fn standing(&self, mail: u32) -> Option<(Mail, String)> {
+        self.store.mail(mail).ok().filter(|one| one.flags & GONE == 0).map(|one| (one, self.marker_of(mail)))
+    }
+
+    /// The mail that stands where this one stood.
+    pub fn heir(&self, (was, marker): &(Mail, String)) -> Option<u32> {
+        self.store.heir(was, marker, settings::is_apart()).ok().flatten()
+    }
+
+    /// The people of a draft as they stand in the window where it is written.
+    pub fn crowd(&self, from: &str, to: &str) -> Crowd {
+        let accounts = self.accounts.borrow();
+        let own = addresses(from).into_iter().next().and_then(|(_, address)| accounts.iter().find(|own| own.address.eq_ignore_ascii_case(&address)).map(|own| own.id));
+        Crowd::new(from, "", to, when::now(), true, |(name, address)| shown(name, address, false, own.unwrap_or_default(), &accounts))
     }
 
     /// Whom a draft goes to, by name or address, and its subject.
@@ -1506,6 +1528,9 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Gmail => up = true,
                 Ask::Tell(Tell::News(news)) => {
                     news.changed.iter().for_each(|mail| index.put(mail));
+                    // A draft changes no row of Sent, but the window may have its conversation open, which looks again when the list comes.
+                    let drafts = news.changed.iter().map(|mail| mail.id).chain(news.gone.iter().copied()).filter(|mail| index.flags(*mail) & (DRAFT | GONE) == DRAFT);
+                    filled.extend(drafts.map(|mail| index.thread(mail)));
                     news.gone.iter().for_each(|mail| index.remove(*mail));
                     sure.forget(&news.filled);
                     filled.extend(news.filled.iter().filter(|mail| index.flags(**mail) & GONE == 0).map(|mail| index.thread(*mail)));

@@ -1,6 +1,6 @@
 //! What the list shows of a conversation. Ported from Edison's `thread-list-participants.jsx`, `thread-list-columns.jsx`,
 //! `email-avatar.jsx` and `attachment-list.jsx`.
-use crate::index::{BACK, DRAFT, FLAGGED, Mail, PINNED, Row, SENT, SPAM, TRASH, UNREAD};
+use crate::index::{BACK, DRAFT, FLAGGED, Mail, OWN, PINNED, Row, SENT, SPAM, TRASH, UNREAD};
 use crate::names::{picture, shown};
 use crate::people::addresses;
 use crate::store::{Account, Head};
@@ -64,10 +64,14 @@ type Contact = (String, String);
 pub fn line(row: Row, mails: &[(Mail, Head)], mine: &[Account]) -> Line {
     let Some((newest, first_head)) = mails.iter().find(|(mail, _)| mail.id == row.mail) else { return Line::default() };
     // In Trash and Spam only what lies there belongs to the line, and everywhere else only the rest.
-    let shown: Vec<&(Mail, Head)> = mails.iter().filter(|(mail, _)| (mail.flags ^ newest.flags) & (TRASH | SPAM) == 0).collect();
-    let text = shown.iter().rev().map(|(_, head)| &head.preview).find(|text| !text.is_empty()).cloned().unwrap_or_default();
+    let is_own = row.flags & OWN != 0;
+    let is_sent = is_own && newest.flags & DRAFT == 0;
+    let shown: Vec<&(Mail, Head)> = mails.iter().filter(|(mail, _)| (mail.flags ^ newest.flags) & (TRASH | SPAM) == 0 && !(is_sent && mail.flags & DRAFT != 0)).collect();
+    // The people are those of the conversation. The words and the files are only those of the mail that the row speaks for.
+    let told: Vec<&(Mail, Head)> = shown.iter().copied().filter(|(mail, _)| !is_own || mail.id == row.mail).collect();
+    let text = told.iter().rev().map(|(_, head)| &head.preview).find(|text| !text.is_empty()).cloned().unwrap_or_default();
     // It came back because nobody wrote. Without a word the person would wonder what their own mail does up here.
-    let waited = shown.last().is_some_and(|(mail, _)| mail.flags & (BACK | SENT) == BACK | SENT);
+    let waited = shown.last().is_some_and(|(mail, _)| mail.id == row.mail && mail.flags & (BACK | SENT) == BACK | SENT);
     let (who, said_by) = avatar(&shown, newest.account, mine);
     let (letter, colors) = picture(&who.0, &who.1);
     Line {
@@ -82,8 +86,8 @@ pub fn line(row: Row, mails: &[(Mail, Head)], mine: &[Account]) -> Line {
         who,
         said_by,
         trusted: false,
-        files: shown.iter().rev().flat_map(|(mail, head)| head.files.lines().enumerate().map(|(n, name)| Card { name: name.into(), mail: mail.id, n })).take(10).collect(),
-        filed: shown.iter().map(|(_, head)| head.files.lines().count()).sum(),
+        files: told.iter().rev().flat_map(|(mail, head)| head.files.lines().enumerate().map(|(n, name)| Card { name: name.into(), mail: mail.id, n })).take(10).collect(),
+        filed: told.iter().map(|(_, head)| head.files.lines().count()).sum(),
         unread: row.flags & UNREAD != 0,
         flagged: row.flags & FLAGGED != 0,
         pinned: row.flags & PINNED != 0,
@@ -163,6 +167,25 @@ pub fn cut(name: &str, letters: usize) -> String {
 mod tests {
     use super::*;
     use crate::index::FILES;
+
+    #[test]
+    fn a_row_of_what_was_sent_tells_only_of_that() {
+        let mine = [Account { id: 0, name: "Office".into(), address: "me@mail.example".into(), color: 0, service: String::new() }];
+        let one = |id: u32, flags, from: &str, to: &str, preview: &str, files: &str| {
+            let head = Head { from: from.into(), to: to.into(), subject: format!("Subject {id}"), preview: preview.into(), files: files.into() };
+            (Mail { id, account: 0, thread: 1, date: 100 * id, flags, labels: vec![] }, head)
+        };
+        let (me, ana) = ("me@mail.example", "Ana Reyes <ana@mail.example>");
+        let mails = [one(1, 0, ana, me, "asked", "plan.pdf"), one(2, SENT | BACK, me, ana, "sent", "offer.pdf"), one(3, 0, ana, me, "answered", "signed.pdf"), one(4, DRAFT, me, ana, "still writing", "secret.pdf")];
+        let told = line(Row { mail: 2, count: 3, flags: SENT | FILES | OWN, thread: 0 }, &mails, &mine);
+        assert_eq!((told.preview.as_str(), told.subject.as_str(), told.date, told.count.as_str(), told.draft), ("sent", "Subject 2", 200, "(3)", false));
+        assert_eq!((told.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), told.filed, told.names.as_str()), (vec!["offer.pdf"], 1, "Ana, Me"));
+        // A draft that is older than the last mail still says its own words in Drafts.
+        let mut mails = mails.to_vec();
+        mails.push(one(5, 0, ana, me, "wrote again", "late.pdf"));
+        let told = line(Row { mail: 4, count: 5, flags: DRAFT | FILES | OWN, thread: 0 }, &mails, &mine);
+        assert_eq!((told.preview.as_str(), told.date, told.draft, told.files[0].name.as_str(), told.filed), ("still writing", 400, true, "secret.pdf", 1));
+    }
 
     #[test]
     fn shows_a_conversation_as_edison_does() {

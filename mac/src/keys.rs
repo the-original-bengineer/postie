@@ -172,6 +172,13 @@ pub fn of(deed: Deed) -> String {
     KEYS.iter().find(|key| key.what == What::Deed(deed)).map(Key::keys).unwrap_or_default()
 }
 
+/// The keys of a command of the window for writing as they stand in a menu. One that does something else in the other windows is left out, because the menu bar is there for all of them.
+pub fn of_writing(method: &str) -> String {
+    let taken: Vec<String> = KEYS.iter().filter(|key| !matches!(key.what, What::Write(_))).map(Key::keys).collect();
+    let own = KEYS.iter().find(|key| matches!(key.what, What::Write(name) if name == method)).map(Key::keys).unwrap_or_default();
+    own.split(',').filter(|one| !taken.iter().any(|keys| keys.split(',').any(|other| other == *one))).collect::<Vec<_>>().join(",")
+}
+
 /// What was pressed, in the words of the table above. Empty for a modifier alone.
 pub fn pressed(event: &NSEvent) -> String {
     let held = event.modifierFlags();

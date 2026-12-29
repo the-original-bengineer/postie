@@ -145,7 +145,10 @@ pub struct Settings {
     pub shows_format: bool,
     /// macOS puts signs and words right while a person types, and looks after the spelling.
     pub autocorrect: bool,
-    pub spellcheck: bool,
+    /// Under another name than before, because the old one was off for everybody who had never looked for it.
+    pub checks_spelling: bool,
+    /// How large the window for writing was when the person last changed it, in points.
+    pub writing_size: Option<(f64, f64)>,
     /// Pictures that are dropped on a mail become files beside it and do not stand in the text.
     pub drop_as_attachment: bool,
 
@@ -314,7 +317,8 @@ impl Default for Settings {
             send_sound: true,
             shows_format: false,
             autocorrect: false,
-            spellcheck: false,
+            checks_spelling: true,
+            writing_size: None,
             drop_as_attachment: true,
             later: [18 * 60, 9 * 60, 9 * 60],
             snooze: [18 * 60, 9 * 60, 9 * 60],

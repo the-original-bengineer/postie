@@ -184,6 +184,14 @@ impl Pages {
         self.kept.borrow_mut().retain(|(one, ..)| *one != mail);
     }
 
+    /// This mail has another number now, and shows as much as before.
+    pub fn follow(&self, old: u32, new: u32) {
+        let mut whole = self.whole.borrow_mut();
+        if whole.remove(&old) {
+            whole.insert(new);
+        }
+    }
+
     /// The pages that were laid out since the last time. Waits for the one of `mail` up to `wait`.
     pub fn collect(&self, mut wait: Option<(u32, Duration)>) -> Vec<u32> {
         let mut new = vec![];

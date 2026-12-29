@@ -991,6 +991,7 @@ impl Prefs {
         editor.ivars().given.replace(Some(Box::new(|given| match given {
             Given::Picture(bytes) => insert_picture("picture.png", &bytes),
             Given::Files(paths) => paths.iter().for_each(|path| insert_file(path)),
+            Given::Text(lines) => with(|prefs| if let Some(editor) = &*prefs.editor.borrow() { editor.paste_in(&lines, &held) }),
         })));
         // The bar over the text.
         let with_editor = |act: fn(&Editor)| move || with(|prefs| if let Some(editor) = &*prefs.editor.borrow() { act(editor) });
@@ -1876,8 +1877,14 @@ fn general(form: &mut Form, now: &Settings) {
     form.check("Make the original message editable in replies and forwards", now.edit_original, |on| set(|settings| settings.edit_original = on));
     form.check("Group messages by conversation", now.conversations, |on| set(|settings| settings.conversations = on));
     form.check("Show the newest message of a conversation first", now.newest_first, |on| set(|settings| settings.newest_first = on));
-    form.check("Use the text replacements of macOS while typing", now.autocorrect, |on| set(|settings| settings.autocorrect = on));
-    form.check("Check spelling while typing", now.spellcheck, |on| set(|settings| settings.spellcheck = on));
+    form.check("Use the text replacements of macOS while typing", now.autocorrect, |on| {
+        set(|settings| settings.autocorrect = on);
+        crate::composer::help();
+    });
+    form.check("Check spelling while typing", now.checks_spelling, |on| {
+        set(|settings| settings.checks_spelling = on);
+        crate::composer::help();
+    });
     drafts(form);
     form.head("Attachments");
     form.check("Show attachments in Finder after saving them", now.open_folder_after_download, |on| set(|settings| settings.open_folder_after_download = on));

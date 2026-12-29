@@ -9,7 +9,7 @@ use agenda::work::Ask;
 use agenda::{Busy, Calendar, Repeat, Wish, grid, suits};
 use dispatch2::DispatchQueue;
 use engine::compose::{Origin, person};
-use engine::people::{People, addresses, goes_on};
+use engine::people::{People, addresses, gathered, goes_on};
 use engine::when;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -93,7 +93,7 @@ define_class!(
         /// Who is a guest by now goes into the list over the field, and only what is no address stays in it.
         #[unsafe(method_id(tokenField:shouldAddObjects:atIndex:))]
         fn add(&self, _field: &NSTokenField, tokens: &NSArray, _at: NSUInteger) -> Retained<NSArray> {
-            let (good, rest): (Vec<String>, Vec<String>) = strings(tokens).into_iter().partition(|one| !addresses(one).is_empty());
+            let (good, rest): (Vec<String>, Vec<String>) = gathered(&strings(tokens)).into_iter().partition(|one| !addresses(one).is_empty());
             if let Some(plan) = self.plan().filter(|_| !good.is_empty()) {
                 let id = plan.id;
                 plan.coming.borrow_mut().extend(good);
@@ -536,6 +536,7 @@ fn top(id: u64, page: &Page, wish: &Wish, by_claude: bool) -> Retained<NSTextFie
 /// The field that takes one guest after the other into the list over it.
 fn guest(page: &Page) -> Retained<NSTokenField> {
     let field = NSTokenField::initWithFrame(NSTokenField::alloc(page.mtm()), rect(EDGE, 4.0, FULL, 26.0));
+    crate::recipients::split(&field);
     field.setFont(Some(&NSFont::systemFontOfSize(13.0)));
     field.setPlaceholderString(Some(&NSString::from_str("Add a name or email")));
     field.setAccessibilityLabel(Some(&NSString::from_str("Add a Guest")));
