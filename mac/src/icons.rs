@@ -128,5 +128,6 @@ icons! {
     sun "today" "sun.max"  moon "snoozed" "moon.stars"  fair "today" "cloud.sun"  fair_night "snoozed" "cloud.moon"  cloud "today" "cloud"
     wind "today" "wind"  fog "today" "cloud.fog"  rain "today" "cloud.rain"  snow "today" "cloud.snow"  storm "today" "cloud.bolt.rain"  out "popout" "arrow.up.right"  share "popout" "square.and.arrow.up"
     mended "check-alone" "text.badge.checkmark"  turned "refresh" "arrow.triangle.2.circlepath"  shorter "format-align-left" "line.3.horizontal.decrease"  warm "today" "sun.max"  formal "attachment-other" "briefcase"  go "arrow-dropup" "arrow.up"  halt "square" "stop.fill"
+    away "send-later" "airplane"
     ring "ring" "circle"  ring_full "ring-full" "checkmark.circle.fill"  ring_some "ring-some" "minus.circle.fill"
 }

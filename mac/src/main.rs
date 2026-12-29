@@ -2,6 +2,7 @@
 mod agents;
 mod air;
 mod answer;
+mod away;
 mod anything;
 mod bar;
 mod blank;
@@ -1232,6 +1233,8 @@ define_class!(
             // Without a window nobody looks, and Gmail is asked less often.
             front();
             update::watch();
+            // The mail comes first, and the Keychain may still be locked.
+            later(5_000, away::start);
             hotkey::settle();
             with_window(|_| update::opening());
             measure::log("ready");
@@ -1422,6 +1425,11 @@ define_class!(
         #[unsafe(method(showSettings:))]
         fn show_settings(&self, _sender: Option<&NSObject>) {
             prefs::open(prefs::last(), None);
+        }
+
+        #[unsafe(method(showAway:))]
+        fn show_away(&self, _sender: Option<&NSObject>) {
+            prefs::open(prefs::Tab::Away, None);
         }
 
         /// Asks for a new version, or starts the one that is ready. The settings show how that goes.
@@ -2124,7 +2132,7 @@ pub fn menu() {
     let menus = [
         ("Mailwoot", vec![
             Do("About Mailwoot", sel!(orderFrontStandardAboutPanel:), "", none), Page(2), Page(3), Grey(format!("Version {}", env!("CARGO_PKG_VERSION"))), Line,
-            Do("Check for Updates\u{2026}", sel!(newVersion:), "", none), Line, Do("Settings\u{2026}", sel!(showSettings:), ",", cmd), Do("Add Account\u{2026}", sel!(addAccount:), "", none), Line, Services, Line,
+            Do("Check for Updates\u{2026}", sel!(newVersion:), "", none), Line, Do("Settings\u{2026}", sel!(showSettings:), ",", cmd), Do("Out of Office\u{2026}", sel!(showAway:), "", none), Do("Add Account\u{2026}", sel!(addAccount:), "", none), Line, Services, Line,
             Do("Hide Mailwoot", sel!(hide:), "h", cmd), Do("Hide Others", sel!(hideOtherApplications:), "h", more(Held::Option)), Do("Show All", sel!(unhideAllApplications:), "", none), Line,
             Do("Quit Mailwoot", sel!(terminate:), "q", cmd),
         ]),
