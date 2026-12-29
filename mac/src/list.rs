@@ -10,7 +10,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use engine::changes::Action;
 use engine::heights::{HEADING, Heights, LINE};
-use engine::index::{DRAFT, FLAGGED, INBOX, Row as RowOf, TRASH, UNREAD, place_of};
+use engine::index::{DRAFT, FLAGGED, INBOX, OWN, Row as RowOf, TRASH, UNREAD, place_of};
 use engine::line::{self, Card, Line};
 use engine::place::Day;
 use engine::when;
@@ -206,6 +206,15 @@ impl Row {
         }
         self.setNeedsDisplay(true);
     }
+}
+
+/// The mail that a command for this row is about. Among what was sent the row shows an older one when somebody has answered, and Reply is for the answer.
+fn newest(row: &RowOf) -> u32 {
+    let mut mail = row.mail;
+    if row.flags & OWN != 0 {
+        crate::with_mails(|mails| mail = mails.newest_of(mail));
+    }
+    mail
 }
 
 /// What a row says about a mail in it that is not sent yet.
@@ -745,8 +754,9 @@ define_class!(
                 let twice = event.clickCount() == 2;
                 let n = self.chosen().filter(|chosen| twice && chosen.abs_diff(n) == 1).unwrap_or(n);
                 self.choose(n);
-                if twice && let Some(mail) = self.mail(n) {
-                    deed::run(Deed::Popout, &[mail]);
+                let row = state.found.borrow().rows.get(n).copied();
+                if twice && let Some(row) = row {
+                    deed::run(Deed::Popout, &[newest(&row)]);
                 }
             }
         }
@@ -788,7 +798,7 @@ define_class!(
                 button => {
                     let row = state.found.borrow().rows.get(n).copied();
                     if let Some(row) = row && let Some((deed, _)) = quick(meant_by(&row), 0.0).get(button) {
-                        deed::run(*deed, &[row.mail]);
+                        deed::run(*deed, &[newest(&row)]);
                     }
                 }
             }
@@ -859,7 +869,7 @@ impl List {
             return Some(files::menu(self, card.mail, card.n));
         }
         // As in the Finder: the picked ones when it is one of them, else this one alone.
-        let mails = if self.is_picked(n) { self.meant() } else { vec![self.mail(n)?] };
+        let mails = if self.is_picked(n) { self.meant() } else { vec![newest(self.ivars().found.borrow().rows.get(n)?)] };
         Some(deed::menu(self.mtm(), &mails, false))
     }
 
@@ -997,8 +1007,8 @@ impl List {
     /// The conversations that a command is for: the picked ones, or the open one.
     pub fn meant(&self) -> Vec<u32> {
         let (found, picked) = (self.ivars().found.borrow(), self.ivars().picked.borrow());
-        let mails: Vec<u32> = found.rows.iter().filter(|row| picked.contains(&row.thread)).map(|row| row.mail).collect();
-        if mails.is_empty() { self.ivars().selected.get().and_then(|n| found.rows.get(n)).map(|row| row.mail).into_iter().collect() } else { mails }
+        let mails: Vec<u32> = found.rows.iter().filter(|row| picked.contains(&row.thread)).map(newest).collect();
+        if mails.is_empty() { self.ivars().selected.get().and_then(|n| found.rows.get(n)).map(newest).into_iter().collect() } else { mails }
     }
 
     /// Picks other rows, shows it on them and tells the reader how many there are.

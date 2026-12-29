@@ -559,6 +559,11 @@ impl Mails {
         mails
     }
 
+    /// The mail that a command for the whole conversation begins with: its newest one, also where the list shows it by an older one.
+    pub fn newest_of(&self, mail: u32) -> u32 {
+        self.meant(mail, false).last().map_or(mail, |last| last.id)
+    }
+
     /// The flags of a row in the list. It only has the one of a draft where that is what the person means with it.
     pub fn meant_by(&self, row: &Row) -> u16 {
         let drafts = row.flags & DRAFT != 0 && self.meant(row.mail, false).iter().all(|one| one.flags & DRAFT != 0);
@@ -1523,6 +1528,9 @@ fn work(dir: &Path, asked: &Receiver<Ask>, answer: &Sender<Answer>, gmail: Gmail
                 Ask::Gmail => up = true,
                 Ask::Tell(Tell::News(news)) => {
                     news.changed.iter().for_each(|mail| index.put(mail));
+                    // A draft changes no row of Sent, but the window may have its conversation open, which looks again when the list comes.
+                    let drafts = news.changed.iter().map(|mail| mail.id).chain(news.gone.iter().copied()).filter(|mail| index.flags(*mail) & (DRAFT | GONE) == DRAFT);
+                    filled.extend(drafts.map(|mail| index.thread(mail)));
                     news.gone.iter().for_each(|mail| index.remove(*mail));
                     sure.forget(&news.filled);
                     filled.extend(news.filled.iter().filter(|mail| index.flags(**mail) & GONE == 0).map(|mail| index.thread(*mail)));
