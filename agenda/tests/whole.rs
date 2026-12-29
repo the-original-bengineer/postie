@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use agenda::book::Book;
 use agenda::line::{Line, SCOPES, Trouble};
+use agenda::series::Reach;
 use agenda::staff::{self, Staff, Why};
 use agenda::work::{Ask, Tell, Work};
 use agenda::{Answer, Event, Repeat, Wish, clock};
@@ -186,7 +187,7 @@ impl Trial {
         let tell: Box<dyn Fn(Tell)> = Box::new(move |tell| words.lock().unwrap().push(match tell {
             Tell::Book(_) | Tell::Busy(_) | Tell::Staff(_, None) => return,
             Tell::Staff(staff, Some(account)) => format!("staff {account} {}", staff.of(&account).map_or(0, |list| list.mates.len())),
-            Tell::Done(words) | Tell::Saved { words, .. } => words,
+            Tell::Done(words) | Tell::Saved { words, .. } | Tell::Turned { words, .. } => words,
             Tell::Held(offer, events) => format!("held {offer}: {}", events.iter().map(|event| event.as_ref().map_or("-", |event| &event.title)).collect::<Vec<_>>().join(", ")),
             Tell::Key(account, key) => format!("key {account} {key}"),
             Tell::Trouble(why, waited) => format!("trouble {waited} {why}"),
@@ -334,7 +335,7 @@ fn invites_changes_and_cancels() {
     assert!(trial.told()[0].starts_with("unsaved Earlier"));
     assert_eq!(trial.event("Final sizes").etag, "\"somebody\"");
 
-    trial.work.do_it(Ask::Remove { event: Box::new(trial.event("Final sizes")), all: false });
+    trial.work.do_it(Ask::Remove { event: Box::new(trial.event("Final sizes")), reach: Reach::One, operation: "x".into() });
     assert_eq!(trial.told(), ["Event canceled, and its guests were told"]);
     assert!(trial.work.book.events.is_empty() && trial.asked().iter().any(|one| one.0 == "Delete" && one.1.ends_with("?sendUpdates=all")));
 

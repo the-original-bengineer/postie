@@ -4,6 +4,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use agenda::series::Deed;
 use agenda::said::{self, Meant, Time, lasts};
 use agenda::work::Ask;
 use agenda::{Busy, Calendar, Repeat, Wish, grid, suits};
@@ -46,7 +47,6 @@ const GAP: f64 = 14.0;
 /// When the guests are busy is asked for so many days at once.
 const DAYS: i32 = 8;
 const LENGTHS: [u32; 9] = [15, 30, 45, 60, 90, 120, 180, 240, 480];
-const ONE: &str = "This event repeats. What you change here is for this one alone.";
 
 define_class!(
     // SAFETY: NSObject has no conditions for subclasses.
@@ -459,7 +459,7 @@ fn show(wish: Wish, by_claude: bool, at: Option<NSRect>) {
     let guest = guest(&parts.guest);
     let meets = meet(id, &parts.meet, wish.meets);
     let about = more(id, &parts.more, &wish, &calendars);
-    let is_more = !wish.place.is_empty() || !wish.about.is_empty() || wish.repeats != Repeat::Never;
+    let is_more = !wish.place.is_empty() || !wish.about.is_empty() || wish.repeats != Repeat::Never || wish.again.is_some();
     let button = |words: &str, style: Style, act: fn(&Plan)| Button::new(mtm, rect(0.0, 12.0, 90.0, 32.0), None, words, "", style, false, move || with(id, act));
     let (options, cancel, send) = (button("More Options", Style::Quiet, Plan::unfold), button("Cancel", Style::Framed, Plan::leave), button("Save", Style::Full, Plan::send));
     [&options, &cancel, &send].into_iter().for_each(|button| parts.foot.addSubview(button));
@@ -508,7 +508,8 @@ fn top(id: u64, page: &Page, wish: &Wish, by_claude: bool) -> Retained<NSTextFie
     (form.x, form.y) = (EDGE, HEAD);
     if by_claude || wish.old.as_ref().is_some_and(|old| !old.series.is_empty()) {
         let helped = format!("{} filled this in for you. Nothing was sent. Look at the time and the guests, then send it yourself.", crate::claude::at_work());
-        form.say(if by_claude { &helped } else { ONE }, FULL);
+        let many = || wish.old.as_ref().map_or(String::new(), |old| format!("{}. When you save, choose whether you mean only this one, or more of them.", planner::often(old)));
+        form.say(&if by_claude { helped } else { many() }, FULL);
         form.y -= 4.0;
     }
     form.paint(rect(EDGE, form.y, FULL, LINE), |pen, t, area| {
@@ -586,6 +587,18 @@ fn more(id: u64, page: &Page, wish: &Wish, calendars: &[Calendar]) -> Retained<N
         let now = Repeat::ALL.iter().position(|one| one.0 == wish.repeats).unwrap_or(0);
         let x = form.before("Repeats");
         form.menu(rect(x, form.y - 1.0, 100.0, 26.0), "Repeats", &names, now, on(id, |plan, n: usize| plan.wish.borrow_mut().repeats = Repeat::ALL.get(n).map_or(Repeat::Never, |one| one.0)));
+        form.y += STEP;
+    } else if let Some(old) = wish.old.as_ref().filter(|old| !old.series.is_empty() && old.is_mine) {
+        // What it does now stands first where it is none of the usual ones.
+        let known = planner::repeats(old);
+        let odd = known.is_none().then(|| planner::often(old).trim_start_matches("Repeats ").to_string()).map(|words| if words == "Repeats" { "As now".to_string() } else { format!("{}{}", words[..1].to_uppercase(), &words[1..]) });
+        let more = odd.iter().len();
+        let names: Vec<String> = odd.into_iter().chain(Repeat::ALL.iter().map(|one| one.1.to_string())).collect();
+        let now = wish.again.or(known).and_then(|now| Repeat::ALL.iter().position(|one| one.0 == now)).map_or(0, |n| n + more);
+        let x = form.before("Repeats");
+        form.menu(rect(x, form.y - 1.0, 100.0, 26.0), "Repeats", &names, now, on(id, move |plan, n: usize| {
+            plan.wish.borrow_mut().again = n.checked_sub(more).and_then(|n| Repeat::ALL.get(n)).map(|one| one.0).filter(|one| Some(*one) != known);
+        }));
         form.y += STEP;
     }
     form.field("Place", &wish.place, "A room or an address", WIDE - EDGE, on(id, |plan, place: String| plan.wish.borrow_mut().place = place));
@@ -864,6 +877,8 @@ impl Plan {
         self.send.says(match (&wish.old, wish.guests.is_empty()) {
             (None, true) => "Add to Calendar",
             (None, false) => "Send Invite",
+            // It asks which of them, and says there who hears of it.
+            (Some(old), _) if !old.series.is_empty() => "Save\u{2026}",
             (Some(_), true) => "Save",
             (Some(_), false) => "Save and Tell Guests",
         });
@@ -1169,6 +1184,13 @@ impl Plan {
         }
         if wish.title.trim().is_empty() && !wish.guests.is_empty() {
             return not_yet("Your guests should know what it is about. Give it a title.");
+        }
+        if let Some(old) = wish.old.clone().filter(|old| !old.series.is_empty()) {
+            let id = self.id;
+            return planner::which(&old, &Deed::Change(&wish), move |reach| with(id, |plan| {
+                planner::save(Wish { reach, ..plan.wish.borrow().clone() });
+                plan.close();
+            }));
         }
         if wish.end < when::now() && !wish.guests.is_empty() {
             let id = self.id;

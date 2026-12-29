@@ -12,6 +12,7 @@ pub mod grid;
 pub mod line;
 pub mod offer;
 pub mod said;
+pub mod series;
 pub mod sky;
 pub mod staff;
 pub mod weather;
@@ -110,6 +111,9 @@ pub struct Event {
     pub page: String,
     /// One of many: the name of all of them together.
     pub series: String,
+    /// When it would begin by the rule of its series, also after it was moved on its own. Nothing for one that does not repeat.
+    #[serde(default)]
+    pub due: u32,
     /// Nobody is busy with it.
     pub is_free: bool,
     pub may_change: bool,
@@ -121,6 +125,15 @@ impl Event {
     /// Whether the person is taken by it.
     pub fn is_busy(&self) -> bool {
         !self.is_free && self.said != Answer::No
+    }
+
+    pub fn due(&self) -> u32 {
+        if self.due == 0 { self.start } else { self.due }
+    }
+
+    /// Whether both are of the same series.
+    pub fn is_of(&self, other: &Self) -> bool {
+        !self.series.is_empty() && (&self.account, &self.calendar, &self.series) == (&other.account, &other.calendar, &other.series)
     }
 
     pub fn others(&self) -> impl Iterator<Item = &Guest> {
@@ -204,6 +217,11 @@ pub struct Wish {
     pub place: String,
     pub about: String,
     pub repeats: Repeat,
+    /// For one of a series: how many of them this is for, and how often they come back from now on where that is another time.
+    #[serde(default)]
+    pub reach: series::Reach,
+    #[serde(default)]
+    pub again: Option<Repeat>,
     /// The event that this changes.
     pub old: Option<Box<Event>>,
 }
@@ -215,7 +233,8 @@ impl Wish {
             meet_id: String::new(),
             account: event.account.clone(), calendar: event.calendar.clone(), title: event.title.clone(), start: event.start, end: event.end, whole_day: event.whole_day,
             guests: event.others().filter(|guest| !guest.is_room).map(|guest| engine::compose::person(&guest.name, &guest.address)).collect(),
-            meets: !event.call.is_empty(), place: event.place.clone(), about: event.about.clone(), repeats: Repeat::Never, old: Some(Box::new(event.clone())),
+            meets: !event.call.is_empty(), place: event.place.clone(), about: event.about.clone(), repeats: Repeat::Never,
+            reach: series::Reach::One, again: None, old: Some(Box::new(event.clone())),
         }
     }
 
@@ -223,6 +242,7 @@ impl Wish {
     #[must_use]
     pub fn onto(self, new: &Event) -> Self {
         let (before, mut now) = (self.old.as_deref().map(Self::of).unwrap_or_default(), Self::of(new));
+        (now.reach, now.again) = (self.reach, self.again);
         if (self.start, self.end, self.whole_day) != (before.start, before.end, before.whole_day) {
             (now.start, now.end, now.whole_day) = (self.start, self.end, self.whole_day);
         }

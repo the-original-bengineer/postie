@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use engine::google::Code;
 use engine::when;
 
-use crate::book::Book;
+use crate::book::{Book, Split};
 use crate::line::{Line, Trouble};
+use crate::series::{self, Back, Change, Reach};
 use crate::staff::Staff;
 use crate::{Answer, Calendar, Event, Wish};
 
@@ -50,7 +51,9 @@ pub enum Ask {
     Save { wish: Box<Wish>, random: String },
     DismissCreate(String),
     UndoCreate(Box<Event>),
-    Remove { event: Box<Event>, all: bool },
+    Remove { event: Box<Event>, reach: Reach, operation: String },
+    /// Takes back what `Turned` has told of.
+    Back { back: Box<Back>, operation: String },
     /// Puts these times into the calendar without a word for each, for an offer with this number, and says at the end what came of it.
     Hold { offer: u32, wishes: Vec<Option<(Wish, String)>> },
     /// Takes these out again without a word for each, and then says this, if there is anything to say.
@@ -74,6 +77,8 @@ pub enum Tell {
     /// This was done, in words for the person.
     Done(String),
     Saved { operation: String, event: Box<Event>, words: String },
+    /// More than one event is another one now, or something is gone or here again. With what takes that back, where that can be done.
+    Turned { operation: String, back: Option<Box<Back>>, words: String },
     /// For each time of an offer what stands in the calendar now, or nothing where that did not work.
     Held(u32, Vec<Option<Event>>),
     /// The key of an address, to be kept or with nothing in it to be thrown away. Says whether that went well.
@@ -103,12 +108,14 @@ impl<T: Fn(Tell)> Work<T> {
             (self.tell)(Tell::Unsaved { operation: String::new(), wish: Box::new(wish.clone()),
                 why: "An earlier save was interrupted. Save again to check Google for the original event before retrying.".into() });
         }
+        self.mend();
         let mut next = Instant::now();
         loop {
             match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(Ask::End) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok(ask) => self.do_it(ask),
                 Err(RecvTimeoutError::Timeout) => {
+                    self.mend();
                     self.look(false);
                     next = Instant::now() + EVERY;
                 }
@@ -186,6 +193,9 @@ impl<T: Fn(Tell)> Work<T> {
         {
             *wish = wish.onto(&new);
         }
+        if wish.reach != Reach::One && wish.old.as_ref().is_some_and(|old| !old.series.is_empty()) {
+            return self.save_many(wish, operation);
+        }
         match self.submit(&mut wish, &operation) {
             Ok(event) => {
                 self.book.pending_creates.remove(&wish.create_id);
@@ -214,17 +224,151 @@ impl<T: Fn(Tell)> Work<T> {
                     self.look(false);
                 }
             }
-            Err(trouble) => {
-                if trouble == Trouble::Changed {
-                    self.look(false);
-                    let new = wish.old.as_ref().and_then(|old| self.book.events.iter().find(|one| same(one, old))).cloned();
-                    if let Some(new) = new {
-                        *wish = wish.onto(&new);
-                    }
-                }
-                (self.tell)(Tell::Unsaved { operation, wish, why: trouble.to_string() });
+            Err(trouble) => self.unsaved(wish, operation, &trouble),
+        }
+    }
+
+    fn unsaved(&mut self, mut wish: Box<Wish>, operation: String, trouble: &Trouble) {
+        if *trouble == Trouble::Changed {
+            self.look(false);
+            let same = |one: &&Event, old: &Event| (&one.account, &one.calendar, &one.id) == (&old.account, &old.calendar, &old.id);
+            let new = wish.old.as_ref().and_then(|old| self.book.events.iter().find(|one| same(one, old))).cloned();
+            if let Some(new) = new {
+                *wish = wish.onto(&new);
             }
         }
+        (self.tell)(Tell::Unsaved { operation, wish, why: trouble.to_string() });
+    }
+
+    /// Everything of one calendar anew, because many of its events are others now.
+    fn renew(&mut self, account: &str, id: &str) {
+        if let Some(calendar) = self.book.calendars.iter().find(|one| one.account == account && one.id == id).cloned() {
+            self.fetch_one(&calendar, false);
+        }
+        self.kept();
+    }
+
+    /// A change for this one and all later ones, or for all of them.
+    fn save_many(&mut self, wish: Box<Wish>, operation: String) {
+        match self.change(&wish, &operation) {
+            Ok(back) => {
+                self.renew(&wish.account, &wish.calendar);
+                let what = if wish.reach == Reach::All { "All of them changed" } else { "This one and all later ones changed" };
+                let words = format!("{what}{}", if back.guests > 0 { ", and their guests were told" } else { "" });
+                (self.tell)(Tell::Turned { operation, back: Some(Box::new(back)), words });
+            }
+            Err(trouble) => self.unsaved(wish, operation, &trouble),
+        }
+    }
+
+    fn change(&mut self, wish: &Wish, operation: &str) -> Result<Back, Trouble> {
+        let old = wish.old.as_deref().filter(|old| (&old.account, &old.calendar) == (&wish.account, &wish.calendar)).ok_or(Trouble::Changed)?;
+        // An earlier one that broke off in the middle comes first, or its later part would be lost.
+        if !self.mend() {
+            return Err(Trouble::Other("an earlier change of a series is not finished yet. Try again when Google can be reached.".into()));
+        }
+        let whole = self.line.whole(old)?;
+        let here = self.line.zone.clone();
+        let meet = if wish.meet_id.is_empty() { operation } else { &wish.meet_id };
+        let was = Wish::of(old);
+        let mut touched = was.invited();
+        touched.extend(wish.invited());
+        touched.sort();
+        touched.dedup_by(|a, b| a.1.eq_ignore_ascii_case(&b.1));
+        let mut back = Back { account: wish.account.clone(), calendar: wish.calendar.clone(), id: old.series.clone(), title: wish.title.clone(), start: old.start, guests: touched.len(), ..Back::default() };
+        match whole.grip(&here).change(wish, &here, operation, meet)? {
+            Change::All { patch, was } => {
+                (back.now, back.was) = (self.line.patch(&wish.account, &wish.calendar, &whole.all, &patch)?, was);
+            }
+            Change::Split { patch, was, until, new } => {
+                let id = new["id"].as_str().unwrap_or_default().to_string();
+                let split = Split { account: wish.account.clone(), calendar: wish.calendar.clone(), series: old.series.clone(), until, was: was.clone() };
+                self.book.splits.insert(id.clone(), split.clone());
+                self.book.save(&self.dir).map_err(|_| Trouble::Other("could not record this change on this Mac. Nothing was sent.".into()))?;
+                let now = match self.line.patch(&wish.account, &wish.calendar, &whole.all, &patch) {
+                    Ok(now) => now,
+                    Err(trouble) => {
+                        // The answer may only have been lost, so what stands there is looked at and put back.
+                        self.mend();
+                        return Err(trouble);
+                    }
+                };
+                let made = match self.line.insert(&wish.account, &wish.calendar, &new) {
+                    Ok(made) => made,
+                    // Only a second look says whether it is there. It is never sent twice.
+                    Err(trouble) => match self.line.raw(&wish.account, &wish.calendar, &id, &here) {
+                        Ok(made) if made["status"] != "cancelled" => made,
+                        _ => {
+                            let why = if self.mend() { trouble } else { Trouble::Other(format!("the later ones could not be saved, and are missing in your calendar until Postie has put them back. It tries again by itself. {trouble}")) };
+                            return Err(why);
+                        }
+                    },
+                };
+                self.book.splits.remove(&id);
+                (back.now, back.was, back.new) = (now, was, Some((id, made)));
+            }
+        }
+        Ok(back)
+    }
+
+    /// Puts back the later part of each series that was cut and has no second part. False while that could not be done for all of them.
+    fn mend(&mut self) -> bool {
+        let here = self.line.zone.clone();
+        for (id, one) in self.book.splits.clone() {
+            let is_done = match self.line.raw(&one.account, &one.calendar, &id, &here) {
+                Ok(new) if new["status"] != "cancelled" => true,
+                Ok(_) | Err(Trouble::Gone | Trouble::Deleted) => match self.line.raw(&one.account, &one.calendar, &one.series, &here) {
+                    Ok(now) if now["recurrence"].as_array().into_iter().flatten().any(|rule| rule.as_str().is_some_and(|rule| rule.contains(&format!("UNTIL={}", one.until)))) =>
+                        self.line.patch(&one.account, &one.calendar, &now, &one.was).is_ok(),
+                    Ok(_) | Err(Trouble::Gone | Trouble::Deleted) => true,
+                    Err(_) => false,
+                },
+                Err(_) => false,
+            };
+            if is_done {
+                self.book.splits.remove(&id);
+                let _ = self.book.save(&self.dir);
+            }
+        }
+        self.book.splits.is_empty()
+    }
+
+    fn remove(&mut self, event: &Event, reach: Reach) -> Result<Back, Trouble> {
+        let is_one = reach == Reach::One || event.series.is_empty();
+        let guests = event.others().filter(|guest| !guest.is_room).count();
+        let mut back = Back { account: event.account.clone(), calendar: event.calendar.clone(), title: event.title.clone(), start: event.start, guests, ..Back::default() };
+        if reach == Reach::Later && !is_one {
+            let whole = self.line.whole(event)?;
+            let grip = whole.grip(&self.line.zone);
+            if !grip.is_first() {
+                let (patch, was) = grip.end()?;
+                (back.id, back.was) = (event.series.clone(), was);
+                back.now = self.line.patch(&event.account, &event.calendar, &whole.all, &patch)?;
+                return Ok(back);
+            }
+        }
+        self.line.remove(event, !is_one)?;
+        back.id = if is_one { event.id.clone() } else { event.series.clone() };
+        (back.now, back.was) = (serde_json::json!({ "status": "cancelled" }), serde_json::json!({ "status": "confirmed" }));
+        Ok(back)
+    }
+
+    fn take_back(&mut self, back: &Back) -> Result<(), Trouble> {
+        let here = self.line.zone.clone();
+        let other = || Trouble::Other("somebody has changed it in the meantime, so it stays as it is.".into());
+        let now = self.line.raw(&back.account, &back.calendar, &back.id, &here)?;
+        let new = match &back.new {
+            Some((id, then)) => Some(self.line.raw(&back.account, &back.calendar, id, &here).map(|new| (series::is_still(&new, then), new))?),
+            None => None,
+        };
+        if !series::is_still(&now, &back.now) || new.as_ref().is_some_and(|new| !new.0) {
+            return Err(other());
+        }
+        self.line.patch(&back.account, &back.calendar, &now, &back.was)?;
+        if let Some((_, new)) = new {
+            self.line.delete(&back.account, &back.calendar, &new).map_err(|why| Trouble::Other(format!("the old series is back, and the new one is still there as well. Delete that one. {why}")))?;
+        }
+        Ok(())
     }
 
     pub fn do_it(&mut self, ask: Ask) {
@@ -310,7 +454,14 @@ impl<T: Fn(Tell)> Work<T> {
             Ask::UndoCreate(event) => {
                 if event.is_mine && !event.id.is_empty() && !event.etag.is_empty() && event.others().next().is_none()
                     && self.book.events.iter().any(|now| now == event.as_ref()) {
-                    self.do_it(Ask::Remove { event, all: false });
+                    match self.line.remove(&event, false) {
+                        Ok(()) => {
+                            self.book.events.retain(|one| (&one.account, &one.calendar, &one.id) != (&event.account, &event.calendar, &event.id));
+                            self.kept();
+                            (self.tell)(Tell::Done("Event removed".into()));
+                        }
+                        Err(trouble) => self.trouble(&trouble, true),
+                    }
                 } else {
                     (self.tell)(Tell::Trouble("This event changed. It was left in your calendar.".into(), true));
                 }
@@ -349,14 +500,29 @@ impl<T: Fn(Tell)> Work<T> {
                     None => words.into_iter().for_each(|words| (self.tell)(Tell::Done(words))),
                 }
             }
-            Ask::Remove { event, all } => match self.line.remove(&event, all) {
-                Ok(()) => {
-                    let gone = |one: &Event| (&one.account, &one.calendar) == (&event.account, &event.calendar) && (one.id == event.id || all && !event.series.is_empty() && one.series == event.series);
+            Ask::Remove { event, reach, operation } => match self.remove(&event, reach) {
+                Ok(back) => {
+                    let gone = |one: &Event| (&one.account, &one.calendar, &one.id) == (&event.account, &event.calendar, &event.id)
+                        || one.is_of(&event) && (reach == Reach::All || reach == Reach::Later && one.due() >= event.due());
                     self.book.events.retain(|one| !gone(one));
                     self.kept();
-                    (self.tell)(Tell::Done(if event.others().count() > 0 && event.is_mine { "Event canceled, and its guests were told".into() } else { "Event removed".into() }));
+                    let what = match reach { _ if event.series.is_empty() => "Event", Reach::One => "This one was", Reach::Later => "This one and all later ones were", Reach::All => "All of them were" };
+                    let is_told = back.guests > 0 && event.is_mine;
+                    let words = format!("{what} {}{}", if is_told { "canceled" } else { "removed" }, match (is_told, event.series.is_empty()) { (false, _) => "", (_, true) => ", and its guests were told", _ => ", and the guests were told" });
+                    // What somebody else has made does not come back by itself.
+                    (self.tell)(Tell::Turned { operation, back: event.is_mine.then(|| Box::new(back)), words });
                 }
                 Err(trouble) => self.trouble(&trouble, true),
+            },
+            Ask::Back { back, operation } => match self.take_back(&back) {
+                Ok(()) => {
+                    self.renew(&back.account, &back.calendar);
+                    (self.tell)(Tell::Turned { operation, back: None, words: format!("\u{201c}{}\u{201d} is back as it was{}", back.title, if back.guests > 0 { ", and its guests were told" } else { "" }) });
+                }
+                Err(trouble) => {
+                    self.renew(&back.account, &back.calendar);
+                    self.trouble(&trouble, true);
+                }
             },
             Ask::Answer { event, said, all } => match self.line.answer(&event, said, all, false) {
                 Ok(new) => {
@@ -501,6 +667,10 @@ impl<T: Fn(Tell)> Work<T> {
         let said = self.line.events(calendar, self.book.from, self.book.till);
         let trouble = match said {
             Ok(events) => {
+                // Only where the person can change a series they have to know how often it comes back.
+                if calendar.may_write && events.iter().any(|one| !one.series.is_empty()) && let Ok(rules) = self.line.rules(calendar, self.book.from, self.book.till) {
+                    self.book.rules.entry(calendar.account.clone()).or_default().extend(rules);
+                }
                 self.book.fill(calendar, events);
                 String::new()
             }

@@ -1,6 +1,7 @@
 //! One event, on a card beside it: when it is, who comes, and what the person can do with it. The colour of its calendar lies over the top like light.
 use std::cell::RefCell;
 
+use agenda::series::{Deed, Reach};
 use agenda::work::Ask;
 use agenda::{Answer, Event, Guest, Wish, day};
 use engine::when;
@@ -279,7 +280,7 @@ fn fill(page: &Retained<Page>, event: &Event, color: u32, all: bool) -> f64 {
     // Whose calendar it is only says something where there are several.
     let whose = calendar.filter(|one| !one.is_main || book.accounts().len() > 1).map(|one| one.name.clone());
     let host = (!event.is_mine && !event.host.is_empty() && !event.is_veiled).then(|| format!("From {}", named.host));
-    let more: Vec<String> = [host, (!event.series.is_empty()).then(|| "Repeats".to_string()), whose].into_iter().flatten().collect();
+    let more: Vec<String> = [host, (!event.series.is_empty()).then(|| planner::often(event)), whose].into_iter().flatten().collect();
     if !more.is_empty() {
         lines.say(&more.join(" \u{b7} "), |t| &t.side, true, 19.0, 2);
     }
@@ -392,14 +393,17 @@ pub fn answer(event: &Event, said: Answer) {
 
 pub fn remove(event: &Event) {
     leave();
+    if !event.series.is_empty() {
+        let own = event.clone();
+        return planner::which(event, &Deed::Delete, move |reach| planner::remove(&own, reach));
+    }
     let guests = event.others().filter(|guest| !guest.is_room).count();
     let about = match (event.is_mine, guests) {
-        (true, 0) => "This cannot be undone.".to_string(),
-        (true, 1) => "Its guest gets an email that it does not take place. This cannot be undone.".into(),
-        (true, n) => format!("Its {n} guests get an email that it does not take place. This cannot be undone."),
+        (true, 0) => String::new(),
+        (true, 1) => "Its guest gets an email that it does not take place.".into(),
+        (true, n) => format!("Its {n} guests get an email that it does not take place."),
         (false, _) => "It leaves your calendar and stays in those of the others.".into(),
     };
-    let (word, event) = (if event.is_mine { "Delete" } else { "Remove" }, Box::new(event.clone()));
-    let buttons = if event.series.is_empty() { vec![format!("{word} Event")] } else { vec!["Only This One".into(), "All of Them".into()] };
-    crate::ask(&format!("{word} \u{201c}{}\u{201d}?", event.title), &about, &buttons, move |n| planner::ask(Ask::Remove { event: event.clone(), all: n == 1 }));
+    let (word, own) = (if event.is_mine { "Delete" } else { "Remove" }, event.clone());
+    crate::ask(&format!("{word} \u{201c}{}\u{201d}?", event.title), &about, &[format!("{word} Event")], move |_| planner::remove(&own, Reach::One));
 }

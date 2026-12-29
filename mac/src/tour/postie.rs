@@ -82,6 +82,8 @@ fn calendar() {
     for one in &book.calendars {
         book.coverage.entry(one.account.clone()).or_default().insert(one.id.clone(), (book.from, book.till));
     }
+    let rule = agenda::series::Rule { lines: vec!["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into()], start: at(-30, 9, 0) };
+    book.rules.entry(ANA.into()).or_default().insert("standup".into(), rule);
     book.colleagues.push((ANA.into(), JOAO.1.into()));
     book.names.insert(JOAO.1.into(), JOAO.0.into());
     planner::pretend(book, Staff::default());
