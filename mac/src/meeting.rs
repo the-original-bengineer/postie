@@ -7,21 +7,23 @@ use agenda::Event;
 use agenda::day;
 use agenda::weather::hand;
 use agent::brief::{self as notes, Meeting};
+use block2::RcBlock;
 use engine::when;
 use kurbo::Affine;
 use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAccessibility, NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSColor, NSEvent, NSFocusRingType, NSFont, NSPanel, NSScreen, NSTextField, NSView,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions as Fit, NSBackingStoreType, NSColor, NSEvent, NSFocusRingType, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSImageResizingMode, NSPanel, NSScreen, NSTextField, NSView,
     NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGRect;
 use objc2_core_graphics::CGContext;
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSString};
+use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSEdgeInsets, NSPoint, NSRect, NSSize, NSString};
 
 use crate::brief::{Lines, Look, dir, meeting_of, with_fonts};
 use crate::button::Button;
-use crate::draw::{Font, Pen, rect, rgb, rgba};
+use crate::draw::{Font, Pen, native, rect, rgb, rgba};
 use crate::forms::{Form, Page};
 use crate::icons::outline;
 use crate::marks::{self, About, Is};
@@ -44,6 +46,13 @@ const RISE: (f64, f64) = (118.0, 60.0);
 /// A card that nobody has written on goes so long after the end of its meeting.
 const AFTER: u32 = 10 * 60;
 const AMBER: u32 = 0xffb14a;
+/// The ground of a dark window that floats, over what macOS lets through of the app behind it. That is nearly white over a white page, and the words have to be read there too.
+pub const GROUND: (u32, f64) = (0x1b1e28, 0.82);
+/// The small words on the card, and the ones that wait in the field for notes, which has a lighter ground.
+const SMALL: u32 = 0xb9bdd0;
+const HINT: u32 = 0xc9ccdc;
+/// How much white the field for notes puts on that ground.
+const FIELD: f64 = 0.09;
 
 /// One thing to settle, and where it comes from.
 #[derive(Clone, PartialEq)]
@@ -252,7 +261,7 @@ define_class!(
             disc(&pen, 13.0 + 17.0, PILL / 2.0, 17.0);
             with_card(|card| with_fonts(|f| {
                 pen.text(&f.stop, &rgb(0xffffff), &card.event.title, 59.0, 11.0, 19.0, wide - 80.0);
-                pen.text(&f.small, &rgb(0xc9ccdc), &card.left(), 59.0, 30.0, 17.0, wide - 80.0);
+                pen.text(&f.small, &rgb(HINT), &card.left(), 59.0, 30.0, 17.0, wide - 80.0);
             }));
         }
 
@@ -298,6 +307,12 @@ pub fn show(event: &Event) {
     let area = rect(screen.origin.x + screen.size.width - WIDE - EDGE, screen.origin.y + screen.size.height - high - EDGE, WIDE, high);
     let (panel, blur) = window(mtm, area, &event.title, true);
     let top = rect(0.0, high - SKY, WIDE, SKY);
+    let ground = NSView::initWithFrame(NSView::alloc(mtm), blur.bounds());
+    ground.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+    ground.setWantsLayer(true);
+    if let Some(layer) = ground.layer() {
+        layer.setBackgroundColor(Some(&rgba(GROUND.0, GROUND.1)));
+    }
     // SAFETY: the usual way to make a view, four times.
     let (dawn, sun, head, pill): (Retained<Dawn>, Retained<Sun>, Retained<Head>, Retained<Pill>) = unsafe {
         (
@@ -330,13 +345,21 @@ pub fn show(event: &Event) {
     note.setFocusRingType(NSFocusRingType::None);
     note.setFont(Some(&NSFont::systemFontOfSize(15.0)));
     note.setTextColor(Some(&NSColor::whiteColor()));
-    note.setPlaceholderString(Some(&NSString::from_str("What you agreed, in a few words")));
+    // With a look of its own it takes no light from what lies behind the window. That, and the grey of macOS for the hint, made it dark on dark over a white page.
+    // SAFETY: a name that AppKit has had since macOS 10.14.
+    note.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
+    // SAFETY: names that AppKit has always had, each with the kind of value that it stands for.
+    let hint = unsafe {
+        let looks = NSDictionary::from_slices(&[NSForegroundColorAttributeName, NSFontAttributeName], &[&*native(HINT) as &AnyObject, &*NSFont::systemFontOfSize(15.0) as &AnyObject]);
+        NSAttributedString::new_with_attributes(&NSString::from_str("What you agreed, in a few words"), &looks)
+    };
+    note.setPlaceholderAttributedString(Some(&hint));
     note.setAccessibilityLabel(Some(&NSString::from_str("What you agreed")));
     if let Some(cell) = note.cell() {
         cell.setWraps(true);
         cell.setScrollable(false);
     }
-    [&*page as &NSView, &dawn, &pill].into_iter().for_each(|view| blur.addSubview(view));
+    [&*ground, &*page as &NSView, &dawn, &pill].into_iter().for_each(|view| blur.addSubview(view));
     pill.setHidden(true);
     panel.setContentView(Some(&blur));
     let card = Card { panel: panel.clone(), event: event.clone(), one: meeting_of(event), about: String::new(), points: vec![], page, head, sun, pill, note, folded: false, recorded: false };
@@ -379,12 +402,32 @@ pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str, dark: bool) -> (
     blur.setState(NSVisualEffectState::Active);
     blur.setWantsLayer(true);
     if let Some(layer) = blur.layer() {
-        layer.setCornerRadius(PILL / 2.0);
         layer.setMasksToBounds(true);
         layer.setBorderWidth(1.0);
         layer.setBorderColor(Some(&rgba(0xffffff, if dark { 0.18 } else { 0.8 })));
     }
+    round(&blur, PILL / 2.0);
     (panel, blur)
+}
+
+/// Rounds the corners of such a window. The layer cuts what lies in it, and the picture cuts the blur behind it and the shadow, which macOS makes outside of that layer: without the picture both kept
+/// their square corners, and over a white page these stood out behind the round ones. The shadow has to be made anew after it.
+pub fn round(blur: &NSVisualEffectView, size: f64) {
+    if let Some(layer) = blur.layer() {
+        layer.setCornerRadius(size);
+    }
+    let draw = RcBlock::new(move |area: NSRect| {
+        if let Some(pen) = Pen::current() {
+            pen.round(area, size, &rgb(0x000000));
+        }
+        Bool::YES
+    });
+    // Only the corners are drawn, and the one point between them is stretched.
+    let side = 2.0 * size + 1.0;
+    let mask = NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(side, side), false, &draw);
+    mask.setCapInsets(NSEdgeInsets { top: size, left: size, bottom: size, right: size });
+    mask.setResizingMode(NSImageResizingMode::Stretch);
+    blur.setMaskImage(Some(&mask));
 }
 
 /// The card gets out of the way of what comes over the same call.
@@ -540,8 +583,8 @@ fn fill() {
         }
         card.page.setFrame(rect(0.0, 0.0, WIDE, (high - SKY).max(1.0)));
         card.pill.setFrame(rect(0.0, 0.0, wide, PILL));
-        if let Some(layer) = card.panel.contentView().and_then(|view| view.layer()) {
-            layer.setCornerRadius(if folded { PILL / 2.0 } else { ROUND });
+        if let Some(blur) = card.panel.contentView().and_then(|view| view.downcast::<NSVisualEffectView>().ok()) {
+            round(&blur, if folded { PILL / 2.0 } else { ROUND });
         }
         card.panel.invalidateShadow();
         card.head.setNeedsDisplay(true);
@@ -563,14 +606,14 @@ fn body(card: &Card) -> f64 {
     }
     if !card.points.is_empty() {
         let all = card.points.iter().all(|point| point.done);
-        lines.text(|f| &f.date, if all { 0xffd27a } else { 0xb9bdd0 }, if all { "All settled" } else { "Settle before you hang up" }, LEFT, y, 18.0, wide);
+        lines.text(|f| &f.date, if all { 0xffd27a } else { SMALL }, if all { "All settled" } else { "Settle before you hang up" }, LEFT, y, 18.0, wide);
         y += 22.0;
         for (n, point) in card.points.iter().enumerate() {
             let top = y;
             let color = if point.done { 0xb4b6c4 } else { 0xf5f5f8 };
             let mut high = lines.paragraph(|f| &f.fact, color, &point.words, LEFT + 37.0, y + 11.0, 20.0, wide - 37.0, 3).0;
             if !point.from.is_empty() {
-                lines.text(|f| &f.plain, 0xb9bdd0, &point.from, LEFT + 37.0, y + 11.0 + high, 19.0, wide - 37.0);
+                lines.text(|f| &f.plain, SMALL, &point.from, LEFT + 37.0, y + 11.0 + high, 19.0, wide - 37.0);
                 high += 19.0;
             }
             y += high + 22.0;
@@ -585,7 +628,7 @@ fn body(card: &Card) -> f64 {
     let writes = !card.recorded || card.note.stringValue().length() > 0;
     if writes {
         lines.form.paint(rect(LEFT, y, wide, 64.0), |pen, _, area| {
-            pen.round(area, 17.0, &rgba(0xffffff, 0.09));
+            pen.round(area, 17.0, &rgba(0xffffff, FIELD));
             pen.border(area, 17.0, &rgba(0xffffff, 0.1));
         });
         card.note.setFrame(rect(LEFT + 13.0, y + 11.0, wide - 26.0, 42.0));
@@ -608,7 +651,7 @@ fn body(card: &Card) -> f64 {
     }
     if notes::of(&dir(), &card.one.key).is_none() && claude::is_preparing() {
         y += 12.0;
-        lines.text(|f| &f.plain, 0xb9bdd0, "Claude is reading your mail with them\u{2026}", LEFT, y, 18.0, wide);
+        lines.text(|f| &f.plain, SMALL, "Claude is reading your mail with them\u{2026}", LEFT, y, 18.0, wide);
         y += 18.0;
     }
     page.end(y + 22.0);
@@ -650,4 +693,39 @@ fn mails() {
         w.window.makeKeyAndOrderFront(None);
         w.header.search(&query);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One colour over another, as the three parts of what is seen.
+    fn over(color: u32, much: f64, under: [f64; 3]) -> [f64; 3] {
+        let part = |n: usize| f64::from(color >> (16 - 8 * n) & 255) / 255.0;
+        std::array::from_fn(|n| part(n) * much + under[n] * (1.0 - much))
+    }
+
+    /// The contrast of two colours, as the rules for readable text (WCAG) count it.
+    fn contrast(one: [f64; 3], two: [f64; 3]) -> f64 {
+        let light = |color: [f64; 3]| {
+            let part = color.map(|part| if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) });
+            0.2126 * part[0] + 0.7152 * part[1] + 0.0722 * part[2]
+        };
+        let (one, two) = (light(one) + 0.05, light(two) + 0.05);
+        one.max(two) / one.min(two)
+    }
+
+    #[test]
+    fn is_read_over_a_white_page_and_over_a_black_one() {
+        // macOS darkens what is behind the window, so nothing worse than plain white can come through.
+        for behind in [0.0, 0.5, 1.0] {
+            let ground = over(GROUND.0, GROUND.1, [behind; 3]);
+            let field = over(0xffffff, FIELD, ground);
+            let look = Look::of(true);
+            for (color, on) in [(look.ink, ground), (SMALL, ground), (look.grey, ground), (look.link, ground), (0xb4b6c4, ground), (0xffd27a, ground), (HINT, ground), (HINT, field), (0xffffff, field)] {
+                let found = contrast(over(color, 1.0, on), on);
+                assert!(found >= 4.5, "{color:06x} has {found:.2} over {behind}");
+            }
+        }
+    }
 }

@@ -146,9 +146,7 @@ pub fn renew() {
             page.on_escape(|| {});
             blur.addSubview(&page);
             panel.setContentView(Some(&blur));
-            if let Some(layer) = blur.layer() {
-                layer.setCornerRadius(HIGH / 2.0);
-            }
+            meeting::round(&blur, HIGH / 2.0);
             STATE.with_borrow_mut(|state| state.bar = Some((panel.clone(), page.clone())));
             (panel, page, true)
         }
@@ -174,7 +172,7 @@ fn screen(mtm: MainThreadMarker) -> CGRect {
 /// The ground of both windows, over what macOS lets through of the call behind them.
 fn ground(form: &Form, area: CGRect) {
     form.paint(area, |pen, t, area| {
-        let (color, much) = if t.dark { (0x1b1e28, 0.72) } else { (0xf7faff, 0.94) };
+        let (color, much) = if t.dark { meeting::GROUND } else { (0xf7faff, 0.94) };
         pen.fill(area, &rgba(color, much));
     });
 }
@@ -364,12 +362,11 @@ fn open_notes() {
     page.addSubview(&scroll);
     blur.addSubview(&page);
     panel.setContentView(Some(&blur));
-    if let Some(layer) = blur.layer() {
-        layer.setCornerRadius(18.0);
-    }
+    meeting::round(&blur, 18.0);
     let is_empty = Cell::new(call.notes.is_empty());
     STATE.with_borrow_mut(|state| state.notes = Some(Notes { panel: panel.clone(), text, scroll, page, is_empty, said, id: call.id }));
     self::said();
+    panel.invalidateShadow();
     panel.orderFrontRegardless();
 }
 
