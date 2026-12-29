@@ -75,6 +75,32 @@ impl Origin {
     }
 }
 
+/// Which of the person's own addresses a mail has to do with: the first one in these lines.
+pub fn own_in(mine: &[&str], lines: &[&str]) -> Option<usize> {
+    lines.iter().flat_map(|line| addresses(line)).find_map(|(_, address)| mine.iter().position(|one| one.eq_ignore_ascii_case(&address)))
+}
+
+/// To and Cc, as `now` has them, when an answer to one person becomes one to all, or the other way round. `was` and `new` are what the answer has by itself. Whom the person
+/// has put in stays, also in `hidden`, and nobody is there twice.
+pub fn turned(now: [Vec<String>; 2], hidden: &str, was: &(String, String), new: &(String, String)) -> [Vec<String>; 2] {
+    let who = |line: &str| addresses(line).into_iter().map(|one| one.1).collect::<Vec<_>>();
+    let both = |lines: &(String, String)| [who(&lines.0), who(&lines.1)].concat();
+    let (old, fresh) = (both(was), both(new));
+    let stays = |one: &String| who(one).first().is_none_or(|address| !old.contains(address) || fresh.contains(address));
+    let mut all = now.map(|line| line.into_iter().filter(stays).collect::<Vec<_>>());
+    let mut there = who(hidden);
+    there.extend(all.iter().flatten().flat_map(|one| who(one)));
+    for (line, more) in all.iter_mut().zip([&new.0, &new.1]) {
+        for (name, address) in addresses(more).into_iter().filter(|(_, address)| !old.contains(address)) {
+            if !there.contains(&address) {
+                line.push(person(&name, &address));
+                there.push(address);
+            }
+        }
+    }
+    all
+}
+
 /// A name and an address the way people read and type them.
 pub fn person(name: &str, address: &str) -> String {
     match name {
@@ -82,6 +108,14 @@ pub fn person(name: &str, address: &str) -> String {
         _ if name.chars().all(|c| c.is_alphanumeric() || " .'-".contains(c)) => format!("{name} <{address}>"),
         _ => format!("\"{}\" <{address}>", name.replace(['"', '\\'], "")),
     }
+}
+
+/// Recipients as text for another field or another program. A field splits what comes in at each comma, so a name loses its own.
+pub fn carried(people: &[String]) -> String {
+    people.iter().map(|one| match &*addresses(one) {
+        [(name, address)] => person(&name.replace([',', ';'], ""), address),
+        _ => one.clone(),
+    }).collect::<Vec<_>>().join(", ")
 }
 
 /// `Re: ` or `Fwd: ` in front, unless it is there already.
@@ -419,6 +453,15 @@ mod tests {
     }
 
     #[test]
+    fn copied_recipients_keep_their_addresses() {
+        let people = ["Ana <ana@mail.example>", "\"Budi, B\" <budi@mail.example>", "citra@mail.example", "no address"].map(String::from);
+        let text = carried(&people);
+        assert_eq!(text, "Ana <ana@mail.example>, Budi B <budi@mail.example>, citra@mail.example, no address");
+        // Split at each comma, as a field does it, every one is still somebody.
+        assert!(text.split(", ").take(3).all(is_address));
+    }
+
+    #[test]
     fn pictures_in_a_signature_go_beside_the_text() {
         let picture = packed("image/png", b"bytes");
         let html = format!("<p>a</p><img src=\"{picture}\"><img src=\"cid:x\"><img src=\"data:image/png;base64,***\">");
@@ -449,6 +492,27 @@ mod tests {
         assert!(list.answer(&mine, true).1.ends_with("r@mail.example"));
         assert_eq!((bare(" Re: FW: Plan: B "), bare("Report: a"), bare("Re:")), ("Plan: B", "Report: a", ""));
         assert_eq!((prefixed("re: a", "Re:"), prefixed("a", "Fwd:")), ("re: a".into(), "Fwd: a".into()));
+    }
+
+    #[test]
+    fn answers_leave_from_the_address_that_was_written_to() {
+        let mine = ["me@mail.example", "Desk@shop.example"];
+        assert_eq!(own_in(&mine, &["Ratna <r@mail.example>", "Budi <b@mail.example>, Desk <desk@shop.example>", "me@mail.example"]), Some(1));
+        assert_eq!(own_in(&mine, &["r@mail.example", ""]), None, "somebody in a hidden copy is not named");
+    }
+
+    #[test]
+    fn an_answer_turns_to_all_and_back() {
+        let mail = Origin { from: "Ratna <r@mail.example>".into(), to: "me@mail.example, Budi <b@mail.example>".into(), cc: "c@mail.example".into(), ..Origin::default() };
+        let (one, all) = (mail.answer(&["me@mail.example"], false), mail.answer(&["me@mail.example"], true));
+        let list = |text: &str| addresses(text).iter().map(|(name, address)| person(name, address)).collect::<Vec<_>>();
+        // Somebody whom the person added stays, and so does what is no address yet.
+        let own = [list("Ratna <r@mail.example>"), vec!["Eva <e@mail.example>".into(), "Tom".into()]];
+        let wide = turned(own.clone(), "c@mail.example", &one, &all);
+        assert_eq!(wide, [list("Ratna <r@mail.example>"), vec!["Eva <e@mail.example>".into(), "Tom".into(), "Budi <b@mail.example>".into()]], "who has a hidden copy gets no second one");
+        assert_eq!(turned(wide, "", &all, &one), own);
+        // Moved to To by hand, Budi still belongs to the answer to all.
+        assert_eq!(turned([list("Budi <b@mail.example>"), vec![]], "", &all, &one), [vec![], vec![]] as [Vec<String>; 2]);
     }
 
     #[test]

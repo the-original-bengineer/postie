@@ -37,7 +37,7 @@ impl Spring {
         Self { now, to: now, speed: 0.0, pull, brake }
     }
 
-    fn set(&mut self, at: f64) {
+    pub fn set(&mut self, at: f64) {
         (self.now, self.to, self.speed) = (at, at, 0.0);
     }
 

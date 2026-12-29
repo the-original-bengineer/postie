@@ -478,7 +478,7 @@ fn swiping() -> (bool, bool) {
     now
 }
 
-const STEPS: [Step; 202] = [
+const STEPS: [Step; 203] = [
     ("start", || (), Here(|| { let mut any = false; with_window(|w| any = w.list.len() > 10); any }), Main),
     ("logos beside those who have one", logos, Here(|| crate::faces::face("harbor.goods@post.example", true).is_some() && crate::faces::face("harbor.goods@post.example", false).is_none()), Main),
     ("each row says how its mail begins", || (), Here(|| { let mut all = false; with_window(|w| { let rows = w.list.beginnings(); all = rows.len() > 3 && rows.iter().all(|row| !row.is_empty()); }); all }), Main),
@@ -511,8 +511,9 @@ const STEPS: [Step; 202] = [
     ("a swipe while the list changes", || with_window(|w| { w.list.pulled(2, 125.0); star(w.list.mail(0), engine::changes::Action::Flag); }), Late(|| swiping() == (true, true)), Main),
     ("the swipe is over", || with_window(|w| { w.list.pulled(2, -125.0); star(w.list.mail(0), engine::changes::Action::Unflag); }), Late(|| swiping() == (false, false)), Main),
     ("an answer with notes", || { crate::drafts::stand_in(); if let Some(mail) = mails().first() { composer::open(Start::Answer(*mail, false)) } typed("thursday 3pm ok"); }, Here(|| composer::in_front().0.contains("3pm")), Front),
-    ("the model writes", || press("Draft Reply"), Here(|| composer::in_front().1), Front),
+    ("the model writes", || composer::word_it(), Here(|| composer::in_front().1), Front),
     ("the draft is there", || (), Late(|| { let (text, writes) = composer::in_front(); !writes && text.contains("See you then.") }), Front),
+    ("the draft is taken", || composer::choose("Use new"), Here(|| composer::in_front().0.contains("See you then.") && crate::toast::window().is_some()), Front),
     ("the notes come back", || _ = unsafe { app().sendAction_to_from(sel!(undo:), None, None) }, Here(|| composer::in_front().0.contains("3pm")), Nothing),
     ("the answer goes away", || press("Delete"), Here(|| !other()), Nothing),
     ("a new mail", || composer::open(Start::New), Here(other), Nothing),

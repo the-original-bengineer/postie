@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSButton, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSMenuItem, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextFieldDelegate, NSView,
+    NSAccessibility, NSButton, NSControl, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSMenuItem, NSPopUpButton, NSSecureTextField, NSSwitch, NSTextField, NSTextFieldDelegate, NSTextView, NSView,
 };
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSPointInRect, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
@@ -56,6 +56,15 @@ define_class!(
                 let then = self.ivars().clone();
                 then(field);
             }
+        }
+
+        /// Escape does in a field what it does on its page, where the page has something for it.
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn command(&self, field: &NSControl, _editor: &NSTextView, command: Sel) -> bool {
+            // SAFETY: the view above is only asked whether it is one of our pages.
+            let page = if command == sel!(cancelOperation:) { unsafe { field.superview() }.and_then(|view| view.downcast::<Page>().ok()) } else { None };
+            let escape = page.and_then(|page| page.ivars().escape.borrow().clone());
+            escape.inspect(|escape| escape()).is_some()
         }
     }
 
@@ -514,6 +523,11 @@ impl Page {
         state.keys.replace(None);
         state.main.replace(None);
         state.ends.set(0.0);
+    }
+
+    /// The line that `Form::search` has put here.
+    pub fn finder(&self) -> Option<Retained<NSTextField>> {
+        self.ivars().finds.borrow().as_ref().map(|(field, _)| field.clone())
     }
 
     /// Marks these words. Says how far down the first of them stand.

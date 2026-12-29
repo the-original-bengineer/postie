@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use agenda::offer;
@@ -17,7 +16,7 @@ use engine::message::Attached;
 use engine::outbox::Unsent;
 use engine::page::layout::Sizes;
 use engine::page::scene::Scene;
-use engine::people::{People, addresses};
+use engine::people::{self, People, addresses, gathered, goes_on, kept};
 use engine::ready;
 use engine::rich::{self, Line, List, Look, Piece, Side};
 use engine::when;
@@ -27,10 +26,10 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSApplication, NSBackingStoreType, NSControlStateValueOn, NSColorPanel, NSControl, NSControlTextEditingDelegate,
-    NSEvent, NSFocusRingType, NSFont, NSFontWeightSemibold, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSScrollerStyle, NSSound, NSTextField, NSTextFieldDelegate, NSTextView, NSTokenField,
+    NSEvent, NSFocusRingType, NSFont, NSFontWeightSemibold, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSDragOperation, NSDraggingInfo, NSOpenPanel, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSScreen, NSScrollView, NSScrollerStyle, NSSound, NSTextField, NSTextFieldDelegate, NSTextView, NSTokenField,
     NSTokenFieldDelegate, NSTokenStyle, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
-use objc2_foundation::{NSArray, NSData, NSInteger, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSArray, NSData, NSDefaultRunLoopMode, NSInteger, NSNotification, NSObjectProtocol, NSPoint, NSRange, NSRect, NSRunLoop, NSSize, NSString, NSUInteger, ns_string};
 use objc2_quartz_core::CALayer;
 
 use crate::bar::{Bar, Item};
@@ -41,7 +40,11 @@ use crate::editor::{Editor, Format, Given, hex};
 use crate::pages::Page;
 use crate::paper::BASE;
 use crate::touch::{drift, is_still};
+use crate::recipients::{self, Recipients};
 use crate::{chase, pictures, planner, scenes, settings, with_mails, with_window};
+
+mod reword;
+pub use reword::{choose, drafted, word_it};
 
 /// What to begin with.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,6 +59,9 @@ pub enum Start {
     Unsent(i64),
 }
 
+/// The smallest window, and the room for its bar.
+const LEAST: (f64, f64) = (760.0, 420.0);
+const TOP: f64 = 60.0;
 const ROW: f64 = 44.0;
 /// The button for the older mail.
 const UNDER: f64 = 28.0;
@@ -72,12 +78,12 @@ const TEXT: f64 = 78.0;
 const INSIDE: f64 = 5.0;
 /// So long after the last key a draft is saved.
 const PAUSE: Duration = Duration::from_secs(10);
+/// So long after a key the conversation behind the window shows it.
+const SOON: Duration = Duration::from_millis(250);
 /// Gmail takes no more than this in one mail.
 const MOST: usize = 25 << 20;
 /// The button that shows the row with the looks of the text.
 const FORMAT: &str = "Format";
-/// The button that lets the model write.
-const DRAFT: (&str, &str, &str) = ("Draft Reply", "Write a draft of this answer. What you have typed are its notes.", "wand.and.stars");
 pub const FONTS: [&str; 9] = ["Sans Serif", "Arial", "Courier New", "Georgia", "Helvetica Neue", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana"];
 pub const SIZES: [u16; 8] = [10, 12, 14, 16, 18, 22, 26, 32];
 
@@ -89,7 +95,7 @@ const BCC: usize = 2;
 pub struct Sheet {
     mtm: MainThreadMarker,
     window: Retained<NSWindow>,
-    fields: [Retained<NSTokenField>; 3],
+    fields: [Retained<Recipients>; 3],
     subject: Retained<NSTextField>,
     scroll: Retained<NSScrollView>,
     desk: Retained<Desk>,
@@ -120,6 +126,8 @@ pub struct Sheet {
     original: OnceCell<[Retained<Button>; 2]>,
     quoted: Cell<u32>,
     people: OnceCell<People>,
+    /// The marker under which the conversation behind the window is about to show what was changed.
+    follows: RefCell<String>,
     /// Counts the changes, and what was saved last.
     version: Cell<u64>,
     saved: Cell<u64>,
@@ -143,6 +151,12 @@ pub struct Sheet {
     leaves: Cell<i64>,
     /// When it leaves, for one that was scheduled.
     later: Cell<Option<i64>>,
+    /// It was scheduled, and has been held back since the person changed something in it. It gets its time again when the window closes.
+    held: Cell<bool>,
+    /// Whether this answer goes to everybody, for one that began here.
+    to_all: Cell<Option<bool>>,
+    /// How large the window was when it opened.
+    size: Cell<NSSize>,
     /// When the person wants to hear that nobody answered, in seconds since 1970, if it leaves now. 0 for not.
     remind: Cell<u32>,
     /// The sender that the person has chosen while files were still coming.
@@ -151,8 +165,10 @@ pub struct Sheet {
     first: RefCell<String>,
     /// Why the draft could not be saved, as the person has heard already.
     refused: RefCell<String>,
-    /// While the model writes: what stops it, and the text that stood here before.
-    drafting: RefCell<Option<(Arc<AtomicBool>, Vec<Line>)>>,
+    /// The panel in which a helper words the text anew, while it is open.
+    word: RefCell<Option<Rc<reword::Word>>>,
+    /// The toast that says so and can take it back, as long as nothing was typed since.
+    told: Cell<Option<u32>>,
 }
 
 struct Buttons {
@@ -187,8 +203,9 @@ pub fn finish() {
     ENDS.set(true);
     let now = milliseconds();
     for sheet in OPEN.with_borrow(Clone::clone) {
+        sheet.keep_size();
         if !sheet.away.get() {
-            sheet.save();
+            sheet.save(true);
         } else if sheet.leaves.get() < now + 120_000 {
             sheet.write(Some(now));
         }
@@ -229,11 +246,40 @@ pub fn is_writing(marker: &str) -> bool {
     is_old || find(marker).is_some()
 }
 
+/// The window in which this draft is written, once the person has changed something in it.
+fn written(mail: u32) -> Option<Rc<Sheet>> {
+    let all = OPEN.with_borrow(Clone::clone);
+    if all.is_empty() {
+        return None;
+    }
+    let mut marker = String::new();
+    with_mails(|mails| marker = mails.marker_of(mail));
+    // While its files come, its text is not the one of the person.
+    all.into_iter().find(|sheet| sheet.is_about(mail, &marker) && sheet.version.get() > 0 && sheet.waiting.get() == 0)
+}
+
+/// The text of a draft as it is in its window, which may not be saved yet. A picture in it has to be saved before anything else can show it.
+pub fn text_of(mail: u32) -> Option<String> {
+    let sheet = written(mail)?;
+    (!rich::to_html(&sheet.mine()).contains("<img")).then(|| sheet.html())
+}
+
+/// Whom a draft is from, whom it goes to as the store keeps it, and its subject, as they are in its window.
+pub fn heads_of(mail: u32) -> Option<(String, String, String)> {
+    let sheet = written(mail)?;
+    let (_, name, address) = sheet.account();
+    Some((person(name, address), kept(sheet.lines()), sheet.subject.stringValue().to_string()))
+}
+
 /// The mail with this marker has left.
 pub fn sent(marker: &str) {
     if let Some(sheet) = find(marker) {
         if settings::with(|settings| settings.send_sound) && let Some(sound) = NSSound::soundNamed(&NSString::from_str("Blow")) {
             sound.play();
+        }
+        if !sheet.away.get() && sheet.held.get() {
+            // It had left already when the person began to change it. What they have written since must not go with it, and is another mail from here on.
+            return sheet.begin_again();
         }
         sheet.forget();
         crate::toast::show("Message sent", None, 2.5);
@@ -256,8 +302,7 @@ pub fn unsent(marker: &str, why: &str) -> bool {
 pub fn take_back(marker: &str) {
     if let Some(sheet) = find(marker) {
         let (account, marker) = (sheet.account().0, sheet.marker.borrow().clone());
-        chase::leaves(&marker, 0, "", None, "");
-        crate::calls::leaves(&marker, 0);
+        sheet.leaves_at(None);
         crate::needs::came_back(&marker);
         crate::waits::came_back(&marker);
         with_mails(|mails| mails.tell(Event::Hold(account, marker)));
@@ -371,6 +416,28 @@ define_class!(
             ours.is_some() || unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
 
+        /// A file can be dropped anywhere in the window, and not only on the lines of the text.
+        #[unsafe(method(draggingEntered:))]
+        fn entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            // SAFETY: the name is one that AppKit exports.
+            let files = info.draggingPasteboard().types().is_some_and(|types| types.containsObject(unsafe { NSPasteboardTypeFileURL }));
+            if files { NSDragOperation::Copy } else { NSDragOperation::None }
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn dropped(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            self.sheet().is_some_and(|sheet| sheet.text.take(&info.draggingPasteboard()))
+        }
+
+        #[unsafe(method(copyAddress:))]
+        fn copy_address(&self, item: &NSMenuItem) {
+            let Some(address) = item.representedObject().and_then(|address| address.downcast::<NSString>().ok()) else { return };
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            // SAFETY: the name is one that AppKit exports.
+            board.setString_forType(&address, unsafe { NSPasteboardTypeString });
+        }
+
         // What the menu bar and its keys reach.
         #[unsafe(method(sendMail:))]
         fn send_mail(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.send(None)); }
@@ -396,6 +463,16 @@ define_class!(
         fn make_italic(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Italic)); }
         #[unsafe(method(makeUnderlined:))]
         fn make_under(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Under)); }
+        #[unsafe(method(makeStruck:))]
+        fn make_struck(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Strike)); }
+        #[unsafe(method(makePlain:))]
+        fn make_plain(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Clear)); }
+        #[unsafe(method(makeLeft:))]
+        fn make_left(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Side(Side::Left))); }
+        #[unsafe(method(makeCenter:))]
+        fn make_center(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Side(Side::Center))); }
+        #[unsafe(method(makeRight:))]
+        fn make_right(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Side(Side::Right))); }
         #[unsafe(method(makeLink:))]
         fn make_link(&self, _sender: Option<&AnyObject>) { self.with(Sheet::ask_link); }
         #[unsafe(method(makeQuote:))]
@@ -410,6 +487,20 @@ define_class!(
         fn make_bullets(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Bullets)); }
         #[unsafe(method(moveIn:))]
         fn move_in(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Deeper)); }
+        /// While new words are only looked at, the text is not the one that the changes before were made in, so Undo gives up the new words and nothing else.
+        #[unsafe(method(undo:))]
+        fn undo(&self, _sender: Option<&AnyObject>) {
+            self.with(|sheet| if sheet.is_wording() { sheet.unword() } else { _ = sheet.window.undoManager().inspect(|undo| undo.undo()) });
+        }
+        #[unsafe(method(redo:))]
+        fn redo(&self, _sender: Option<&AnyObject>) {
+            self.with(|sheet| if !sheet.is_wording() { _ = sheet.window.undoManager().inspect(|undo| undo.redo()) });
+        }
+        /// Undo and Redo say what they do, as the window would have them.
+        #[unsafe(method(validateMenuItem:))]
+        fn can(&self, item: &NSMenuItem) -> bool {
+            self.may(item)
+        }
         #[unsafe(method(moveOut:))]
         fn move_out(&self, _sender: Option<&AnyObject>) { self.with(|sheet| sheet.format(Format::Higher)); }
     }
@@ -446,12 +537,59 @@ define_class!(
     // SAFETY: the methods have the signatures that AppKit calls.
     unsafe impl NSTokenFieldDelegate for Ground {
         #[unsafe(method_id(tokenField:completionsForSubstring:indexOfToken:indexOfSelectedItem:))]
-        fn complete(&self, _field: &NSTokenField, typed: &NSString, _token: NSInteger, chosen: *mut NSInteger) -> Option<Retained<NSArray>> {
+        fn complete(&self, field: &NSTokenField, typed: &NSString, _token: NSInteger, chosen: *mut NSInteger) -> Option<Retained<NSArray>> {
+            let typed = typed.to_string();
+            let found = self.sheet().map(|sheet| sheet.suggest(field, &typed)).unwrap_or_default();
             if !chosen.is_null() {
+                // AppKit writes the chosen one over what was typed, so with -1 it only shows the list.
+                let first = if found.first().is_some_and(|one| goes_on(&typed, one)) { 0 } else { -1 };
                 // SAFETY: AppKit gives a place for the number.
-                unsafe { *chosen = 0 };
+                unsafe { *chosen = first };
             }
-            self.sheet().map(|sheet| sheet.suggest(&typed.to_string()))
+            let found: Vec<_> = found.iter().map(|one| NSString::from_str(one)).collect();
+            // SAFETY: an array of strings is an array of objects.
+            Some(unsafe { Retained::cast_unchecked(NSArray::from_retained_slice(&found)) })
+        }
+
+        /// Copied or dragged, a recipient is more than the name that shows.
+        #[unsafe(method(tokenField:writeRepresentedObjects:toPasteboard:))]
+        fn lift(&self, field: &NSTokenField, people: &NSArray, board: &NSPasteboard) -> bool {
+            recipients::lift(field, people.to_vec().iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect(), board)
+        }
+
+        /// Several at once are a list from elsewhere, which may have names that were split in two.
+        #[unsafe(method_id(tokenField:shouldAddObjects:atIndex:))]
+        fn add(&self, _field: &NSTokenField, tokens: &NSArray, _at: NSUInteger) -> Retained<NSArray> {
+            let all: Vec<String> = tokens.to_vec().iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect();
+            let all: Vec<_> = gathered(&all).iter().map(|one| NSString::from_str(one)).collect();
+            // SAFETY: an array of strings is an array of objects.
+            unsafe { Retained::cast_unchecked(NSArray::from_retained_slice(&all)) }
+        }
+
+        /// The name hides the address, so a menu on it shows that.
+        #[unsafe(method(tokenField:hasMenuForRepresentedObject:))]
+        fn has_menu(&self, _field: &NSTokenField, about: &AnyObject) -> bool {
+            about.downcast_ref::<NSString>().is_some_and(|whole| !addresses(&whole.to_string()).is_empty())
+        }
+
+        #[unsafe(method_id(tokenField:menuForRepresentedObject:))]
+        fn menu(&self, _field: &NSTokenField, about: &AnyObject) -> Option<Retained<NSMenu>> {
+            let address = about.downcast_ref::<NSString>().and_then(|whole| addresses(&whole.to_string()).into_iter().next()).map(|one| one.1).unwrap_or_default();
+            let (menu, address) = (NSMenu::new(self.mtm()), NSString::from_str(&address));
+            let head = NSMenuItem::new(self.mtm());
+            head.setTitle(&address);
+            head.setEnabled(false);
+            menu.addItem(&head);
+            let copy = NSMenuItem::new(self.mtm());
+            copy.setTitle(ns_string!("Copy Address"));
+            // SAFETY: this view has `copyAddress:`, which takes the item with a string.
+            unsafe {
+                copy.setTarget(Some(self));
+                copy.setAction(Some(sel!(copyAddress:)));
+                copy.setRepresentedObject(Some(&address));
+            }
+            menu.addItem(&copy);
+            Some(menu)
         }
 
         /// A recipient shows by name, and by address when there is none.
@@ -484,7 +622,25 @@ define_class!(
     }
 );
 
+impl Desk {
+    fn owner(&self) -> Weak<Sheet> {
+        self.ivars().borrow().clone()
+    }
+}
+
 impl Ground {
+    fn may(&self, item: &NSMenuItem) -> bool {
+        let (is_undo, is_redo) = (item.action() == Some(sel!(undo:)), item.action() == Some(sel!(redo:)));
+        let Some(sheet) = self.sheet().filter(|_| is_undo || is_redo) else { return true };
+        let Some(undo) = sheet.window.undoManager() else { return false };
+        if sheet.is_wording() {
+            item.setTitle(&NSString::from_str(if is_undo { "Undo" } else { "Redo" }));
+            return is_undo;
+        }
+        item.setTitle(&*if is_undo { undo.undoMenuItemTitle() } else { undo.redoMenuItemTitle() });
+        if is_undo { undo.canUndo() } else { undo.canRedo() }
+    }
+
     fn sheet(&self) -> Option<Rc<Sheet>> {
         self.ivars().try_borrow().ok()?.upgrade()
     }
@@ -543,17 +699,47 @@ const DEED: isize = 700;
 /// The last one, because there can be more than a hundred.
 const ACCOUNT: isize = 1000;
 
+fn each(field: &NSTokenField) -> Vec<String> {
+    let all = field.objectValue().and_then(|all| all.downcast::<NSArray>().ok()).map(|all| all.to_vec()).unwrap_or_default();
+    all.iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect()
+}
+
 fn line(field: &NSTokenField) -> String {
-    field.objectValue().and_then(|all| all.downcast::<NSArray>().ok()).map(|all| {
-        let all: Vec<String> = all.to_vec().iter().filter_map(|one| Some(one.downcast_ref::<NSString>()?.to_string())).collect();
-        all.join(", ")
-    }).unwrap_or_default()
+    each(field).join(", ")
+}
+
+fn put(field: &NSTokenField, all: &[String]) {
+    let all: Vec<_> = all.iter().map(|one| NSString::from_str(one)).collect();
+    // SAFETY: a token field takes an array of strings.
+    unsafe { field.setObjectValue(Some(&NSArray::from_retained_slice(&all))) };
+}
+
+/// These people were dragged from one field to another of the same mail.
+pub fn hand_over(from: &Retained<NSTokenField>, to: &Recipients, moved: Vec<String>) {
+    let (from, to) = (from.clone(), to.retain());
+    let act = RcBlock::new(move || {
+        let has = |sheet: &Sheet, one: &NSTokenField| sheet.fields.iter().any(|field| std::ptr::eq::<NSTokenField>(&***field, one));
+        let Some(sheet) = OPEN.with_borrow(|all| all.iter().find(|sheet| has(sheet, &from) && has(sheet, &to)).cloned()) else { return };
+        // Leaving a field turns what was typed into a recipient, and gives back the one editor that all fields share.
+        sheet.window.makeFirstResponder(None);
+        let (left, there) = people::hand_over(&each(&from), &each(&to), &moved);
+        put(&from, &left);
+        put(&to, &there);
+        sheet.touched();
+        sheet.place();
+        sheet.name();
+        sheet.window.makeFirstResponder(Some(&to));
+        // Behind the last one, because a field that gets the keyboard chooses everybody in it, and the next letter would replace them.
+        // SAFETY: the method takes any sender.
+        to.currentEditor().inspect(|editor| unsafe { let () = msg_send![&**editor, moveToEndOfDocument: None::<&AnyObject>]; });
+    });
+    // Only once the drag is over: until then AppKit still holds the field that it came from. The usual mode does not run while something is dragged.
+    // SAFETY: the block runs on this same thread, and AppKit exports the name.
+    unsafe { NSRunLoop::mainRunLoop().performInModes_block(&NSArray::from_slice(&[NSDefaultRunLoopMode]), &act) };
 }
 
 fn fill(field: &NSTokenField, people: &str) {
-    let all: Vec<_> = addresses(people).iter().map(|(name, address)| NSString::from_str(&person(name, address))).collect();
-    // SAFETY: a token field takes an array of strings.
-    unsafe { field.setObjectValue(Some(&NSArray::from_retained_slice(&all))) };
+    put(field, &addresses(people).iter().map(|(name, address)| person(name, address)).collect::<Vec<_>>());
 }
 
 /// Text of the model as lines that can be edited, with an empty one between two paragraphs. The points of a list stay together.
@@ -574,13 +760,6 @@ fn plain(text: &str) -> Vec<Line> {
         before = line;
     }
     all
-}
-
-/// The model wrote more for the answer with this marker, or has ended. One that was stopped is not listened to any more.
-pub fn drafted(marker: &str, job: &Arc<AtomicBool>, text: &str, end: Option<Result<String, &'static str>>) {
-    if let Some(sheet) = find(marker) && sheet.drafting.borrow().as_ref().is_some_and(|(mine, _)| Arc::ptr_eq(mine, job)) {
-        sheet.drafted(text, end);
-    }
 }
 
 fn random() -> String {
@@ -608,6 +787,11 @@ fn accounts() -> Vec<(u16, String, String)> {
 /// Puts everything in the windows for writing where the look of now wants it.
 pub fn arrange() {
     OPEN.with_borrow(Clone::clone).iter().for_each(|sheet| sheet.place());
+}
+
+/// The settings say otherwise now how macOS helps while somebody types.
+pub fn help() {
+    OPEN.with_borrow(Clone::clone).iter().for_each(|sheet| sheet.text.help());
 }
 
 /// Whether this is what lies under everything in a window for writing.
@@ -810,6 +994,7 @@ fn opened_as(start: Start, seen: bool) -> Option<Rc<Sheet>> {
     if seen {
         sheet.window.makeKeyAndOrderFront(None);
     }
+    sheet.size.set(sheet.inside());
     crate::measure::log("composer open");
     Some(sheet)
 }
@@ -819,8 +1004,17 @@ impl Sheet {
         let mut around = rect(0.0, 0.0, 1100.0, 640.0);
         with_window(|w| around = w.window.frame());
         let others = OPEN.with_borrow(Vec::len) as f64 * 24.0;
-        let (wide, high) = (around.size.width.min(1100.0), 620.0_f64.min(around.size.height));
-        let area = rect(around.origin.x + (around.size.width - wide) / 2.0 + others, around.origin.y + (around.size.height - high) / 2.0 - others, wide, high);
+        // As large as the person left the last one, as far as the screen has room for that and for the bar at the top.
+        let mut screen = NSScreen::mainScreen(mtm).map_or(around, |screen| screen.visibleFrame());
+        with_window(|w| if let Some(own) = w.window.screen() { screen = own.visibleFrame() });
+        let own = settings::with(|settings| settings.writing_size).map(|(wide, high)| (wide.min(screen.size.width).max(LEAST.0), high.min(screen.size.height - TOP).max(LEAST.1)));
+        let (wide, high) = own.unwrap_or((around.size.width.min(1100.0), 620.0_f64.min(around.size.height)));
+        let (mut x, mut y) = (around.origin.x + (around.size.width - wide) / 2.0 + others, around.origin.y + (around.size.height - high) / 2.0 - others);
+        if own.is_some() {
+            x = x.min(screen.origin.x + screen.size.width - wide).max(screen.origin.x);
+            y = y.min(screen.origin.y + screen.size.height - high - TOP).max(screen.origin.y);
+        }
+        let area = rect(x, y, wide, high);
         let how = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable;
         // SAFETY: the usual way to make a window. This program keeps it for as long as it needs it, so AppKit may not release it.
         let window = unsafe {
@@ -829,12 +1023,14 @@ impl Sheet {
             window
         };
         window.setTitle(&NSString::from_str("New Message"));
-        window.setMinSize(NSSize::new(760.0, 420.0));
+        window.setMinSize(NSSize::new(LEAST.0, LEAST.1));
         // SAFETY: the usual way to make a view.
         let ground: Retained<Ground> = unsafe { msg_send![super(Ground::alloc(mtm).set_ivars(RefCell::new(Weak::new()))), initWithFrame: rect(0.0, 0.0, wide, high)] };
         // SAFETY: the usual way to make a view.
         let desk: Retained<Desk> = unsafe { msg_send![super(Desk::alloc(mtm).set_ivars(RefCell::new(Weak::new()))), initWithFrame: rect(0.0, 0.0, wide, 200.0)] };
         ground.setWantsLayer(true);
+        // SAFETY: the name is one that AppKit exports.
+        ground.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
         window.setContentView(Some(&ground));
         let heads = std::array::from_fn(|n| {
             // SAFETY: the usual way to make a view.
@@ -854,9 +1050,10 @@ impl Sheet {
         };
         crate::capsule::round();
         let fields = ["To", "Cc", "Bcc"].map(|name| {
-            let field = NSTokenField::initWithFrame(NSTokenField::alloc(mtm), rect(TEXT, 0.0, 200.0, 24.0));
+            let field = Recipients::new(mtm, rect(TEXT, 0.0, 200.0, 24.0));
             bare(&field);
             field.setCompletionDelay(0.05);
+            recipients::split(&field);
             field.setTokenStyle(NSTokenStyle::Rounded);
             field.setAccessibilityLabel(Some(&NSString::from_str(name)));
             // SAFETY: the ground lives as long as its fields.
@@ -885,32 +1082,36 @@ impl Sheet {
         let this = Rc::new(Self {
             mtm, window, fields, subject, scroll, desk, text, buttons: OnceCell::new(), bar: OnceCell::new(), shown: Cell::new([true, true, false]), accounts, account: Cell::new(0),
             marker: RefCell::default(), thread: Cell::new(None), origin: RefCell::default(), old: Cell::new(false), files: RefCell::default(), quote: RefCell::default(),
-            folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
-            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), remind: Cell::new(0), turns: Cell::new(None), drafting: RefCell::default(), first: RefCell::default(), refused: RefCell::default(),
+            folded: Cell::new(false), lifted: RefCell::default(), pages: RefCell::default(), original: OnceCell::new(), quoted: Cell::new(0), people: OnceCell::new(), follows: RefCell::default(), version: Cell::new(0), saved: Cell::new(0), written: Cell::new(false), written_here: Cell::new(false),
+            waiting: Cell::new(0), due: Cell::new(None), away: Cell::new(false), signed: RefCell::default(), instead: RefCell::default(), typed: RefCell::default(), heads, leaves: Cell::new(0), later: Cell::new(None), held: Cell::new(false), to_all: Cell::new(None), size: Cell::new(NSSize::ZERO), remind: Cell::new(0), turns: Cell::new(None), word: RefCell::default(), told: Cell::new(None), first: RefCell::default(), refused: RefCell::default(),
         });
         *ground.ivars().borrow_mut() = Rc::downgrade(&this);
         *this.desk.ivars().borrow_mut() = Rc::downgrade(&this);
         this.make_buttons(&ground);
         // The text view calls these while it changes, so each looks for the window again and holds nothing.
         let (one, two, three) = (Rc::downgrade(&this), Rc::downgrade(&this), Rc::downgrade(&this));
-        this.text.ivars().changed.replace(Some(Box::new(move || if let Some(sheet) = one.upgrade() { sheet.touched() })));
+        this.text.ivars().changed.replace(Some(Box::new(move || if let Some(sheet) = one.upgrade() { sheet.touched(); sheet.word_typed(); })));
         this.text.ivars().sized.replace(Some(Box::new(move || if let Some(sheet) = two.upgrade() { sheet.fit() })));
         let four = Rc::downgrade(&this);
-        this.text.ivars().moved.replace(Some(Box::new(move || if let Some(sheet) = four.upgrade() { sheet.show_look() })));
+        this.text.ivars().moved.replace(Some(Box::new(move || if let Some(sheet) = four.upgrade() { sheet.show_look(); sheet.word_moved(); })));
+        let five = Rc::downgrade(&this);
+        this.text.ivars().escaped.replace(Some(Box::new(move || five.upgrade().is_some_and(|sheet| sheet.word_escaped()))));
         this.text.ivars().given.replace(Some(Box::new(move |given| if let Some(sheet) = three.upgrade() { sheet.given(given) })));
         this
     }
 
     /// Apple keeps the bottom of a window free of what matters, because a window often stands half below the screen.
-    fn make_bar(self: &Rc<Self>, is_answer: bool) {
+    fn make_bar(self: &Rc<Self>) {
         let act = |f: fn(&Self)| -> Rc<dyn Fn()> {
             let weak = Rc::downgrade(self);
             Rc::new(move || if let Some(sheet) = weak.upgrade() { f(&sheet) })
         };
         let weak = Rc::downgrade(self);
         let more = move |menu: &NSMenu| if let Some(sheet) = weak.upgrade() { sheet.more(menu) };
-        let mut items = vec![
+        let items = vec![
             Item::Stretch,
+            Item::Star(reword::NAME, reword::HINT, act(Self::turn_word)),
+            Item::Space,
             Item::Press(FORMAT, "Show or hide the fonts, lists and colors", "textformat", Rc::new(|| {
                 settings::change(|settings| settings.shows_format = !settings.shows_format);
                 arrange();
@@ -921,12 +1122,7 @@ impl Sheet {
             Item::Press("Send Later", "Send later", "clock", act(Self::ask_later)),
             Item::Main("Send", "Send (\u{2318}\u{21a9})", "paperplane.fill", act(|s| s.send(None))),
         ];
-        let drafts = is_answer && drafts::can();
-        if drafts {
-            items.insert(1, Item::Named(DRAFT.0, DRAFT.1, DRAFT.2, act(Self::draft)));
-            items.insert(2, Item::Space);
-        }
-        self.bar.set(Bar::new(&self.window, if drafts { "answering" } else { "writing" }, items)).ok();
+        self.bar.set(Bar::new(&self.window, "writing", items)).ok();
     }
 
     fn make_buttons(self: &Rc<Self>, ground: &NSView) {
@@ -1009,18 +1205,16 @@ impl Sheet {
         self.people.get_or_init(crate::planner::people)
     }
 
-    /// Whom the typed letters can mean, without those who are on the mail already.
-    fn suggest(&self, typed: &str) -> Retained<NSArray> {
-        let known: Vec<String> = self.fields.iter().flat_map(|field| addresses(&line(field))).map(|(_, address)| address).collect();
+    /// Whom the typed letters can mean, without those who stand in this field already. Who is in another one is still found.
+    fn suggest(&self, field: &NSTokenField, typed: &str) -> Vec<String> {
+        let known: Vec<String> = addresses(&line(field)).into_iter().map(|(_, address)| address).collect();
         let known: Vec<&str> = known.iter().map(String::as_str).collect();
-        let found: Vec<_> = self.people().suggest(typed, when::now(), &known, 8).iter().map(|one| NSString::from_str(&person(&one.name, &one.address))).collect();
-        // SAFETY: an array of strings is an array of objects.
-        unsafe { Retained::cast_unchecked(NSArray::from_retained_slice(&found)) }
+        self.people().suggest(typed, when::now(), &known, 8).iter().map(|one| person(&one.name, &one.address)).collect()
     }
 
     /// Puts what there is so far into the window, and asks Gmail for the rest.
     fn begin(self: &Rc<Self>, start: Start) {
-        self.make_bar(matches!(start, Start::Answer(..)));
+        self.make_bar();
         let mine: Vec<String> = self.accounts.iter().map(|(_, _, address)| address.clone()).collect();
         let mut place = None;
         with_window(|w| place = w.place().account);
@@ -1036,6 +1230,9 @@ impl Sheet {
         }
         let account = head.as_ref().map(|(account, ..)| *account).or(first);
         self.account.set(account.and_then(|id| self.accounts.iter().position(|own| own.0 == id)).unwrap_or(0));
+        if let (Start::Answer(..) | Start::Forward(_), Some((_, _, _, origin, _))) = (start, &head) {
+            self.send_as(&[&origin.from, &origin.to, &origin.cc]);
+        }
         self.show_from();
         *self.marker.borrow_mut() = marker(&self.account().2);
         match (start, head) {
@@ -1081,6 +1278,7 @@ impl Sheet {
                     *self.quote.borrow_mut() = rich::forwarded(&origin, &when, &html);
                 } else {
                     self.thread.set(Some(thread));
+                    self.to_all.set(if let Start::Answer(_, all) = start { Some(all) } else { None });
                     *self.origin.borrow_mut() = Some(origin.clone());
                     if settings::with(|settings| settings.include_original) {
                         *self.quote.borrow_mut() = rich::quoted(&origin, &when, &html);
@@ -1097,6 +1295,41 @@ impl Sheet {
         self.place();
         self.show_look();
         self.saved.set(self.version.get());
+    }
+
+    /// An alias shares its account with the main address, so the mail itself says which of them it is about.
+    fn send_as(&self, lines: &[&str]) {
+        let account = self.account().0;
+        let mine: Vec<&str> = self.accounts.iter().map(|own| if own.0 == account { &*own.2 } else { "" }).collect();
+        compose::own_in(&mine, lines).inspect(|n| self.account.set(*n));
+    }
+
+    /// The people of this answer by itself, now and when it turns to all or back. Nothing where that is the same.
+    fn other_way(&self) -> Option<[(String, String); 2]> {
+        let (all, origin) = (self.to_all.get()?, self.origin.borrow());
+        let mine: Vec<&str> = self.accounts.iter().map(|own| &*own.2).collect();
+        let both = [all, !all].map(|all| origin.as_ref().map(|origin| origin.answer(&mine, all)).unwrap_or_default());
+        (both[0] != both[1]).then_some(both)
+    }
+
+    /// Makes an answer to one person one to everybody, or the other way round. The text stays, and so does whom the person has added.
+    fn turn_around(&self) {
+        // Leaving a field turns what was typed into a recipient.
+        self.window.makeFirstResponder(None);
+        let (Some([was, new]), untouched) = (self.other_way(), *self.first.borrow() == self.heads_now()) else { return };
+        let [to, cc] = compose::turned([each(&self.fields[TO]), each(&self.fields[CC])], &line(&self.fields[BCC]), &was, &new);
+        put(&self.fields[TO], &to);
+        put(&self.fields[CC], &cc);
+        let mut shown = self.shown.get();
+        shown[CC] |= !cc.is_empty();
+        self.shown.set(shown);
+        self.to_all.set(self.to_all.get().map(|all| !all));
+        if untouched {
+            *self.first.borrow_mut() = self.heads_now();
+        }
+        self.place();
+        self.touched();
+        self.window.makeFirstResponder(Some(&self.text));
     }
 
     fn set_answer(&self, start: Start, origin: &Origin, mine: &[&str]) {
@@ -1151,6 +1384,11 @@ impl Sheet {
                 let lines = settings::with(|settings| settings.show_cc_and_bcc.clone());
                 self.shown.set([true, lines != "none" || !letter.cc.is_empty(), lines == "cc+bcc" || !letter.bcc.is_empty()]);
                 self.subject.setStringValue(&NSString::from_str(&letter.subject));
+                self.send_as(&[&letter.from]);
+                self.show_from();
+                if matches!(start, Start::Draft(_)) && !letter.subject.is_empty() {
+                    self.name();
+                }
                 self.text.write(&rich::from_html(typed), &|_| None);
                 self.text.setEditable(false);
                 let instead = self.instead.take().map(|text| engine::message::to_html(&text));
@@ -1170,9 +1408,6 @@ impl Sheet {
                 });
                 self.written.set(true);
                 self.tell_remind();
-                if let Some(when) = self.later.get() {
-                    self.window.setTitle(&NSString::from_str(&format!("Sends {}", when::in_mail((when / 1000) as u32, when::now()))));
-                }
                 self.window.makeFirstResponder(Some(&self.text));
             }
             Start::Answer(..) => {
@@ -1315,6 +1550,9 @@ impl Sheet {
     }
 
     fn lift_original(&self) {
+        if self.is_wording() {
+            return self.tell("Choose the wording first", "Take the new words or keep yours in the panel under the star. Then change the older message.");
+        }
         // As text it can be changed like everything else that stands there, and one Undo brings the message back as it was.
         let (signed, quote) = (self.signed.take(), self.quote.take());
         let mut lines = vec![Line::default()];
@@ -1535,13 +1773,36 @@ impl Sheet {
 
     /// Something was changed. A moment after the last change the draft is saved.
     fn touched(&self) {
+        self.hold();
         let version = self.version.get() + 1;
         self.version.set(version);
         let marker = self.marker.borrow().clone();
-        later(PAUSE, move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.version.get() == version && !sheet.away.get() && sheet.drafting.borrow().is_none()) {
-            sheet.save();
+        later(PAUSE, move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.version.get() == version && !sheet.away.get()) {
+            sheet.save(false);
         });
+        self.follow();
         self.show_look();
+    }
+
+    /// Lets the conversation behind the window show what was changed. That only draws it: nothing is saved, and one that is scheduled stays as it was.
+    fn follow(&self) {
+        let marker = self.marker.borrow().clone();
+        if self.follows.replace(marker.clone()) == marker {
+            return;
+        }
+        later(SOON, move || if let Some(sheet) = find(&marker) {
+            sheet.follows.take();
+            crate::reader::written(&|mail| {
+                let mut marker = String::new();
+                with_mails(|mails| marker = mails.marker_of(mail));
+                sheet.is_about(mail, &marker)
+            });
+        });
+    }
+
+    /// To, Cc and Bcc. A line that is out of sight counts for nothing.
+    fn lines(&self) -> [String; 3] {
+        [TO, CC, BCC].map(|n| if self.shown.get()[n] { line(&self.fields[n]) } else { String::new() })
     }
 
     /// Puts in what the app has written for the person, and whom it goes to. Gives the marker of this mail.
@@ -1558,7 +1819,7 @@ impl Sheet {
     /// Whether nothing in it is the person's own. An answer without a word is none, also when its recipients and subject are filled in.
     fn is_blank(&self) -> bool {
         let untouched = !self.first.borrow().is_empty() && *self.first.borrow() == self.heads_now();
-        self.text.is_empty() && self.files.borrow().iter().all(|file| !file.id.is_empty()) && (untouched || self.subject.stringValue().length() == 0 && self.files.borrow().is_empty() && line(&self.fields[TO]).is_empty())
+        self.has_no_words() && self.files.borrow().iter().all(|file| !file.id.is_empty()) && (untouched || self.subject.stringValue().length() == 0 && self.files.borrow().is_empty() && line(&self.fields[TO]).is_empty())
     }
 
     /// Whom it goes to, and its subject.
@@ -1580,7 +1841,7 @@ impl Sheet {
     fn html(&self) -> String {
         let (signed, quote) = (self.signed.borrow(), self.quote.borrow());
         let gap = if quote.is_empty() { "" } else { rich::GAP };
-        format!("{}{signed}{gap}{quote}", rich::to_html(&self.text.read()))
+        format!("{}{signed}{gap}{quote}", rich::to_html(&self.mine()))
     }
 
     fn paper(&self) -> Paper {
@@ -1589,7 +1850,7 @@ impl Sheet {
         // A picture that was taken out of the text again stays here.
         let mut files: Vec<File> = self.files.borrow().iter().filter(|file| file.id.is_empty() || html.contains(&format!("cid:{}", file.id))).cloned().collect();
         files.append(&mut pictures);
-        let [to, cc, bcc] = [TO, CC, BCC].map(|n| if self.shown.get()[n] { line(&self.fields[n]) } else { String::new() });
+        let [to, cc, bcc] = self.lines();
         let letter = Letter { from: person(name, address), to, cc, bcc, subject: self.subject.stringValue().to_string(), html, files, origin: self.origin.borrow().clone(), calendar: None };
         let marker = self.marker.borrow().clone();
         let raw = letter.raw(&marker, when::now());
@@ -1605,32 +1866,6 @@ impl Sheet {
         self.saved.set(self.version.get());
     }
 
-    /// Lets the model on this Mac write the answer, from the mail and from what the person has typed. A second press stops it.
-    fn draft(&self) {
-        if let Some((stop, _)) = &*self.drafting.borrow() {
-            return stop.store(true, Ordering::Relaxed);
-        }
-        if !drafts::may_begin() {
-            return self.offer();
-        }
-        let mut about = None;
-        with_mails(|mails| about = mails.about(self.quoted.get()));
-        let Some((.., origin, html)) = about else { return };
-        let before = self.text.read();
-        let notes: Vec<String> = before.iter().map(|line| line.pieces.iter().filter_map(|piece| if let Piece::Text(text, _) = piece { Some(&**text) } else { None }).collect()).collect();
-        let (_, name, address) = self.account();
-        let me = if name.trim().is_empty() || name.contains('@') { address.split('@').next().unwrap_or(address) } else { name };
-        let from = addresses(&origin.from).into_iter().next().map(|(name, address)| if name.is_empty() { address } else { name }).unwrap_or_default();
-        let ask = engine::draft::ask(me, &from, &engine::text::from_html(&html), &notes.join("\n"));
-        self.text.setEditable(false);
-        *self.drafting.borrow_mut() = Some((drafts::write(self.marker.borrow().clone(), ask), before));
-        self.window.setSubtitle(ns_string!("Writing a draft on this Mac\u{2026}"));
-        if let Some(bar) = self.bar.get() {
-            bar.change(&self.window, DRAFT.0, "Stop", "Stop writing", "stop.fill");
-        }
-        crate::toast::speak(&self.text, "Writing a draft");
-    }
-
     /// Asks whether Qwen may come, for the languages that the model of macOS does not know.
     fn offer(&self) {
         if let State::Coming(part) = drafts::state() {
@@ -1644,51 +1879,79 @@ impl Sheet {
         self.ask("Download a model that writes drafts?", &words, Some(("Download", Box::new(|_| drafts::get()))));
     }
 
-    /// Puts the text back as it was before the model began, and gives it to the person again.
-    fn undraft(&self) {
-        let Some((stop, before)) = self.drafting.take() else { return };
-        stop.store(true, Ordering::Relaxed);
-        self.text.write(&before, &self.source());
-        self.text.setEditable(true);
-        self.fit();
+    /// The person changes a mail that was to leave by itself. It waits for them, so that nothing half written goes out.
+    fn hold(&self) {
+        if self.later.get().is_some() && !self.held.replace(true) {
+            self.leaves_at(None);
+            self.tell_remind();
+            with_mails(|mails| mails.tell(Event::Hold(self.account().0, self.marker.borrow().clone())));
+        }
+    }
+
+    /// It stays a draft from now on.
+    fn unschedule(&self) {
+        self.hold();
+        self.later.set(None);
+        self.held.set(false);
+        self.version.set(self.version.get() + 1);
+        self.save(false);
         self.tell_remind();
-        if let Some(bar) = self.bar.get() {
-            bar.change(&self.window, DRAFT.0, DRAFT.0, DRAFT.1, DRAFT.2);
-        }
+        crate::settle();
     }
 
-    fn drafted(&self, text: &str, end: Option<Result<String, &'static str>>) {
-        let Some(end) = end else {
-            self.text.write(&plain(text), &|_| None);
-            return self.fit();
+    /// The mail had left before the person changed it here. What stands in the window now is a new one.
+    fn begin_again(&self) {
+        *self.marker.borrow_mut() = marker(&self.account().2);
+        self.later.set(None);
+        self.held.set(false);
+        self.old.set(false);
+        self.written.set(false);
+        self.written_here.set(false);
+        self.touched();
+        self.tell_remind();
+        self.tell("The message had already left", "It was sent as it was before you changed it. What you see here is a new draft with your changes.");
+    }
+
+    /// Tells the nudges and the calls when this mail leaves, in milliseconds since 1970, or that it does not.
+    fn leaves_at(&self, when: Option<i64>) {
+        let marker = self.marker.borrow();
+        let Some(when) = when else {
+            chase::leaves(&marker, 0, "", None, "");
+            return crate::calls::leaves(&marker, 0);
         };
-        // The whole draft goes in as one change, so that one Undo brings the notes back.
-        self.undraft();
-        match end {
-            Ok(text) if !text.is_empty() => {
-                // SAFETY: nobody is named as the sender.
-                unsafe { self.text.selectAll(None) };
-                self.text.insert(&plain(&text), &|_| None);
-                self.fit();
-                crate::toast::speak(&self.text, "The draft is ready");
+        let (to, at) = (addresses(&line(&self.fields[TO])).into_iter().next(), u32::try_from(when / 1000).unwrap_or(u32::MAX));
+        chase::leaves(&marker, at, &self.account().2, to, &self.subject.stringValue().to_string());
+        crate::calls::leaves(&marker, at);
+    }
+
+    /// Keeps the draft. One that was scheduled gets its time again when the person `ends` with it, and not while they are at it.
+    fn save(&self, ends: bool) {
+        let time = self.later.get().filter(|when| ends && *when > milliseconds());
+        if self.waiting.get() == 0 && (self.version.get() != self.saved.get() || ends && self.held.get()) && !self.is_blank() {
+            self.write(time);
+            if time.is_some() {
+                self.held.set(false);
+                self.leaves_at(time);
             }
-            // Stopped before the first word.
-            Ok(_) => {}
-            Err(engine::draft::MISSING) => self.offer(),
-            Err(why) => self.tell("There is no draft this time", why),
         }
     }
 
-    /// Keeps the draft. One that was scheduled still leaves at its time.
-    fn save(&self) {
-        // What the model writes just now is no text of the person yet.
-        self.undraft();
-        if self.waiting.get() == 0 && self.version.get() != self.saved.get() && !self.is_blank() {
-            self.write(self.later.get().filter(|when| *when > milliseconds()));
+    /// The room in the window, without its bar.
+    fn inside(&self) -> NSSize {
+        self.window.contentView().map_or(NSSize::ZERO, |ground| ground.frame().size)
+    }
+
+    /// The next window is as large as the person made this one.
+    fn keep_size(&self) {
+        let (was, now) = (self.size.get(), self.inside());
+        if was.width > 0.0 && ((was.width - now.width).abs() > 1.0 || (was.height - now.height).abs() > 1.0) && !self.window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            self.size.set(now);
+            settings::change(|settings| settings.writing_size = Some((now.width, now.height)));
         }
     }
 
     fn forget(&self) {
+        self.keep_size();
         self.away.set(true);
         self.window.orderOut(None);
         let marker = self.marker.borrow().clone();
@@ -1696,6 +1959,7 @@ impl Sheet {
         later(Duration::ZERO, move || {
             let gone = OPEN.with_borrow_mut(|all| all.iter().position(|sheet| *sheet.marker.borrow() == marker).map(|n| all.remove(n)));
             drop(gone);
+            crate::recipients::forget();
             crate::quiet::look();
         });
     }
@@ -1709,12 +1973,13 @@ impl Sheet {
 
     fn come_back(&self) {
         self.appear();
+        self.tell_remind();
         // What was sent is a draft again, and later than what is known.
         self.version.set(self.version.get() + 1);
     }
 
     fn close(&self) {
-        self.undraft();
+        self.unword();
         self.window.makeFirstResponder(None);
         if self.waiting.get() > 0 && self.version.get() == self.saved.get() {
             return self.forget();
@@ -1726,21 +1991,27 @@ impl Sheet {
                 self.forget();
                 return crate::toast::show("Empty draft deleted", None, 4.0);
             }
-        } else if self.version.get() != self.saved.get() {
+        } else if self.version.get() != self.saved.get() || self.held.get() {
             if self.waiting.get() > 0 {
                 return self.tell("Files are still coming", "This message is saved as soon as they are here. Please wait a moment before you close it.");
             }
-            self.save();
+            let (when, was_held) = (self.later.get(), self.held.get());
+            self.save(true);
             self.forget();
+            let words = match when {
+                Some(when) if when > milliseconds() => format!("Sends {}", when::in_mail((when / 1000) as u32, when::now())),
+                Some(_) if was_held => return crate::later(300, || crate::toast::warn("The time to send this message is over, so it stays a draft.")),
+                _ => "Draft saved".into(),
+            };
             // It belongs to the window that is in front after this one.
             // A moment later the mail in the window shows the draft with its buttons, which this may not cover.
-            return crate::later(300, || crate::toast::show("Draft saved", None, 4.0));
+            return crate::later(300, move || crate::toast::show(&words, None, 4.0));
         }
         self.forget();
     }
 
     fn delete(&self) {
-        self.undraft();
+        self.unword();
         self.away.set(true);
         self.window.orderOut(None);
         if self.is_blank() && !self.written.get() {
@@ -1761,7 +2032,7 @@ impl Sheet {
             sheet.come_back();
             // One that was scheduled leaves at its time again.
             if sheet.later.get().is_some() {
-                sheet.save();
+                sheet.save(true);
             }
         })), 8.0);
         later(Duration::from_millis(8_300), move || if let Some(sheet) = find(&marker).filter(|sheet| sheet.away.get()) { sheet.forget() });
@@ -1820,9 +2091,10 @@ impl Sheet {
 
     /// Sends the mail now, or at a time. Asks first when something seems to be missing.
     fn send(&self, after: Option<i64>) {
-        if self.drafting.borrow().is_some() {
-            return self.tell("The draft is not finished", "Wait until it is written, or stop it. Read it before you send it.");
+        if self.is_wording() {
+            return self.tell("Choose the wording first", "Take the new words or keep yours in the panel under the star. Then send the message.");
         }
+        self.unword();
         // Leaving a field turns what was typed into a recipient.
         self.window.makeFirstResponder(None);
         if self.waiting.get() > 0 {
@@ -1853,7 +2125,7 @@ impl Sheet {
 
     /// What the person should look at before this goes to these people, each in a sentence, and the first gap in their text.
     fn missing(&self, to: &[(String, String)]) -> (Vec<String>, Option<String>) {
-        let lines = self.text.read();
+        let lines = self.mine();
         let own = || lines.iter().filter(|line| !line.quote);
         let has_picture = own().flat_map(|line| &line.pieces).any(|piece| matches!(piece, Piece::Picture(..)));
         let text: String = own().map(|line| line.pieces.iter().filter_map(|piece| if let Piece::Text(text, _) = piece { Some(text.as_str()) } else { None }).collect::<String>() + "\n").collect();
@@ -1868,7 +2140,8 @@ impl Sheet {
             [one] => all.push(format!("There is still a gap to fill: {one}")),
             many => all.push(format!("There are still {} gaps to fill: {}{}", many.len(), many[..many.len().min(3)].join(", "), if many.len() > 3 { "\u{2026}" } else { "" })),
         }
-        if self.files.borrow().is_empty() && !has_picture && ready::speaks_of_file(&text) {
+        // A picture in the older mail, such as the logo of a signature, is no attachment.
+        if self.beside().is_empty() && !has_picture && ready::speaks_of_file(&text) {
             all.push("The text speaks of an attachment, but there is none.".into());
         }
         let book = planner::book();
@@ -1896,9 +2169,10 @@ impl Sheet {
         let wait = if ENDS.get() { 0 } else { settings::with(|settings| settings.undo_send_delay).clamp(0, 60) };
         self.leaves.set(after.unwrap_or_else(|| milliseconds() + wait * 1000));
         self.write(Some(self.leaves.get()));
-        let (to, at) = (addresses(&line(&self.fields[TO])).into_iter().next(), u32::try_from(self.leaves.get() / 1000).unwrap_or(u32::MAX));
-        chase::leaves(&self.marker.borrow(), at, &self.account().2, to, &self.subject.stringValue().to_string());
-        crate::calls::leaves(&self.marker.borrow(), at);
+        // It has the time that the person gave it now. Taken back, it has none.
+        self.later.set(None);
+        self.held.set(false);
+        self.leaves_at(Some(self.leaves.get()));
         crate::needs::left(&self.marker.borrow());
         crate::waits::left(&self.marker.borrow());
         self.away.set(true);
@@ -1926,6 +2200,9 @@ impl Sheet {
     }
 
     fn ask_later(&self) {
+        if self.is_wording() {
+            return self.send(None);
+        }
         let marker = self.marker.borrow().clone();
         crate::moment::ask(&self.window, "Send Later", "Schedule", settings::with(|settings| when::choices(when::now(), settings.later, settings.later_day)), move |when| if let Some(sheet) = find(&marker) { sheet.send(Some(i64::from(when) * 1000)) });
     }
@@ -1939,6 +2216,7 @@ impl Sheet {
                 self.pictures(&inside);
             }
             Given::Picture(bytes) => self.picture("picture.png", bytes),
+            Given::Text(lines) => self.text.paste_in(&lines, &self.source()),
         }
     }
 
@@ -2000,6 +2278,10 @@ impl Sheet {
 
     /// Puts a picture into the text where the cursor is.
     fn picture(&self, name: &str, bytes: Vec<u8>) {
+        // Where the text cannot take it now, it would go along without being seen.
+        if !self.text.isEditable() {
+            return self.tell("The picture cannot be added now", if self.is_wording() { "Take the new words or keep yours in the panel under the star. Then add the picture." } else { "This message is still being fetched. Try again in a moment." });
+        }
         let id = format!("{}@mailwoot", random());
         let count = self.files.borrow().len();
         self.add(File { name: name.into(), kind: compose::kind_of(name).into(), id: id.clone(), bytes }, true);
@@ -2078,6 +2360,14 @@ impl Sheet {
 
     /// What is needed now and then: a picture in the text, a template, a nudge for later, and the end of this draft.
     fn more(&self, menu: &NSMenu) {
+        if self.later.get().is_some() {
+            self.fill(menu, DEED + 3, &["Cancel Scheduled Sending".into()]);
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+        }
+        if self.other_way().is_some() {
+            self.fill(menu, DEED + 2, &[if self.to_all.get() == Some(true) { "Reply Only to Sender" } else { "Reply to All" }.into()]);
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+        }
         self.fill(menu, DEED, &["Insert Picture\u{2026}".into()]);
         for (name, fill) in [("Templates", Self::templates as fn(&Self, &NSMenu)), ("Nudge", Self::reminds)] {
             let (item, under) = (NSMenuItem::new(self.mtm), NSMenu::new(self.mtm));
@@ -2135,7 +2425,8 @@ impl Sheet {
         let until = moved(self.remind.get(), self.later.get(), 1);
         let reminder = (until != 0).then(|| format!("Reminder {} if nobody answers", when::in_mail(until, when::now())));
         let nudges = chase::wanted(&self.marker.borrow()).map(|n| format!("A nudge is ready {}{} if nobody answers", PLANS[n].0[..1].to_lowercase(), &PLANS[n].0[1..]));
-        self.window.setSubtitle(&NSString::from_str(&[reminder, nudges].into_iter().flatten().collect::<Vec<_>>().join(". ")));
+        let sends = self.later.get().map(|when| format!("Sends {}{}", when::in_mail((when / 1000) as u32, when::now()), if self.held.get() { " once you close this window" } else { "" }));
+        self.window.setSubtitle(&NSString::from_str(&[sends, reminder, nudges].into_iter().flatten().collect::<Vec<_>>().join(". ")));
     }
 
     fn picked(&self, tag: isize) {
@@ -2145,6 +2436,8 @@ impl Sheet {
         let n = (tag % 100) as usize;
         match tag / 100 * 100 {
             DEED if n == 0 => self.choose(true),
+            DEED if n == 2 => self.turn_around(),
+            DEED if n == 3 => self.unschedule(),
             DEED => self.delete(),
             FONT => self.text.dress(&|look| look.family = if n == 0 { String::new() } else { FONTS[n].into() }),
             SIZE => self.text.dress(&|look| look.size = Some(SIZES[n]).filter(|size| *size != 14)),
@@ -2196,6 +2489,8 @@ impl Sheet {
             self.old.set(false);
             self.written_here.set(false);
         }
+        // The old draft and its time go together, and this one gets the time when the window closes.
+        self.held.set(self.later.get().is_some());
         self.show_from();
         // Its number of the conversation means something only in the account that has it.
         self.thread.set(None);
@@ -2206,9 +2501,7 @@ impl Sheet {
         self.cards();
         if let Some(gone) = gone {
             // The new one is saved before the old one goes, so that there is one at any moment.
-            if self.drafting.borrow().is_none() {
-                self.save();
-            }
+            self.save(false);
             with_mails(|mails| mails.tell(gone));
         }
     }
@@ -2258,10 +2551,10 @@ pub fn seen() -> HashSet<String> {
     OPEN.with_borrow(|all| all.iter().flat_map(|sheet| sheet.pages.borrow().iter().flatten().flat_map(|page| page.pictures(sheet.quoted.get()).to_vec()).collect::<Vec<_>>()).collect())
 }
 
-/// For the tour: the text of the window in front, and whether the model writes in it.
+/// For the tour: the text of the window in front, and whether a helper words it right now.
 pub fn in_front() -> (String, bool) {
     let sheet = OPEN.with_borrow(|all| all.iter().find(|sheet| sheet.window.isKeyWindow()).cloned());
-    sheet.map_or_else(Default::default, |sheet| (sheet.text.string().to_string(), sheet.drafting.borrow().is_some()))
+    sheet.map_or_else(Default::default, |sheet| (sheet.text.string().to_string(), sheet.is_working()))
 }
 
 /// For the tour: how high the text in front is. A quote that is one letter wide would make it very high.

@@ -463,6 +463,15 @@ fn names_a_place(query: &Query) -> bool {
     }
 }
 
+/// The place that was named, if each row is to speak for the mail that was found there, as in Sent and among drafts.
+fn own_place(query: &Query, context: &Context) -> Option<Filter> {
+    match query {
+        Query::In(name) => (context.place)(name).filter(Filter::is_own),
+        Query::All(parts) => parts.iter().find_map(|part| own_place(part, context)),
+        _ => None,
+    }
+}
+
 /// What a search found.
 #[derive(Default)]
 pub struct Hits {
@@ -514,7 +523,11 @@ pub fn search(text: &str, index: &mut Index, words: &Words, context: &Context, s
     };
     let mut found = find(&query, index, words, context, Some(sure));
     found.and(&shown);
-    let mut hits = Hits { rows: index.rows(&found, &shown), is_left, ..Hits::default() };
+    let rows = match own_place(&query, context) {
+        Some(place) => index.own_rows(&found, place.none),
+        None => index.rows(&found, &shown),
+    };
+    let mut hits = Hits { rows, is_left, ..Hits::default() };
     marks(&query, false, &mut hits.marks);
     if let Some(asked) = asked(text, index.len(), words, context) {
         let mut close = about(&asked, index, words, context, &shown);
@@ -735,6 +748,34 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A search in Sent showed the draft that somebody was writing in the same conversation.
+    #[test]
+    fn a_search_in_sent_or_drafts_shows_what_it_found_there() {
+        use crate::index::{INBOX, Mail, OWN};
+        use crate::place::Folder;
+        let dir = std::env::temp_dir().join(format!("own-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let words = Words::open(&dir).unwrap();
+        let mut index = Index::default();
+        // Sent, a draft after it, and an answer after both. Then a draft with nothing sent.
+        for (id, (thread, flags)) in [(1, SENT), (1, DRAFT), (1, INBOX), (2, DRAFT)].into_iter().enumerate() {
+            index.put(&Mail { id: id as u32, account: 0, thread, date: 100 + id as u32, flags, labels: vec![] });
+            words.add(id as u32, &[(words::SUBJECT, "glass")]);
+        }
+        let place = |name: &str| Folder::named(name).map(|folder| folder.filter(None, 0));
+        let context = Context { now: 86_400, offset: &|_| 0, account: None, place: &place };
+        for (text, want) in [
+            ("in:sent", vec![(0, 2, true)]), ("glass in:sent", vec![(0, 2, true)]), ("in:drafts glass", vec![(3, 1, true), (1, 3, true)]),
+            // Where nothing or more than one place is meant, the newest mail speaks as ever.
+            ("glass", vec![(3, 1, false), (2, 3, false)]), ("in:sent or in:inbox", vec![(2, 3, false)]),
+        ] {
+            let rows = search(text, &mut index, &words, &context, &mut Sure::default(), &|_, _| vec![], Duration::MAX).unwrap().rows;
+            assert_eq!(rows.iter().map(|row| (row.mail, row.count, row.flags & OWN != 0)).collect::<Vec<_>>(), want, "{text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_phrase_stands_as_it_is_written() {
         use crate::index::Mail;
