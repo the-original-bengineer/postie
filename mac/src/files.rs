@@ -9,6 +9,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use engine::cited::Cited;
 use engine::compose::file_name;
+use engine::index::OWN;
 use engine::message::Attached;
 use engine::worker::Event;
 use objc2::rc::Retained;
@@ -90,7 +91,9 @@ pub fn cite(line: &mut engine::line::Line, mail: u32) -> bool {
             return false;
         }
         if let Some(cited) = open.files.get(&mail) {
-            line.cite(cited, &open.marks);
+            // A row that speaks for one mail, as in Sent, does not show the files of the others.
+            let own: Vec<Cited> = cited.iter().filter(|one| line.flags & OWN == 0 || one.mail == mail).cloned().collect();
+            line.cite(&own, &open.marks);
         }
         open.asked.insert(mail)
     })

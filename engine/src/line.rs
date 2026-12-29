@@ -65,12 +65,13 @@ pub fn line(row: Row, mails: &[(Mail, Head)], mine: &[Account]) -> Line {
     let Some((newest, first_head)) = mails.iter().find(|(mail, _)| mail.id == row.mail) else { return Line::default() };
     // In Trash and Spam only what lies there belongs to the line, and everywhere else only the rest.
     let is_own = row.flags & OWN != 0;
-    let shown: Vec<&(Mail, Head)> = mails.iter().filter(|(mail, _)| (mail.flags ^ newest.flags) & (TRASH | SPAM) == 0 && !(is_own && mail.flags & DRAFT != 0)).collect();
+    let is_sent = is_own && newest.flags & DRAFT == 0;
+    let shown: Vec<&(Mail, Head)> = mails.iter().filter(|(mail, _)| (mail.flags ^ newest.flags) & (TRASH | SPAM) == 0 && !(is_sent && mail.flags & DRAFT != 0)).collect();
     // The people are those of the conversation. The words and the files are only those of the mail that the row speaks for.
     let told: Vec<&(Mail, Head)> = shown.iter().copied().filter(|(mail, _)| !is_own || mail.id == row.mail).collect();
     let text = told.iter().rev().map(|(_, head)| &head.preview).find(|text| !text.is_empty()).cloned().unwrap_or_default();
     // It came back because nobody wrote. Without a word the person would wonder what their own mail does up here.
-    let waited = shown.last().is_some_and(|(mail, _)| mail.flags & (BACK | SENT) == BACK | SENT);
+    let waited = shown.last().is_some_and(|(mail, _)| mail.id == row.mail && mail.flags & (BACK | SENT) == BACK | SENT);
     let (who, said_by) = avatar(&shown, newest.account, mine);
     let (letter, colors) = picture(&who.0, &who.1);
     Line {
@@ -179,6 +180,11 @@ mod tests {
         let told = line(Row { mail: 2, count: 3, flags: SENT | FILES | OWN, thread: 0 }, &mails, &mine);
         assert_eq!((told.preview.as_str(), told.subject.as_str(), told.date, told.count.as_str(), told.draft), ("sent", "Subject 2", 200, "(3)", false));
         assert_eq!((told.files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), told.filed, told.names.as_str()), (vec!["offer.pdf"], 1, "Ana, Me"));
+        // A draft that is older than the last mail still says its own words in Drafts.
+        let mut mails = mails.to_vec();
+        mails.push(one(5, 0, ana, me, "wrote again", "late.pdf"));
+        let told = line(Row { mail: 4, count: 5, flags: DRAFT | FILES | OWN, thread: 0 }, &mails, &mine);
+        assert_eq!((told.preview.as_str(), told.date, told.draft, told.files[0].name.as_str(), told.filed), ("still writing", 400, true, "secret.pdf", 1));
     }
 
     #[test]
