@@ -94,6 +94,8 @@ pub struct Now {
 
 enum Order {
     Rest(bool),
+    /// Hands out what is being said right now.
+    Hurry,
     End,
 }
 
@@ -475,6 +477,19 @@ pub fn rest() {
     hover::renew();
 }
 
+/// The person asks about the call, so the words of right now are wanted before somebody has finished speaking.
+pub fn hurry() {
+    with(|now| if let Some(orders) = &now.orders { _ = orders.send(Order::Hurry) });
+}
+
+/// The call as it is at this moment, with whose turn it was as far as the page of the call has shown it.
+pub fn so_far() -> Option<Call> {
+    with(|now| {
+        let who = meet::locked(&now.who);
+        Call { long: now.seconds, turns: who.turns(), people: who.people(), ..now.call.clone() }
+    })
+}
+
 /// The call is over, or the person says so.
 pub fn end() {
     if !is_on() {
@@ -788,6 +803,7 @@ impl Summaries {
 }
 
 pub fn revoke_summaries() {
+    hover::ask::revoke();
     agents::sums(None);
     for (id, _) in SUMS.with_borrow_mut(Summaries::revoke) { done(id); }
 }
@@ -1075,6 +1091,10 @@ fn record(file: &Path, orders: &Receiver<Order>, words: Option<Sender<(Voice, Pi
         match orders.recv_timeout(TAKES) {
             Ok(Order::End) | Err(RecvTimeoutError::Disconnected) => break,
             Ok(Order::Rest(true)) => if let Some(at) = since.take() { before += at.elapsed() },
+            Ok(Order::Hurry) => for side in &mut sides {
+                let voice = side.voice;
+                side.cut.hurry(|piece| give(voice, piece));
+            },
             Ok(Order::Rest(false)) => since = since.or(Some(Instant::now())),
             Err(RecvTimeoutError::Timeout) => {}
         }

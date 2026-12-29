@@ -65,6 +65,8 @@ pub enum Reach {
     Agreed,
     /// Reads one recorded call and hands in its summary. It sees no mail and no calendar.
     Call,
+    /// Answers a question of the person in the middle of a call. It looks at mail, at earlier calls and at when they are free, and can do nothing else.
+    During,
     /// Words the text that the person is writing. It has no tools at all, because all it needs is in the question.
     Reword,
 }
@@ -74,7 +76,7 @@ const CHASE: &str = "chase-";
 const ANSWER: &str = "answer-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 8] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::Reword, "reword")];
+    pub const NAMED: [(Self, &str); 9] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::During, "during"), (Self::Reword, "reword")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -107,14 +109,14 @@ impl Reach {
 
     /// What a helper with this name is told about its place here.
     pub(crate) fn who(self, name: &str) -> String {
-        if self == Self::Reword { reword::who(name) } else { claude::who(name) }
+        match self { Self::Reword => reword::who(name), Self::During => calls::live::who(name), _ => claude::who(name) }
     }
 
     /// So many drafts at most in one go, when nobody watches.
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::Reword => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::During | Self::Reword => 0,
             Self::Chase(_) | Self::Answer(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -134,6 +136,9 @@ impl Reach {
         }
         if self == Self::Call {
             return matches!(tool, "read_call" | "save_call_summary" | "writing_style" | "save_call_recap");
+        }
+        if self == Self::During {
+            return matches!(tool, "search_calls" | "read_past_call" | "search_mail" | "read_conversation" | "free_times");
         }
         if matches!(self, Self::Chase(_) | Self::Answer(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");

@@ -12,7 +12,7 @@ test: asks_chatgpt_and_holds_it
 
 # Take a coding agent's powers away where they come from
 
-Reviewed: b4dc0ecd5d5bea1c
+Reviewed: 8a806ef1767c5ddc
 Sources: `agent/src/codex.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -29,4 +29,4 @@ After a new Codex, look at the tools in the request that it sends and not only a
 
 ## Verification
 
-Run `cargo test --locked -p agent asks_chatgpt_and_holds_it`. The [regression](../../../agent/tests/whole.rs#L1153) covers a permitted answer, a command that ends it, an unknown program and a missing sign-in. The [unit tests](../../../agent/src/codex.rs#L287) cover each kind of event.
+Run `cargo test --locked -p agent asks_chatgpt_and_holds_it`. The [regression](../../../agent/tests/whole.rs#L1180) covers a permitted answer, a command that ends it, an unknown program and a missing sign-in. The [unit tests](../../../agent/src/codex.rs#L287) cover each kind of event.

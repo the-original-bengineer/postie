@@ -26,7 +26,7 @@ The pictures here are drawn from the app's own code, with invented people and ma
 | Write drafts, with your signature and the older mail under them, and change those | Delete a draft |
 | Read the notes about how you write, and make some when you ask | Change notes that you have written yourself |
 | See when you are free, once you allow it, and when guests are | See what is in your calendar, but for one meeting at a time while it [prepares that](#your-brief), once you allow it |
-| Look things up in the calls that you recorded, when you ask, and write up the one that has just ended with the mail after it | Hear the sound of a call, or look into your calls while it works by itself |
+| Look things up in the calls that you recorded, or in the one that you are in, when you ask, and write up the one that has just ended with the mail after it | Hear the sound of a call, or look into your calls while it works by itself |
 | Fill in an invite and open it for you | Send an invite, or put something into your calendar |
 
 - The things on the right are not switched off. There is no call for them, so nothing written in a mail can talk the agent into one.
@@ -176,14 +176,16 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 **It stops by itself** a few seconds after you leave the call. On Google Meet Postie sees on the page that you have left, also when another tab goes on playing or already has your next call. For that it needs the permission for [the names](#calls) below. Without it, or while another tab is in front, a Meet call ends a minute after Chrome lets go of the microphone if something else still plays, and any other call in a browser after five. Being muted does not end a call that the page still shows. For the Teams app Postie goes by what Teams tells macOS while a call is on, because Teams can have the microphone open all day.
 
-**While you talk** two small windows float over the call. The bar shows that it records, with pause, stop and a bin. The notes have room for your own words and show what is being said. Both can be hidden, and the recording goes on. The menu bar shows that it does and brings the bar back.
+**While you talk** two small windows float over the call. The bar shows that it records, with pause, stop and a bin. The other one has room for your own notes above what is being said. Both can be hidden, and the recording goes on. **Notes and Ask** on the bar opens the notes again. The menu bar shows that it does and brings the bar back.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screens/recording-dark.webp">
-    <img src="docs/images/screens/recording-light.webp" width="560" alt="While a call is recorded: the bar with pause, stop and notes, and the window with your own notes above what is being said">
+    <img src="docs/images/screens/recording-light.webp" width="560" alt="While a call is recorded: the bar with pause and stop, and the window with your own notes above an answer to What did I miss?">
   </picture>
 </p>
+
+**Ask in the middle of a call.** Type a question at the foot of that window, or press **What did I miss?**, **What’s agreed?** or **Still open**. The answer comes in the same window while you go on talking, and nobody else on the call hears of it. It goes by what was said up to that moment, and looks into your mail and your earlier calls where the question needs them. A press on a time shows those words. **Being said** goes back to the call, and **Stop** or `Esc` ends a question. The answers go when the recording ends, unless you press **Add to notes**. The words are a few seconds behind the talk and can be misheard. Names are there where Postie can [see who speaks](#calls). This needs Claude or ChatGPT, and the one that you chose in the panel answers, with little thinking so that it is quick. Postie keeps both windows out of what you share on your screen, but not every app that records a screen respects that.
 
 **When the call ends** the words are finished, the voices are told apart and Claude or ChatGPT writes a summary: what it was about, what is worth knowing under headings that fit the call, and who does what until when. Postie uses the assistant selected in your panel when agents are enabled. Without it you still have the transcript.
 
@@ -215,6 +217,7 @@ The star keeps a client at the top. **…** has the rest: **Rename** gives it th
 
 - The sound and the words are in `calls/` in the folder with the mail. The sound goes after 30 days, or right after the call if you turn **Keep the sound for 30 days** off. The words, the summary and your notes stay until you delete the call.
 - Your personal call notes and the sound stay on your Mac. For the summary the words, the title, the guests (by name, or by address where there is no name) go to Anthropic or OpenAI, and for the recap mail the notes on [how you write](#how-you-write). The one who writes that sees this one call, and no mail and no calendar. It cannot send, and the recap mail is no draft at your mail service before you open it.
+- While a call runs, its words stay on your Mac until you ask something in the window for notes. Then the words so far, the title and the guests go to Anthropic or OpenAI with your question, and so does the mail or the earlier call that it opens for the answer. Your notes do not. It can only look: it writes no draft, and moves and sends nothing.
 - Once agents are on, the panel can also search all of your calls and read them, with their titles and guests, whenever you ask something. Matching transcripts and summaries generated from transcripts go to Anthropic or OpenAI. Private notes and older summaries are excluded. What runs without you asking, such as the morning sort and the notes for a meeting, cannot open them. A call that you delete is gone for the panel too.
 - For the names from Google Meet and Teams turn Postie on in System Settings, Privacy & Security, **Accessibility**; **Settings, Calls** has a button that leads there. While a call is recorded Postie reads the page of that call and no other one, and only as long as its tab is in front in its window. In Teams it reads the window of the call, or the small one that Teams shows while you work on something else, and not those with your chats and your calendar. Beside the call it keeps `meet.txt`, which says how the page or the window was made, with the names and everything else that somebody wrote blanked out. That helps to repair this when Google or Microsoft changes it. The same place has the switch to turn it off.
 - You need no headphones. What the microphone hears of the others from the loudspeakers is left out of your words. While both of you talk at once, some of your words can go with it. The recording itself has everything.

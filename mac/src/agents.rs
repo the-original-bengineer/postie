@@ -61,6 +61,7 @@ pub fn settle() {
     let on = settings::with(|settings| settings.agents);
     IS_OPEN.store(on, Ordering::Relaxed);
     if !on { return crate::recorder::revoke_summaries(); }
+    crate::hover::ask::lay();
     if HAS_DOOR.get() {
         return;
     }
