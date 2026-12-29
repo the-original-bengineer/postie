@@ -158,7 +158,6 @@ pub fn renew() {
             page.eager();
             page.on_escape(|| {});
             blur.addSubview(&page);
-            panel.setContentView(Some(&blur));
             meeting::round(&blur, HIGH / 2.0);
             STATE.with_borrow_mut(|state| state.bar = Some((panel.clone(), page.clone())));
             (panel, page, true)
@@ -371,7 +370,6 @@ fn open_notes() {
     page.addSubview(&around);
     let lower = Rc::new(ask::Lower::new(mtm, &page, below, high));
     blur.addSubview(&page);
-    panel.setContentView(Some(&blur));
     meeting::round(&blur, 18.0);
     let is_empty = Cell::new(call.notes.is_empty());
     STATE.with_borrow_mut(|state| state.notes = Some(Notes { panel: panel.clone(), text, page, is_empty, lower, id: call.id }));

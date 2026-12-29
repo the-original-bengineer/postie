@@ -64,6 +64,7 @@ struct Point {
 
 struct Card {
     panel: Retained<Panel>,
+    blur: Retained<NSVisualEffectView>,
     event: Event,
     one: Meeting,
     about: String,
@@ -361,8 +362,7 @@ pub fn show(event: &Event) {
     }
     [&*ground, &*page as &NSView, &dawn, &pill].into_iter().for_each(|view| blur.addSubview(view));
     pill.setHidden(true);
-    panel.setContentView(Some(&blur));
-    let card = Card { panel: panel.clone(), event: event.clone(), one: meeting_of(event), about: String::new(), points: vec![], page, head, sun, pill, note, folded: false, recorded: false };
+    let card = Card { panel: panel.clone(), blur, event: event.clone(), one: meeting_of(event), about: String::new(), points: vec![], page, head, sun, pill, note, folded: false, recorded: false };
     CARD.set(Some(card));
     look();
     fill();
@@ -407,6 +407,11 @@ pub fn window(mtm: MainThreadMarker, area: CGRect, title: &str, dark: bool) -> (
         layer.setBorderColor(Some(&rgba(0xffffff, if dark { 0.18 } else { 0.8 })));
     }
     round(&blur, PILL / 2.0);
+    blur.setAutoresizingMask(Fit::ViewWidthSizable | Fit::ViewHeightSizable);
+    // The blur lies in the content of the window and is not the content itself. If it were, AppKit would make the corners of the window out of its mask as well, and macOS 26.5 ends the program over that.
+    let under = NSView::initWithFrame(NSView::alloc(mtm), blur.frame());
+    under.addSubview(&blur);
+    panel.setContentView(Some(&under));
     (panel, blur)
 }
 
@@ -583,9 +588,7 @@ fn fill() {
         }
         card.page.setFrame(rect(0.0, 0.0, WIDE, (high - SKY).max(1.0)));
         card.pill.setFrame(rect(0.0, 0.0, wide, PILL));
-        if let Some(blur) = card.panel.contentView().and_then(|view| view.downcast::<NSVisualEffectView>().ok()) {
-            round(&blur, if folded { PILL / 2.0 } else { ROUND });
-        }
+        round(&card.blur, if folded { PILL / 2.0 } else { ROUND });
         card.panel.invalidateShadow();
         card.head.setNeedsDisplay(true);
         card.pill.setNeedsDisplay(true);

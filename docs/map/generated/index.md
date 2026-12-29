@@ -55,7 +55,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [docs/map/lessons/cut-series.md](../../../docs/map/lessons/cut-series.md) `eb90049d02ea`
 - [docs/map/lessons/draft-numbers.md](../../../docs/map/lessons/draft-numbers.md) `c8c62caf52af`
 - [docs/map/lessons/draft-ownership.md](../../../docs/map/lessons/draft-ownership.md) `532f90a60f22`
-- [docs/map/lessons/floating-ground.md](../../../docs/map/lessons/floating-ground.md) `c441bc19aafe`
+- [docs/map/lessons/floating-ground.md](../../../docs/map/lessons/floating-ground.md) `e975368b6e90`
 - [docs/map/lessons/forecast-hours.md](../../../docs/map/lessons/forecast-hours.md) `0dd29442757b`
 - [docs/map/lessons/held-schedule.md](../../../docs/map/lessons/held-schedule.md) `9434311d7a55`
 - [docs/map/lessons/hold-receipts.md](../../../docs/map/lessons/hold-receipts.md) `56d0170d3726`
@@ -322,7 +322,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/header.rs](../../../mac/src/header.rs) `c5f39c4207e1` · Do, Header, HeaderState, symbol()
 - [mac/src/holds.rs](../../../mac/src/holds.rs) `9b790c465e9b` · begin(), beside(), free_all(), held(), invite(), is_hold(), look()
 - [mac/src/hotkey.rs](../../../mac/src/hotkey.rs) `6864a94f51cb` · is_taken(), is_tell_taken(), settle(), tell_key()
-- [mac/src/hover.rs](../../../mac/src/hover.rs) `4b6a5eaadd13` · bars(), begin(), ground(), has_notes(), hide(), is_away(), is_bar(), is_notes(), note(), renew(), said(), shut(), tick(), turn_notes()
+- [mac/src/hover.rs](../../../mac/src/hover.rs) `ec543354ba3d` · bars(), begin(), ground(), has_notes(), hide(), is_away(), is_bar(), is_notes(), note(), renew(), said(), shut(), tick(), turn_notes()
 - [mac/src/hover/ask.rs](../../../mac/src/hover/ask.rs) `e9612a24fa90` · Links, Lower, Part, end(), is_working(), lay(), moment(), pretend(), revoke(), write()
 - [mac/src/icons.rs](../../../mac/src/icons.rs) `a2a26fff144d` · Icon, Icons, of_file(), outline()
 - [mac/src/import.rs](../../../mac/src/import.rs) `24323713da08` · ended(), look(), open()
@@ -340,7 +340,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/mates.rs](../../../mac/src/mates.rs) `2988873c0429` · Mates, State, arrived(), close(), dress(), faced(), open(), renew(), told()
 - [mac/src/measure.rs](../../../mac/src/measure.rs) `41b80b47602a` · lap(), listed(), log(), mark(), on(), painted(), part(), proof(), shoot(), shoot_all(), start()
 - [mac/src/meet.rs](../../../mac/src/meet.rs) `8f8f16b10e62` · Eyes, ask(), is_allowed(), locked(), look()
-- [mac/src/meeting.rs](../../../mac/src/meeting.rs) `f6f868b0bd10` · Panel, close(), prepared(), rest(), round(), show(), takes(), tick(), window()
+- [mac/src/meeting.rs](../../../mac/src/meeting.rs) `a70abbbca09d` · Panel, close(), prepared(), rest(), round(), show(), takes(), tick(), window()
 - [mac/src/missed.rs](../../../mac/src/missed.rs) `356a1667a0ca` · all(), of(), pretend(), put_off(), want(), words()
 - [mac/src/moment.rs](../../../mac/src/moment.rs) `350a56da75e8` · State, ask()
 - [mac/src/month.rs](../../../mac/src/month.rs) `e6a1ec07e60f` · Month, State
@@ -387,7 +387,7 @@ Fingerprints identify contents. Review the source before changing behaviour.
 - [mac/src/style.rs](../../../mac/src/style.rs) `f38d8c017a16` · is_known(), open(), renew()
 - [mac/src/subs.rs](../../../mac/src/subs.rs) `83174ef60009` · MarkState, State, Subs, Tab, above(), clean(), enlarge(), faced(), find(), is_shown(), moved(), picked(), renew(), ring(), settle(), shows(), told(), turn(), unread(), view(), want(), with_page()
 - [mac/src/switch.rs](../../../mac/src/switch.rs) `5d602fc5538e` · State, Switch, Words, WordsState, dress(), new(), renew(), turn()
-- [mac/src/tell.rs](../../../mac/src/tell.rs) `287495c9463b` · busy(), open(), shut(), turn()
+- [mac/src/tell.rs](../../../mac/src/tell.rs) `b8a88e680611` · busy(), open(), shut(), turn()
 - [mac/src/tile.rs](../../../mac/src/tile.rs) `8ecda11e96f1` · draw(), picture()
 - [mac/src/tiles.rs](../../../mac/src/tiles.rs) `fcc70d0fee06` · Ahead, Band, Painter, covers(), dots(), drop_all(), empty(), pictures(), plain(), put(), reach(), show(), still(), veil(), warm()
 - [mac/src/toast.rs](../../../mac/src/toast.rs) `e6c50fd8a343` · Back, Sign, Toast, hide(), pass(), press(), show(), speak(), turn(), undo(), until(), wait(), warn(), window()

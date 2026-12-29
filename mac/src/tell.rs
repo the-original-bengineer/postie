@@ -206,7 +206,6 @@ pub fn open() {
     let (panel, blur) = meeting::window(mtm, rect((screen.origin.x + (screen.size.width - WIDE) / 2.0).round(), top.round() - 100.0, WIDE, 100.0), NAME, themed(|t| t.dark));
     // It is there to be typed into.
     panel.setBecomesKeyOnlyIfNeeded(false);
-    panel.setContentView(Some(&blur));
     meeting::round(&blur, ROUND);
     let page = Page::new(mtm, WIDE);
     with(|state| state.open = Some(Open { panel: panel.clone(), blur, page, ring: Light::ring(mtm, ROUND - EDGE + 4.0), subject: None, text: None }));
@@ -358,7 +357,8 @@ fn show_words() {
     let Some(field) = field else { return };
     field.setStringValue(&NSString::from_str(&words));
     if let Some(editor) = field.currentEditor() {
-        editor.setSelectedRange(NSRange::new(words.encode_utf16().count(), 0));
+        // As much as the field really has: a place behind its end would end the program.
+        editor.setSelectedRange(NSRange::new(editor.string().length(), 0));
     }
 }
 
