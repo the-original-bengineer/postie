@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use agent::Helper;
+use agent::calls::letter::{Choice, File};
 use agent::calls::{self, Call, Line, Point, SOUND_KEPT, Share, Task, Voice};
 use agenda::day;
 use engine::firms::{self, Firm};
@@ -17,7 +18,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSPoint, NSRange, NSRectEdge, NSSize, NSString};
 
-use super::{ABOVE, STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, hide, is_playing, is_sent, keep_notes, later, listed, look_for_mail, mail, open_moment, part_of, pick, play, played, save_pdf, save_text, turn, typed, watch};
+use super::letters::{self, Goes};
+use super::{ABOVE, STATE, Tab, change, chosen, copy, cue, firm_of, follow_up, give, has_left, hide, is_playing, is_sent, keep_notes, keep_promise, later, listed, look_for_mail, mail, open_moment, part_of, pick, play, played, save_pdf, save_text, turn, typed, watch};
 use crate::brief::{dir, own_name};
 use crate::button::Pick;
 use crate::client::{self, face, named, text};
@@ -510,7 +512,7 @@ fn one(form: &Form, call: &Arc<Call>, x: f64, room: f64) -> f64 {
         Tab::Notes => own_notes(form, call, is_on, x, y, wide),
     };
     let (left, top, wide) = if is_beside { (x + room - RAIL, y, RAIL) } else { (x, end + 26.0, room.min(520.0)) };
-    let last = rail(form, call, is_on, left, top, wide);
+    let last = rail(form, call, left, top, wide);
     end.max(last)
 }
 
@@ -550,7 +552,7 @@ fn one_sided(form: &Form, x: f64, y: f64, room: f64) -> f64 {
 /// What a helper wrote about the call: the short of it on a card, and the rest under headings.
 fn written(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     let (page, own) = (form.page, &call.summary);
-    let mut y = summary(form, call, x, y, room);
+    let mut y = emails(form, call, x, summary(form, call, x, y, room), room);
     let open = STATE.with_borrow(|state| state.open);
     let (mut n, mut typed) = (0, false);
     for (title, points) in own.parts() {
@@ -628,6 +630,223 @@ fn summary(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
         capsule(form, rect(left, at + 14.0, capsule_wide("Open Settings", 18.0, None), 38.0), None, "Open Settings", true, || prefs::open(prefs::Tab::Calls, None));
     }
     y + high + 24.0
+}
+
+/// A mail that comes after a call: the recap, or one that keeps a promise.
+struct Outgoing {
+    /// The number of the promise, or nothing for the recap.
+    of: Option<usize>,
+    title: String,
+    about: String,
+    /// When it left.
+    sent: Option<u32>,
+    /// The person has it in a window or among the drafts.
+    is_begun: bool,
+    /// The promises whose files go along, each with its file.
+    files: Vec<(usize, Goes)>,
+}
+
+fn first_up(words: &str) -> String {
+    let mut all = words.chars();
+    all.next().map_or(String::new(), |first| first.to_uppercase().chain(all).collect())
+}
+
+/// All mails of the person that come after this call, the recap first.
+fn outgoing(call: &Call) -> Vec<Outgoing> {
+    let names = |to: &dyn Fn(&str) -> bool| {
+        let all: Vec<String> = call.receivers().iter().filter(|guest| to(&guest.1)).map(|guest| call.short(&called(guest))).collect();
+        if all.is_empty() { String::new() } else { format!(" to {}", day::list(&all.iter().map(String::as_str).collect::<Vec<_>>(), 3)) }
+    };
+    let promised = |n: usize| {
+        let task = &call.summary.tasks[n];
+        let (words, by) = (task.words.trim().trim_end_matches('.'), task.by.trim());
+        // The name of a day keeps its capital letter inside the line, and "Tomorrow" does not.
+        let is_name = when::DAYS.iter().any(|day| by.starts_with(&day[..3])) || by.starts_with(|c: char| !c.is_alphabetic());
+        let by = if is_name || by.is_empty() { by.to_string() } else { by[..by.chars().next().map_or(0, char::len_utf8)].to_lowercase() + &by[by.chars().next().map_or(0, char::len_utf8)..] };
+        if by.is_empty() { format!("You promised: {words}") } else { format!("You promised: {words}, {by}") }
+    };
+    let mut all = vec![];
+    if call.summary.shareable() {
+        let to = names(&|_| true);
+        let (sent, files) = (is_sent(call).then_some(call.recap.sent), letters::with_recap(call));
+        let about = files.iter().filter(|_| sent.is_none()).map(|(n, _)| promised(*n)).collect::<Vec<_>>().join(". ");
+        all.push(Outgoing { of: None, title: format!("Recap{to}"), about, sent, is_begun: !call.recap.marker.is_empty(), files });
+    }
+    for n in call.letters().1 {
+        let Some(letter) = &call.summary.tasks[n].letter else { continue };
+        let title = format!("{}{}", if letter.thing.is_empty() { "Email".into() } else { first_up(&letter.thing) }, names(&|to| letter.to.iter().any(|one| one == to)));
+        all.push(Outgoing { of: Some(n), title, about: promised(n), sent: has_left(&letter.marker, letter.sent).then_some(letter.sent), is_begun: !letter.marker.is_empty(), files: vec![(n, letters::file(call, n))] });
+    }
+    all
+}
+
+/// The mails that come after a call. Each can be read, with the file that goes along and why it is that one, and it leaves only from its window. Gives where the next part begins.
+fn emails(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
+    let is_written = !call.recap.text.is_empty() || !call.wants_recap() || recorder::sums(call.id).is_none();
+    let all = outgoing(call);
+    if is_on(call.id) || all.is_empty() {
+        return y;
+    }
+    form.page.part("emails");
+    line(form, |l| &l.strong, Ink::Dark, "Emails from this call", rect(x + 10.0, y, room - 20.0, 22.0));
+    let y = y + 30.0;
+    if !is_written {
+        star(form, x + 10.0, y + 3.0, 20.0, Play::Reads);
+        line(form, |l| &l.plain, Ink::Soft, "Writing the emails", rect(x + 40.0, y, room - 50.0, 26.0));
+        return y + 26.0 + 24.0;
+    }
+    let highs: Vec<f64> = all.iter().map(|one| email(None, call, one, x, y, room)).collect();
+    let high: f64 = highs.iter().sum();
+    form.paint(rect(x, y, room, high), |pen, t, area| pen.round(area, 16.0, &card(t)));
+    let mut at = y;
+    for (n, (one, high)) in all.iter().zip(highs).enumerate() {
+        form.page.part(&format!("email {:?}", one.of));
+        if n > 0 {
+            form.paint(rect(x + 20.0, at, room - 40.0, 1.0), |pen, t, area| pen.fill(area, &rgba(t.text_hex, if t.contrast { 0.4 } else { 0.1 })));
+        }
+        email(Some(form), call, one, x, at, room);
+        at += high;
+    }
+    let looks_for = all.iter().any(|one| one.sent.is_none() && one.files.iter().any(|(_, file)| *file != Goes::Nothing));
+    let hint = if looks_for { "Nothing is sent before you send it. Files are found on this Mac, by their names." } else { "Nothing is sent before you send it." };
+    form.page.part("emails end");
+    at + 8.0 + paragraph(form, |l| &l.small, Ink::Grey, hint, x + 10.0, at + 8.0, 18.0, room - 20.0) + 22.0
+}
+
+/// One of them. Gives how high it is, and without a form it only does that.
+fn email(form: Option<&Form>, call: &Call, one: &Outgoing, x: f64, y: f64, room: f64) -> f64 {
+    let (id, of, left) = (call.id, one.of, x + 20.0);
+    let mut at = y + 14.0;
+    if let Some(sent) = one.sent {
+        let words = format!("Sent {}", moment(sent, " at "));
+        if let Some(form) = form {
+            form.paint(rect(left, at + 2.0, 16.0, 16.0), |pen, t, area| pen.icon(&t.icons.check, area.origin.x, area.origin.y, 16.0, &t.accent));
+            line(form, |l| &l.half, Ink::Dark, &one.title, rect(left + 26.0, at, room - 66.0, 20.0));
+            line(form, |l| &l.small, Ink::Grey, &words, rect(left + 26.0, at + 20.0, room - 66.0, 18.0));
+        }
+        return 14.0 + 38.0 + 14.0;
+    }
+    // While a file is still to be chosen, that is the thing to do here.
+    let is_ready = one.is_begun || !one.files.iter().any(|(_, file)| file.is_open());
+    let name = if one.is_begun { "Open the draft" } else { "Read and send" };
+    let button = if is_ready { capsule_wide(name, 16.0, None) } else { 0.0 };
+    let is_wide = room - 40.0 - button > 220.0;
+    let wide = if is_ready && is_wide { room - 40.0 - button - 14.0 } else { room - 40.0 };
+    if let Some(form) = form {
+        line(form, |l| &l.name, Ink::Dark, &one.title, rect(left, at, wide, 20.0));
+    }
+    at += 20.0;
+    if !one.about.is_empty() {
+        at += match form {
+            Some(form) => paragraph(form, |l| &l.plain, Ink::Grey, &one.about, left, at + 2.0, 19.0, wide),
+            None => looks(|l| Pen::lines(&l.plain, &one.about, wide)).max(1) as f64 * 19.0,
+        } + 2.0;
+    }
+    if is_ready {
+        let area = if is_wide { rect(x + room - 20.0 - button, y + 12.0, button, 34.0) } else { rect(left, at + 10.0, button, 34.0) };
+        if let Some(form) = form {
+            capsule(form, area, None, name, true, move || match of { Some(n) => keep_promise(id, n), None => follow_up(id, false) });
+        }
+        at = if is_wide { at.max(y + 46.0) } else { at + 44.0 };
+    }
+    if !one.is_begun {
+        for (n, goes) in &one.files {
+            at = enclosed(form, call, *n, goes, left, at, room - 40.0);
+        }
+    }
+    at + 14.0 - y
+}
+
+/// The file of such a mail with why it is that one, or what there is to choose from. Gives where it ends.
+fn enclosed(form: Option<&Form>, call: &Call, n: usize, goes: &Goes, x: f64, y: f64, wide: f64) -> f64 {
+    let id = call.id;
+    let thing = call.summary.tasks[n].letter.as_ref().map(|letter| letter.thing.clone()).unwrap_or_default();
+    let mut at = y + 10.0;
+    match goes {
+        // Whoever wanted none can still change that.
+        Goes::Nothing if thing.is_empty() => return y,
+        Goes::Nothing => {
+            let words = format!("No file goes along for \u{201c}{thing}\u{201d}.");
+            if let Some(form) = form {
+                line(form, |l| &l.plain, Ink::Soft, &words, rect(x, at, wide, 20.0));
+                link(form, x - 8.0, at + 20.0, "Look for the file", move || letters::say(id, n, Choice::Open));
+            }
+            return at + 48.0;
+        }
+        Goes::Looks => {
+            if let Some(form) = form {
+                star(form, x, at + 3.0, 20.0, Play::Reads);
+                line(form, |l| &l.plain, Ink::Soft, &format!("Looking for \u{201c}{thing}\u{201d}"), rect(x + 30.0, at, wide - 30.0, 26.0));
+            }
+            return at + 26.0;
+        }
+        Goes::With(file, why) => at = paper(form, file, why, None, x, at, wide),
+        Goes::Which(all) => {
+            let words = if all.len() == 1 { "One file may be the one. Does it go along?".into() } else { format!("{} files fit. Which one goes along?", ["Two", "Three", "Four"].get(all.len() - 2).copied().unwrap_or("Several")) };
+            if let Some(form) = form {
+                line(form, |l| &l.bold, Ink::Open, &words, rect(x, at, wide, 20.0));
+            }
+            at += 28.0;
+            for (file, why) in all {
+                at = paper(form, file, why, Some((id, n)), x, at, wide) + 6.0;
+            }
+            at -= 6.0;
+        }
+        Goes::Missing => {
+            let words = format!("No file for \u{201c}{thing}\u{201d} was found in your mail or on this Mac.");
+            at += match form {
+                Some(form) => paragraph(form, |l| &l.bold, Ink::Open, &words, x, at, 19.0, wide),
+                None => looks(|l| Pen::lines(&l.bold, &words, wide)).max(1) as f64 * 19.0,
+            };
+        }
+    }
+    if let Some(form) = form {
+        let is_chosen = matches!(goes, Goes::With(..));
+        let from = x - 8.0;
+        let end = link(form, from, at + 4.0, if is_chosen || matches!(goes, Goes::Which(_)) { "Another file\u{2026}" } else { "Choose a file\u{2026}" }, move || another(id, n, is_chosen, NSPoint::new(from, at + 34.0)));
+        link(form, end, at + 4.0, "Without a file", move || letters::say(id, n, Choice::Without));
+    }
+    at + 32.0
+}
+
+/// A file with its name and why it is here. A click shows what is in it. Where it is one of several, a button says that it is the one. Gives where it ends.
+fn paper(form: Option<&Form>, file: &File, why: &str, asks: Option<(u32, usize)>, x: f64, y: f64, wide: f64) -> f64 {
+    const HIGH: f64 = 52.0;
+    let Some(form) = form else { return y + HIGH };
+    let area = rect(x, y, wide, HIGH);
+    let used = if asks.is_some() { capsule_wide("Use this", 14.0, None) + 10.0 } else { 0.0 };
+    form.paint(area, |pen, t, area| {
+        // As light as the grounds of buttons, the small grey words on it could not be read in the dark.
+        let ground = if t.dark { rgba(0xffffff, 0.07) } else { lit(t) };
+        pen.round(area, 12.0, &ground);
+        pen.icon(&t.icons.doc, area.origin.x + 14.0, area.origin.y + 16.0, 20.0, &t.accent);
+    });
+    let own = file.clone();
+    form.known(&format!("Open {}. {why}", file.name), area);
+    form.press(rect(x, y, wide - used, HIGH), 12.0, move || later({ let own = own.clone(); move || letters::open(&own) }));
+    line(form, |l| &l.bold, Ink::Dark, &file.name, rect(x + 46.0, y + 7.0, wide - 60.0 - used, 20.0));
+    line(form, |l| &l.small, Ink::Grey, why, rect(x + 46.0, y + 27.0, wide - 60.0 - used, 18.0));
+    if let Some((id, n)) = asks {
+        let own = file.clone();
+        capsule(form, rect(x + wide - used, y + 11.0, used - 10.0, 30.0), None, "Use this", false, move || letters::say(id, n, Choice::This(own.clone())));
+    }
+    y + HIGH
+}
+
+/// The other files that fit, and the way to all files on this Mac.
+fn another(id: u32, n: usize, is_chosen: bool, at: NSPoint) {
+    let (Some(mtm), Some(call)) = (MainThreadMarker::new(), super::one_of(id)) else { return };
+    let others = if is_chosen { letters::others(&call, n) } else { vec![] };
+    if others.is_empty() {
+        return letters::choose(id, n);
+    }
+    let menu = Menu::new(mtm);
+    for file in others {
+        menu.add(&file.name.clone(), "doc", move || letters::say(id, n, Choice::This(file.clone())));
+    }
+    menu.line();
+    menu.add("Choose on This Mac\u{2026}", "folder", move || letters::choose(id, n));
+    pop(&menu, at);
 }
 
 /// One point of a summary: what the person typed about it is dark, and what the helper added from the call is grey. A press opens the words behind it.
@@ -881,34 +1100,12 @@ pub fn write_in(view: &NSTextView, words: &str, size: f64, air: f64, color: &NSC
 }
 
 /// What hangs beside the text: who has promised what, what the call belongs to, and the mail that comes after it.
-fn rail(form: &Form, call: &Arc<Call>, is_on: bool, x: f64, y: f64, room: f64) -> f64 {
+fn rail(form: &Form, call: &Arc<Call>, x: f64, y: f64, room: f64) -> f64 {
     let mut y = y;
     if !call.summary.tasks.is_empty() {
         y = promises(form, call, &call.summary.tasks, x, y, room) + 24.0;
     }
-    y = linked(form, call, x, y, room) + 24.0;
-    if !is_on && call.summary.shareable() {
-        y += mail_after(form, call, x, y, room);
-    }
-    y
-}
-
-/// The way to the mail that comes after a call, or when it left. Gives how high it is.
-fn mail_after(form: &Form, call: &Call, x: f64, y: f64, room: f64) -> f64 {
-    form.page.part("recap");
-    let id = call.id;
-    if call.recap.text.is_empty() && call.wants_recap() && recorder::sums(id).is_some() {
-        star(form, x, y + 3.0, 20.0, Play::Reads);
-        line(form, |l| &l.plain, Ink::Soft, "Writing the recap email", rect(x + 30.0, y, room - 30.0, 26.0));
-        return 26.0;
-    }
-    if is_sent(call) {
-        form.paint(rect(x, y + 5.0, 16.0, 16.0), |pen, t, area| pen.icon(&t.icons.check, area.origin.x, area.origin.y, 16.0, &t.accent));
-        line(form, |l| &l.plain, Ink::Soft, &format!("You sent the recap {}", moment(call.recap.sent, " at ")), rect(x + 26.0, y, room - 26.0, 26.0));
-        return 26.0;
-    }
-    capsule(form, rect(x, y, room, 38.0), None, "Read the recap email", true, move || follow_up(id, false));
-    38.0
+    linked(form, call, x, y, room) + 24.0
 }
 
 fn heading(form: &Form, x: f64, y: f64, room: f64, words: &str) -> f64 {
@@ -1270,6 +1467,8 @@ pub enum Do {
     /// Opens the mail that comes after the call, to change it.
     Read,
     Send,
+    /// Goes to the page of the call, where the person says which file goes along.
+    Choose,
     Dismiss,
 }
 
@@ -1290,6 +1489,10 @@ struct Recap {
     text: String,
     /// It can leave from here. Without an address it cannot, so it opens in its window.
     can_leave: bool,
+    /// The names of the files that go along. Their content is not to be seen here, so it does not leave from here either.
+    files: Vec<String>,
+    /// What was promised with it, where the person has to say first which file that is.
+    asks: Option<String>,
 }
 
 /// Around what stands on such a card, the height of its lines and of an empty one, and what lies between its parts and between two cards.
@@ -1301,6 +1504,7 @@ const SPACE: f64 = 12.0;
 const LINES: usize = 40;
 const SEND: &str = "Send recap";
 const READ: &str = "Read and send";
+const CHOOSE: &str = "Choose the file";
 const HINT: &str = "Click the text to change it";
 
 impl Card {
@@ -1372,8 +1576,9 @@ impl Card {
         let recap = |f: fn(&Recap) -> String| self.recap.as_ref().map_or(String::new(), f);
         match what {
             Do::Open => format!("Open the call {}. {}. {}", self.title, self.about, self.short),
-            Do::Read => recap(|one| format!("Change the recap{}. {}", one.to, one.text)),
-            Do::Send => recap(|one| format!("{}{}", if one.can_leave { SEND } else { READ }, one.to)),
+            Do::Read => recap(|one| format!("Change the recap{}. {}{}", one.to, one.text, one.files.iter().map(|name| format!(" Attached: {name}.")).collect::<String>())),
+            Do::Send => recap(|one| format!("{SEND}{}", one.to)),
+            Do::Choose => CHOOSE.into(),
             Do::Dismiss => "Put the recap away".into(),
         }
     }
@@ -1388,7 +1593,11 @@ impl Recap {
     fn new(call: &Call) -> Self {
         let to: Vec<String> = call.receivers().iter().map(|guest| call.short(&called(guest))).collect();
         let names: Vec<&str> = to.iter().map(String::as_str).collect();
-        Self { to: if names.is_empty() { String::new() } else { format!(" to {}", day::list(&names, 3)) }, text: call.recap.text.clone(), can_leave: !names.is_empty() }
+        let with = letters::with_recap(call);
+        let asks = with.iter().find(|(_, file)| file.is_open()).and_then(|(n, _)| call.summary.tasks[*n].letter.as_ref()).map(|letter| letter.thing.clone());
+        let files: Vec<(usize, String)> = with.into_iter().filter_map(|(n, file)| Some((n, file.chosen()?.name))).collect();
+        let text = call.recap_with(&files.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+        Self { to: if names.is_empty() { String::new() } else { format!(" to {}", day::list(&names, 3)) }, text, can_leave: !names.is_empty(), files: files.into_iter().map(|(_, name)| name).collect(), asks }
     }
 
     fn room(wide: f64) -> f64 {
@@ -1417,12 +1626,18 @@ impl Recap {
     }
 
     fn high(&self, wide: f64) -> f64 {
-        2.0 * PAD.1 + 20.0 + SPACE + self.text_high(wide) + SPACE + 36.0
+        2.0 * PAD.1 + 20.0 + SPACE + self.text_high(wide) + self.files_high() + SPACE + 36.0
+    }
+
+    /// Of the files, and of the line that says which one is still to be chosen.
+    fn files_high(&self) -> f64 {
+        let lines = self.files.len() + usize::from(self.asks.is_some());
+        if lines == 0 { 0.0 } else { SPACE + 26.0 * lines as f64 }
     }
 
     /// Whether it can leave from here, and what the button says.
     fn way(&self, wide: f64) -> (Do, &'static str) {
-        if self.can_leave && !self.lines(wide).1 { (Do::Send, SEND) } else { (Do::Read, READ) }
+        if self.asks.is_some() { (Do::Choose, CHOOSE) } else if self.can_leave && self.files.is_empty() && !self.lines(wide).1 { (Do::Send, SEND) } else { (Do::Read, READ) }
     }
 
     fn spots(&self, area: CGRect) -> [(CGRect, Do); 3] {
@@ -1441,7 +1656,7 @@ impl Recap {
         if t.dark { pen.round(area, 18.0, &card(t)) } else { pen.shadowed(10.0, 30.0, &rgba(0x1e325a, 0.09), || pen.round(area, 18.0, &t.white)) }
         pen.border(area, 18.0, &ink(t, Ink::Own(0xdfe3ea, 0x3a3c40)));
         spark::draw(pen, (x, y), 20.0, Play::Reads, 0.0);
-        let [(cross, _), _, (send, what)] = self.spots(area);
+        let [(cross, _), _, (send, _)] = self.spots(area);
         pen.icon(&t.icons.close, cross.origin.x + 7.0, cross.origin.y + 7.0, 14.0, &soft);
         looks(|l| {
             let head = "Your recap is ready";
@@ -1453,11 +1668,22 @@ impl Recap {
                 pen.paragraph(&l.said, &dark, line, x, y, STEP, room, count);
                 y += if count == 0 { EMPTY } else { STEP * count as f64 };
             }
+            y += SPACE;
+            for name in &self.files {
+                pen.icon(&t.icons.clip, x, y + 5.0, 14.0, &t.accent);
+                pen.text(&l.half, &dark, name, x + 22.0, y, 24.0, room - 22.0);
+                y += 26.0;
+            }
+            if let Some(thing) = &self.asks {
+                pen.icon(&t.icons.clip, x, y + 5.0, 14.0, &soft);
+                pen.text(&l.plain, &soft, &format!("Which file is \u{201c}{thing}\u{201d}?"), x + 22.0, y, 24.0, room - 22.0);
+            }
             pen.round(send, 18.0, &t.accent);
-            let words = if what == Do::Send { SEND } else { READ };
+            let words = self.way(wide).1;
             pen.text(&l.bold, &t.on_accent, words, send.origin.x + 18.0, send.origin.y, 36.0, send.size.width);
             let left = send.origin.x + send.size.width + 10.0;
-            pen.text(&l.small, &soft, HINT, left, send.origin.y, 36.0, area.origin.x + wide - PAD.0 - left);
+            // Without its file the text only leads to where that is chosen.
+            pen.text(&l.small, &soft, if self.asks.is_some() { "" } else { HINT }, left, send.origin.y, 36.0, area.origin.x + wide - PAD.0 - left);
         });
     }
 }
@@ -1487,9 +1713,12 @@ mod tests {
 
     #[test]
     fn a_mail_leaves_from_its_card_only_when_all_of_it_can_be_read_there() {
-        let one = |text: &str, can_leave: bool| Recap { to: String::new(), text: text.into(), can_leave };
+        let one = |text: &str, can_leave: bool| Recap { to: String::new(), text: text.into(), can_leave, files: vec![], asks: None };
         assert_eq!(one("Hi Laura,\n\nYes.", true).way(600.0).0, Do::Send);
         assert_eq!((one("Hi Laura,", false).way(600.0).0, one(&"a\n".repeat(LINES), true).way(600.0).0, one(&"a\n".repeat(LINES + 1), true).way(600.0).0), (Do::Read, Do::Send, Do::Read));
+        // Which file hangs on it, and what is in that, is seen in its window.
+        let with = |files: &[&str], asks: Option<&str>| Recap { files: files.iter().map(ToString::to_string).collect(), asks: asks.map(Into::into), ..one("Hi Laura,", true) }.way(600.0).0;
+        assert_eq!((with(&["Quote.pdf"], None), with(&["Quote.pdf"], Some("plan")), with(&[], Some("plan"))), (Do::Read, Do::Choose, Do::Choose));
         // Nothing that can be pressed lies on something else, or a press could send what the person wants to change.
         let mail = one("Hi Laura,\n\nYes.", true);
         let area = rect(10.0, 20.0, 600.0, mail.high(600.0));

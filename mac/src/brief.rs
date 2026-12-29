@@ -1860,6 +1860,12 @@ impl Board {
             let own = one.clone();
             lines.button(|f| &f.date, words, x + wide - long, y + 11.0, 32.0, 15.0, false, move || put_off(&own));
             y += high + 38.0;
+            // The mail that keeps it is written already.
+            if let promises::Place::Call(call) = one.place && let Some(way) = calls::way_to_keep(call, one.n) {
+                let n = one.n;
+                lines.link(way, x + 36.0, y - 8.0, move || DispatchQueue::main().exec_async(move || { close(); calls::keep_promise(call, n); }));
+                y += 22.0;
+            }
             lines.rule(x, y - 2.0, wide);
         }
         let more = all.len().saturating_sub(PROMISED);

@@ -10,7 +10,7 @@ produces: [../objects/mail.md, ../objects/window.md]
 
 # From Gmail sync to a conversation row
 
-Reviewed: e68d6acecbad72ab
+Reviewed: c4f6e0eb947ac28b
 Sources: `engine/src/sync.rs`, `engine/src/store.rs`, `engine/src/index.rs`, `mac/src/mails.rs`, `mac/src/list.rs`
 
 ## Input → Movement → Output

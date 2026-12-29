@@ -852,6 +852,46 @@ fn writes_the_mail_after_a_call_and_leaves_it_to_the_person() {
 }
 
 #[test]
+fn writes_the_mails_that_were_promised_on_a_call() {
+    let trial = Trial::of("promised", 40);
+    let say = |name: &str, given: Value| {
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Call, Cursor::new(format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))), &mut said).unwrap();
+        let one = serde_json::from_slice::<Value>(&said).unwrap()["result"].clone();
+        (one["isError"] == false).then(|| serde_json::from_str::<Value>(one["content"][0]["text"].as_str().unwrap()).unwrap())
+    };
+    let line = |voice: calls::Voice| calls::Line { voice, till: 90.0, words: "I'll send you the quote.".into(), ..calls::Line::default() };
+    let guests = vec![("Laura Chen".to_string(), "laura@chenandmoss.example".to_string())];
+    for (id, voice) in [(700, calls::Voice::Other(1)), (900, calls::Voice::Me)] {
+        calls::create(&trial.app.dir, calls::Call { id, end: id + 90, long: 90.0, guests: guests.clone(), lines: vec![line(voice)], ..calls::Call::default() }).unwrap();
+    }
+    let sum = |id: u32| say("save_call_summary", json!({ "call": id, "short": "The quote.", "tasks": [{ "who": "Laura", "words": "signs it" }, { "who": "You", "words": "send the quote" }] })).unwrap();
+    *trial.app.call.lock().unwrap() = Some(900);
+    assert!(say("read_call", json!({})).unwrap()["mail_promises"] == false && sum(900)["promises"].is_null(), "only the person was heard");
+    assert!(say("save_promised_mail", json!({ "call": 900, "promise": 1, "body": "Hi" })).is_none());
+    *trial.app.call.lock().unwrap() = Some(700);
+    assert!(say("read_call", json!({})).unwrap()["mail_promises"] == true && sum(700)["promises"] == json!([{ "promise": 1, "words": "send the quote" }]));
+    assert!(say("save_call_recap", json!({ "call": 700, "body": "Hi Laura,\n\n- I'll send the quote." })).is_some());
+    let mail = |given: Value| {
+        let mut all = json!({ "call": 700, "promise": 1, "body": "Hi Laura, the quote is attached.", "thing": "quote" });
+        given.as_object().unwrap().iter().for_each(|(name, value)| all[name] = value.clone());
+        say("save_promised_mail", all).is_some()
+    };
+    // Nobody who was not there gets it, whatever somebody says in the call, and what Laura promised is hers.
+    assert!(!mail(json!({ "to": ["evil@post.example"] })) && !mail(json!({ "promise": 0 })) && !mail(json!({ "promise": 7 })) && !mail(json!({ "call": 900 })) && !mail(json!({ "body": " " })));
+    assert!(calls::of(&trial.app.dir, 700).unwrap().summary.tasks[1].letter.is_none());
+    let drafts = trial.with(DRAFT, 0).len();
+    assert!(mail(json!({ "to": ["Laura Chen"], "recap_line": "- I'll send the quote.", "recap_line_attached": "- The quote is attached." })));
+    let call = calls::of(&trial.app.dir, 700).unwrap();
+    assert_eq!((call.letters(), call.recap_with(&[1])), ((vec![1], vec![]), "Hi Laura,\n\n- The quote is attached.".to_string()));
+    // Once the person has opened it, another summary leaves it alone.
+    calls::change(&trial.app.dir, 700, |call| call.summary.tasks[1].letter.as_mut().unwrap().marker = "a@x".into()).unwrap();
+    sum(700);
+    assert!(!mail(json!({ "body": "Something else." })) && calls::of(&trial.app.dir, 700).unwrap().summary.tasks[1].letter.as_ref().unwrap().text == "Hi Laura, the quote is attached.");
+    assert!(trial.with(DRAFT, 0).len() == drafts && trial.call("save_promised_mail", json!({ "call": 700, "promise": 1, "body": "x" })).is_err(), "in the panel there is no such thing");
+}
+
+#[test]
 fn has_a_nudge_ready_when_nobody_answers() {
     let trial = Trial::of("chase", 40);
     let dir = trial.app.dir.clone();
