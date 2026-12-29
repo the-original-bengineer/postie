@@ -1,4 +1,5 @@
-//! What stands at the foot of the sidebar until the person has dealt with it: mail that did not leave, and a new version of Mailwoot.
+//! What stands at the foot of the sidebar until the person has dealt with it: mail that did not leave, a new version of Mailwoot, and
+//! that Google answers for them because they are out of the office.
 use std::cell::RefCell;
 
 use engine::outbox::Unsent;
@@ -16,20 +17,23 @@ const EDGE: f64 = 10.0;
 const GAP: f64 = 8.0;
 
 /// The buttons from the lowest one up, each with what holds it over the edge.
-type Held = [Option<(Retained<Button>, Retained<NSLayoutConstraint>)>; 2];
+type Held = [Option<(Retained<Button>, Retained<NSLayoutConstraint>)>; 3];
 const UPDATE: usize = 0;
 const UNSENT: usize = 1;
+const AWAY: usize = 2;
 
 pub struct Foot {
     /// The places, which give the buttons their room.
     places: Retained<NSScrollView>,
     held: RefCell<Held>,
     unsent: RefCell<Vec<Unsent>>,
+    /// The account that is out of the office.
+    absent: RefCell<String>,
 }
 
 impl Foot {
     pub fn new(places: Retained<NSScrollView>) -> Self {
-        Self { places, held: RefCell::default(), unsent: RefCell::default() }
+        Self { places, held: RefCell::default(), unsent: RefCell::default(), absent: RefCell::default() }
     }
 
     /// A new version is ready.
@@ -38,6 +42,27 @@ impl Foot {
             let button = Button::new(self.places.mtm(), rect(0.0, 0.0, 100.0, HIGH), None, update::RESTART, hint, Style::Full, false, update::restart);
             self.put(UPDATE, Some(button));
         }
+    }
+
+    /// Google answers for this account now, or with no words for nobody any more.
+    pub fn away(&self, words: Option<String>, address: String) {
+        self.absent.replace(address);
+        let there = self.held.borrow()[AWAY].as_ref().map(|(button, _)| button.clone());
+        match (words, there) {
+            (Some(words), Some(button)) => button.says(&words),
+            (Some(words), None) => {
+                let button = Button::new(self.places.mtm(), rect(0.0, 0.0, 100.0, HIGH), Some((|icons| &icons.away, 15.0)), &words, "Google answers for you. Press to change it or to turn it off.", Style::Framed, false, || crate::with_window(|w| w.foot.show_away()));
+                self.put(AWAY, Some(button));
+            }
+            (None, Some(_)) => self.put(AWAY, None),
+            (None, None) => {}
+        }
+    }
+
+    fn show_away(&self) {
+        let (mut account, address) = (None, self.absent.borrow());
+        crate::with_mails(|mails| account = mails.accounts.borrow().iter().find(|own| own.address == *address).map(|own| own.id));
+        crate::prefs::open(crate::prefs::Tab::Away, account);
     }
 
     /// These mails should have left by now.

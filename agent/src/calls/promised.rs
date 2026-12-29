@@ -16,10 +16,10 @@ const SMALL: [&str; 69] = [
     "or", "in", "at", "over", "from", "about", "also", "then", "just", "gladly", "new", "latest", "updated", "again", "soon", "once", "as", "up", "out", "before", "after", "until", "end", "next", "today", "tomorrow", "tonight", "morning",
     "afternoon", "evening", "week", "weekend", "day", "be", "is",
 ];
-const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+pub(super) const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 /// What somebody does with a thing that can go along with a mail. All of these are the same promise.
 const HANDS: [&str; 18] = ["send", "share", "forward", "email", "mail", "give", "get", "upload", "deliver", "submit", "return", "post", "circulate", "pass", "resend", "sending", "sends", "shares"];
-const HAND: &str = "send";
+pub(super) const HAND: &str = "send";
 
 /// What `promises` needs of a call. The words of an hour are not read for it.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -120,11 +120,12 @@ impl Task {
 }
 
 impl Summary {
-    /// Keeps what the person has ticked off and put off in an older summary of the same call.
+    /// Keeps what the person has ticked off and put off in an older summary of the same call, and the mails for what they promised.
     pub fn keep_ticks(&mut self, old: &Self) {
         for task in &mut self.tasks {
             if let Some(old) = old.tasks.iter().find(|old| old.is_mine == task.is_mine && (task.is_mine || old.who == task.who) && is_same(&old.words, &task.words)) {
                 (task.is_done, task.kept, task.waits) = (old.is_done, old.kept, old.waits);
+                task.letter.clone_from(&old.letter);
             }
         }
     }

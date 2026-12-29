@@ -42,9 +42,14 @@ impl Call {
 
     /// Whether everybody who gets the mail was on this older one, by its lines From and To. Only then may the new one be an answer to it, because the older one stands under an answer.
     pub fn may_answer(&self, from: &str, to: &str) -> bool {
-        let (all, on) = (self.receivers(), [addresses(from), addresses(to)].concat());
-        !all.is_empty() && all.iter().all(|guest| on.iter().any(|one| one.1.eq_ignore_ascii_case(&guest.1)))
+        were_all_on(&self.receivers().into_iter().map(|guest| guest.1).collect::<Vec<_>>(), from, to)
     }
+}
+
+/// Whether each of these addresses was on a mail with these lines From and To.
+pub fn were_all_on(all: &[String], from: &str, to: &str) -> bool {
+    let on = [addresses(from), addresses(to)].concat();
+    !all.is_empty() && all.iter().all(|guest| on.iter().any(|one| one.1.eq_ignore_ascii_case(guest)))
 }
 
 /// Reads what an agent hands in as that mail. In words for the agent what is wrong with it.

@@ -808,13 +808,40 @@ fn answers_about_calls_only_when_the_person_asks() {
     *trial.app.before.lock().unwrap() = Before { call: Some(paper), place: "Calls".into(), ..Before::default() };
     assert_eq!(trial.call("what_is_open", json!({})).unwrap()["open_call"], json!({ "call": paper, "title": "The cover", "when": day }));
     // Whoever works by itself hears of no call, but for the one who writes up the call that has just ended.
-    for reach in Reach::NAMED.map(|one| one.0).into_iter().chain([Reach::Chase(mail)]) {
+    for reach in Reach::NAMED.map(|one| one.0).into_iter().filter(|reach| *reach != Reach::During).chain([Reach::Chase(mail)]) {
         let asked: String = [("search_calls", json!({})), ("read_past_call", json!({ "call": paper }))].map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).concat();
         let mut said = vec![];
         talk::run(&trial.app.dir, reach, Cursor::new(asked), &mut said).unwrap();
         let said = String::from_utf8(said).unwrap();
         assert!(said.lines().count() == 2 && !said.contains("cover") && !said.contains("copies"), "{reach:?}: {said}");
     }
+}
+
+#[test]
+fn looks_and_does_nothing_else_in_the_middle_of_a_call() {
+    let trial = Trial::of("during", 40);
+    let mail = trial.with(INBOX, SPAM | TRASH | DRAFT)[0];
+    let (paper, now) = (when::now() - 7 * 86_400, when::now() - 600);
+    let line = calls::Line { from: 4.0, till: 9.0, words: "We take 150 copies.".into(), ..calls::Line::default() };
+    for (id, end) in [(paper, paper + 900), (now, 0)] {
+        calls::create(&trial.app.dir, calls::Call { id, end, long: 60.0, lines: vec![line.clone()], ..calls::Call::default() }).unwrap();
+    }
+    *trial.app.call.lock().unwrap() = Some(paper);
+    let flags = trial.flags(&json!(mail));
+    let all = [
+        ("search_calls", json!({ "query": "copies" })), ("read_past_call", json!({ "call": paper })), ("search_mail", json!({ "query": "a" })), ("read_conversation", json!({ "mail": mail })), ("free_times", json!({})),
+        ("write_draft", json!({ "reply_to": mail, "body": "x" })), ("change_draft", json!({ "mail": mail, "body": "x" })), ("organise", json!({ "mails": [mail], "action": "archive" })), ("undo", json!({})), ("propose_invite", json!({ "title": "x", "start": "2036-12-28T14:00" })),
+        ("save_call_summary", json!({ "call": paper, "short": "x" })), ("sort_needs", json!({ "conversations": [{ "mail": mail, "group": "reply", "why": "x" }] })), ("writing_style", json!({ "samples": true })), ("what_is_open", json!({})),
+    ];
+    let asked: String = all.iter().map(|(name, given)| format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))).collect();
+    let mut said = vec![];
+    talk::run(&trial.app.dir, Reach::During, Cursor::new(asked), &mut said).unwrap();
+    let said: Vec<Value> = String::from_utf8(said).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["result"].clone()).collect();
+    assert_eq!(said.iter().map(|one| one["isError"] == false).collect::<Vec<_>>(), (0..all.len()).map(|n| n < 5).collect::<Vec<_>>(), "{said:?}");
+    // The call that goes on stands in the question, so it is not found a second time.
+    let found: Value = serde_json::from_str(said[0]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(found["of"] == 1 && found["calls"][0]["call"] == paper);
+    assert!(trial.flags(&json!(mail)) == flags && calls::of(&trial.app.dir, paper).unwrap().summary.is_empty());
 }
 
 #[test]
@@ -849,6 +876,46 @@ fn writes_the_mail_after_a_call_and_leaves_it_to_the_person() {
     calls::change(&trial.app.dir, 700, |call| call.recap.marker = "a@x".into()).unwrap();
     assert!(!mail(700, "Something else.") && say("save_call_summary", json!({ "call": 700, "short": "They take 300." })).is_some() && recap(700).text == "Hi Laura, 200.");
     assert!(trial.with(DRAFT, 0).len() == drafts && recap(900).text.is_empty());
+}
+
+#[test]
+fn writes_the_mails_that_were_promised_on_a_call() {
+    let trial = Trial::of("promised", 40);
+    let say = |name: &str, given: Value| {
+        let mut said = vec![];
+        talk::run(&trial.app.dir, Reach::Call, Cursor::new(format!("{}\n", json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": given } }))), &mut said).unwrap();
+        let one = serde_json::from_slice::<Value>(&said).unwrap()["result"].clone();
+        (one["isError"] == false).then(|| serde_json::from_str::<Value>(one["content"][0]["text"].as_str().unwrap()).unwrap())
+    };
+    let line = |voice: calls::Voice| calls::Line { voice, till: 90.0, words: "I'll send you the quote.".into(), ..calls::Line::default() };
+    let guests = vec![("Laura Chen".to_string(), "laura@chenandmoss.example".to_string())];
+    for (id, voice) in [(700, calls::Voice::Other(1)), (900, calls::Voice::Me)] {
+        calls::create(&trial.app.dir, calls::Call { id, end: id + 90, long: 90.0, guests: guests.clone(), lines: vec![line(voice)], ..calls::Call::default() }).unwrap();
+    }
+    let sum = |id: u32| say("save_call_summary", json!({ "call": id, "short": "The quote.", "tasks": [{ "who": "Laura", "words": "signs it" }, { "who": "You", "words": "send the quote" }] })).unwrap();
+    *trial.app.call.lock().unwrap() = Some(900);
+    assert!(say("read_call", json!({})).unwrap()["mail_promises"] == false && sum(900)["promises"].is_null(), "only the person was heard");
+    assert!(say("save_promised_mail", json!({ "call": 900, "promise": 1, "body": "Hi" })).is_none());
+    *trial.app.call.lock().unwrap() = Some(700);
+    assert!(say("read_call", json!({})).unwrap()["mail_promises"] == true && sum(700)["promises"] == json!([{ "promise": 1, "words": "send the quote" }]));
+    assert!(say("save_call_recap", json!({ "call": 700, "body": "Hi Laura,\n\n- I'll send the quote." })).is_some());
+    let mail = |given: Value| {
+        let mut all = json!({ "call": 700, "promise": 1, "body": "Hi Laura, the quote is attached.", "thing": "quote" });
+        given.as_object().unwrap().iter().for_each(|(name, value)| all[name] = value.clone());
+        say("save_promised_mail", all).is_some()
+    };
+    // Nobody who was not there gets it, whatever somebody says in the call, and what Laura promised is hers.
+    assert!(!mail(json!({ "to": ["evil@post.example"] })) && !mail(json!({ "promise": 0 })) && !mail(json!({ "promise": 7 })) && !mail(json!({ "call": 900 })) && !mail(json!({ "body": " " })));
+    assert!(calls::of(&trial.app.dir, 700).unwrap().summary.tasks[1].letter.is_none());
+    let drafts = trial.with(DRAFT, 0).len();
+    assert!(mail(json!({ "to": ["Laura Chen"], "recap_line": "- I'll send the quote.", "recap_line_attached": "- The quote is attached." })));
+    let call = calls::of(&trial.app.dir, 700).unwrap();
+    assert_eq!((call.letters(), call.recap_with(&[1])), ((vec![1], vec![]), "Hi Laura,\n\n- The quote is attached.".to_string()));
+    // Once the person has opened it, another summary leaves it alone.
+    calls::change(&trial.app.dir, 700, |call| call.summary.tasks[1].letter.as_mut().unwrap().marker = "a@x".into()).unwrap();
+    sum(700);
+    assert!(!mail(json!({ "body": "Something else." })) && calls::of(&trial.app.dir, 700).unwrap().summary.tasks[1].letter.as_ref().unwrap().text == "Hi Laura, the quote is attached.");
+    assert!(trial.with(DRAFT, 0).len() == drafts && trial.call("save_promised_mail", json!({ "call": 700, "promise": 1, "body": "x" })).is_err(), "in the panel there is no such thing");
 }
 
 #[test]

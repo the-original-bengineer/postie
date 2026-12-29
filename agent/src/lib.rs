@@ -66,6 +66,8 @@ pub enum Reach {
     Agreed,
     /// Reads one recorded call and hands in its summary. It sees no mail and no calendar.
     Call,
+    /// Answers a question of the person in the middle of a call. It looks at mail, at earlier calls and at when they are free, and can do nothing else.
+    During,
     /// Words the text that the person is writing. It has no tools at all, because all it needs is in the question.
     Reword,
     /// Writes a new mail from one sentence that the person says in any app. It has no tools either.
@@ -77,7 +79,7 @@ const CHASE: &str = "chase-";
 const ANSWER: &str = "answer-";
 
 impl Reach {
-    pub const NAMED: [(Self, &str); 9] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::Reword, "reword"), (Self::Tell, "tell")];
+    pub const NAMED: [(Self, &str); 10] = [(Self::Sort, "sort"), (Self::Nudge, "nudge"), (Self::Reply, "reply"), (Self::Write, "write"), (Self::Brief, "brief"), (Self::Agreed, "agreed"), (Self::Call, "call"), (Self::During, "during"), (Self::Reword, "reword"), (Self::Tell, "tell")];
 
     pub fn read(name: &str) -> Option<Self> {
         if let Some(mail) = name.strip_prefix(CHASE) {
@@ -110,7 +112,7 @@ impl Reach {
 
     /// What a helper with this name is told about its place here.
     pub(crate) fn who(self, name: &str) -> String {
-        match self { Self::Reword => reword::who(name), Self::Tell => tell::who(name), _ => claude::who(name) }
+        match self { Self::Reword => reword::who(name), Self::During => calls::live::who(name), Self::Tell => tell::who(name), _ => claude::who(name) }
     }
 
     /// All that it needs is in the question, so it starts without a server and without a tool.
@@ -122,7 +124,7 @@ impl Reach {
     pub fn drafts(self) -> u32 {
         match self {
             Self::All => u32::MAX,
-            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::Reword | Self::Tell => 0,
+            Self::Sort | Self::Brief | Self::Agreed | Self::Call | Self::During | Self::Reword | Self::Tell => 0,
             Self::Chase(_) | Self::Answer(_) => 1,
             Self::Nudge => morning::NUDGES,
             Self::Reply => morning::REPLIES,
@@ -141,13 +143,16 @@ impl Reach {
             return matches!(tool, "read_client" | "search_mail" | "read_conversation" | "note_agreed" | "note_stand");
         }
         if self == Self::Call {
-            return matches!(tool, "read_call" | "save_call_summary" | "writing_style" | "save_call_recap");
+            return matches!(tool, "read_call" | "save_call_summary" | "writing_style" | "save_call_recap" | "save_promised_mail");
+        }
+        if self == Self::During {
+            return matches!(tool, "search_calls" | "read_past_call" | "search_mail" | "read_conversation" | "free_times");
         }
         if matches!(self, Self::Chase(_) | Self::Answer(_)) {
             return matches!(tool, "read_conversation" | "writing_style" | "write_draft");
         }
         match tool {
-            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "note_stand" | "read_call" | "save_call_summary" | "save_call_recap" => false,
+            "read_meeting" | "save_meeting_brief" | "read_client" | "note_agreed" | "note_stand" | "read_call" | "save_call_summary" | "save_call_recap" | "save_promised_mail" => false,
             "list_accounts" | "list_conversations" | "search_mail" | "read_conversation" | "awaiting_reply" | "sort_needs" | "sent_lately" | "note_promises" => true,
             "writing_style" | "write_draft" => self != Self::Sort,
             _ => self == Self::All,

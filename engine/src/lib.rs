@@ -3,6 +3,7 @@
 //! for what they sent. `worker` runs that for all accounts at once, and `google` signs in.
 pub mod apart;
 pub mod ask;
+pub mod away;
 pub mod bits;
 pub mod bring;
 pub mod changes;

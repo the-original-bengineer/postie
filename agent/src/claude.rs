@@ -177,7 +177,7 @@ pub fn doing(tool: &str) -> &'static str {
         "note_stand" => "Writing where things stand\u{2026}",
         "search_calls" => "Looking through your calls\u{2026}",
         "read_past_call" => "Reading the call\u{2026}",
-        "read_call" | "save_call_summary" | "save_call_recap" => "Writing up your call\u{2026}",
+        "read_call" | "save_call_summary" | "save_call_recap" | "save_promised_mail" => "Writing up your call\u{2026}",
         "undo" => "Undoing\u{2026}",
         "writing_style" | "save_writing_style" => "Looking at how you write\u{2026}",
         "free_times" => "Looking at your calendar\u{2026}",

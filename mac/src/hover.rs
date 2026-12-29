@@ -1,8 +1,9 @@
-//! What floats over a call that is recorded: a bar with the time and what can be done, and a panel for the person's own notes with what is being said under them. Both can be put away, and the
+//! What floats over a call that is recorded: a bar with the time and what can be done, and a panel for the person's own notes with what is being said under them and a line to ask about it, which `ask` has. Both can be put away, and the
 //! menu bar brings them back. Whoever sees the shared screen does not see them, and neither takes the keyboard from the call until somebody types in it.
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
+use std::rc::Rc;
 use std::time::Instant;
 
 use agent::calls::{self, Voice};
@@ -23,6 +24,8 @@ use crate::recorder::{self, Stage};
 use crate::spark::Play;
 use crate::{settings, tray};
 
+pub mod ask;
+
 const HIGH: f64 = 52.0;
 const EDGE: f64 = 18.0;
 /// Between two things on the bar, and how high its buttons are.
@@ -34,9 +37,10 @@ const BAR: f64 = 3.0;
 const WIDE: f64 = 370.0;
 const TALL: f64 = 660.0;
 const LEFT: f64 = 22.0;
-/// Where the notes of the person begin, and how high the part with the words of the call is under them.
+/// Where the notes of the person begin, and how high the part with the words of the call and the line to ask is under them. On a low screen the notes keep some room.
 const NOTES: f64 = 60.0;
-const SAID: f64 = 236.0;
+const SAID: f64 = 372.0;
+const LEAST: f64 = 130.0;
 /// So many paragraphs of the call are in the panel. All of them are on its page.
 const LATELY: usize = 40;
 const HINT: &str = "Jot anything. Claude fills in the rest after the call.";
@@ -48,11 +52,10 @@ const NOBODY: (u32, u32) = (0x855000, 0xffd09a);
 struct Notes {
     panel: Retained<Panel>,
     text: Retained<NSTextView>,
-    scroll: Retained<NSScrollView>,
     /// What lies under the notes, with the hint that is there until something is written.
     page: Retained<Page>,
     is_empty: Cell<bool>,
-    said: Retained<Page>,
+    lower: ask::Part,
     /// The call that these notes are for.
     id: u32,
 }
@@ -74,9 +77,15 @@ fn soon(act: impl Fn() + Copy + Send + 'static) -> impl Fn() {
     move || DispatchQueue::main().exec_async(act)
 }
 
+/// The panel with the notes, if it is open.
+fn notes<R>(f: impl FnOnce(&Notes) -> R) -> Option<R> {
+    STATE.with_borrow(|state| state.notes.as_ref().map(f))
+}
+
 /// A call begins, so both come.
 pub fn begin() {
     shut();
+    ask::end();
     STATE.with_borrow_mut(|state| state.is_away = false);
     renew();
     if recorder::is_on() && settings::with(|settings| settings.call_notes) {
@@ -89,7 +98,7 @@ pub fn shut() {
     note();
     let (bar, notes) = STATE.with_borrow_mut(|state| (state.bar.take(), state.notes.take()));
     bar.as_ref().inspect(|(panel, page)| { page.halt(); panel.orderOut(None); });
-    notes.as_ref().inspect(|notes| { notes.said.halt(); notes.panel.orderOut(None); });
+    notes.as_ref().inspect(|notes| { notes.lower.halt(); notes.panel.orderOut(None); });
     // One of their buttons may still be on its way out.
     if let Some(mtm) = MainThreadMarker::new() {
         let old = dispatch2::MainThreadBound::new((bar, notes), mtm);
@@ -123,8 +132,11 @@ pub fn turn_notes() {
 /// Lays the bar out anew, because something else can be done now.
 pub fn renew() {
     tray::renew();
-    if !recorder::is_on() {
+    if recorder::is_on() {
+        ask::lay();
+    } else {
         close_notes();
+        ask::end();
     }
     let is_there = recorder::with(|_| ()).is_some() || recorder::asks().is_some();
     if !is_there || is_away() && recorder::asks().is_none() {
@@ -214,7 +226,7 @@ fn fill(page: &Page) -> f64 {
             x = press(x + wide + GAP, if rests { "Resume" } else { "Pause" }, false, recorder::rest);
             x = press(x, "Stop", false, recorder::end);
             if !has_notes() {
-                x = press(x, "Notes", false, turn_notes);
+                x = press(x, "Notes and Ask", false, turn_notes);
             }
             x = told(&form, x, &trouble);
             x = icon(&form, x, "Don\u{2019}t keep this call", |i| &i.trash, recorder::drop_it);
@@ -340,14 +352,13 @@ fn open_notes() {
     let under = match crate::calls::client_of(&call) { Some(client) => format!("{client}, {since}"), None => since[..1].to_uppercase() + &since[1..] };
     line(&form, |l| &l.plain, Ink::Grey, &under, rect(LEFT, 38.0, WIDE - LEFT - button - 26.0, 19.0));
     chip(&form, rect(WIDE - 14.0 - button, 14.0, button, 30.0), 15.0, "Hide", turn_notes);
-    let below = high - SAID;
+    let below = high - SAID.min(high - NOTES - LEAST);
     form.paint(rect(LEFT, NOTES + 10.0, WIDE - 2.0 * LEFT, 27.0), |pen, t, area| {
         if STATE.with_borrow(|state| state.notes.as_ref().is_none_or(|notes| notes.is_empty.get())) {
             crate::calls::page::looks(|l| pen.paragraph(&l.write, &ink(t, Ink::Own(0x757a83, 0x7c808a)), HINT, area.origin.x, area.origin.y, 27.0, area.size.width, 2));
         }
     });
-    form.paint(rect(0.0, below, WIDE, SAID), |pen, t, area| pen.fill(area, &card(t)));
-    line(&form, |l| &l.tag, Ink::Soft, "What\u{2019}s being said", rect(LEFT, below + 14.0, 200.0, 16.0));
+    form.paint(rect(0.0, below, WIDE, high - below), |pen, t, area| pen.fill(area, &card(t)));
     page.end(high);
 
     // The page counts from the top, so what lies on it does as well. A text view keeps five points free at both sides.
@@ -358,18 +369,14 @@ fn open_notes() {
     text.setAccessibilityLabel(Some(&NSString::from_str("Your notes")));
     around.setDocumentView(Some(&text));
     page.addSubview(&around);
-    let scroll = scroller(mtm, rect(0.0, below + 40.0, WIDE, SAID - 40.0 - 14.0));
-    let said = Page::new(mtm, WIDE);
-    said.bare();
-    said.eager();
-    said.on_escape(turn_notes);
-    scroll.setDocumentView(Some(&said));
-    page.addSubview(&scroll);
+    let lower = Rc::new(ask::Lower::new(mtm, &page, below, high));
     blur.addSubview(&page);
     panel.setContentView(Some(&blur));
     meeting::round(&blur, 18.0);
     let is_empty = Cell::new(call.notes.is_empty());
-    STATE.with_borrow_mut(|state| state.notes = Some(Notes { panel: panel.clone(), text, scroll, page, is_empty, said, id: call.id }));
+    STATE.with_borrow_mut(|state| state.notes = Some(Notes { panel: panel.clone(), text, page, is_empty, lower, id: call.id }));
+    ask::lay();
+    ask::write(true);
     self::said();
     panel.invalidateShadow();
     panel.orderFrontRegardless();
@@ -387,7 +394,7 @@ fn scroller(mtm: MainThreadMarker, area: CGRect) -> Retained<NSScrollView> {
 fn close_notes() {
     note();
     let Some(old) = STATE.with_borrow_mut(|state| state.notes.take()) else { return };
-    old.said.halt();
+    old.lower.halt();
     old.panel.orderOut(None);
     let old = dispatch2::MainThreadBound::new(old, MainThreadMarker::new().expect("windows are only on the main thread"));
     DispatchQueue::main().exec_async(move || drop(old));
@@ -401,17 +408,32 @@ pub fn note() {
     }
 }
 
-/// Somebody said something. The newest words stay in sight, unless the person has scrolled up to read.
+/// The words begin at the top, where a moment is that the person wants to see, or end at the foot with the newest ones.
+fn to_head() {
+    notes(|notes| notes.lower.said.clone()).inspect(|page| page.scrollPoint(NSPoint::new(0.0, 0.0)));
+}
+
+fn to_foot() {
+    if let Some(lower) = notes(|notes| notes.lower.clone()) {
+        lower.said.scrollPoint(NSPoint::new(0.0, (lower.said.frame().size.height - lower.scroll.contentSize().height).max(0.0)));
+    }
+}
+
+/// Somebody said something. The newest words stay in sight, unless the person has scrolled up to read or has gone to a moment.
 pub fn said() {
-    let Some((scroll, page)) = STATE.with_borrow(|state| state.notes.as_ref().map(|notes| (notes.scroll.clone(), notes.said.clone()))) else { return };
-    let Some((all, loading, reads)) = recorder::with(|now| {
+    let Some((scroll, page)) = notes(|notes| (notes.lower.scroll.clone(), notes.lower.said.clone())) else { return };
+    let moment = ask::moment();
+    let Some((all, loading, reads, marked)) = recorder::with(|now| {
         let mut all = now.call.spoken();
-        all.drain(..all.len().saturating_sub(LATELY));
+        let at = moment.and_then(|moment| all.iter().rposition(|line| line.from <= moment + 0.5));
+        // From a moment on everything is there, with what came right before it.
+        let from = at.map_or(all.len().saturating_sub(LATELY), |at| at.saturating_sub(1));
+        all.drain(..from);
         let color = |voice: Voice| match voice { Voice::Me => MINE, Voice::Other(n) if n > 0 && !now.call.names.contains_key(&n) => NOBODY, Voice::Other(n) => THEIRS[usize::from(n.saturating_sub(1)) % THEIRS.len()] };
-        (all.into_iter().map(|line| (color(line.voice), now.call.by(line.voice), line.words)).collect::<Vec<_>>(), now.loading, now.reads())
+        (all.into_iter().map(|line| (color(line.voice), now.call.by(line.voice), line.words)).collect::<Vec<_>>(), now.loading, now.reads(), at.map(|at| at - from))
     }) else { return };
     let seen = scroll.contentView().bounds();
-    let is_low = seen.origin.y + seen.size.height > page.frame().size.height - 40.0;
+    let is_low = moment.is_none() && seen.origin.y + seen.size.height > page.frame().size.height - 40.0;
     page.clear();
     page.setFrameSize(NSSize::new(WIDE, 10.0));
     let (form, mut y, wide) = (Form::new(&page), 0.0, WIDE - 2.0 * LEFT);
@@ -427,6 +449,10 @@ pub fn said() {
     y = y.max(seen.size.height - high);
     let count = parts.len();
     for (n, parts) in parts.into_iter().enumerate() {
+        if marked == Some(n) {
+            let high = height(&parts, 19.0, wide);
+            form.paint(rect(LEFT - 8.0, y - 4.0, wide + 16.0, high + 8.0), |pen, t, area| pen.round(area, 8.0, &t.mark));
+        }
         y += mixed(&form, parts, LEFT, y, 19.0, wide) + if n + 1 < count { 10.0 } else { 0.0 };
     }
     page.end(y);

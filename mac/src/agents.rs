@@ -63,6 +63,7 @@ pub fn settle() {
     // Without a helper nobody could write what the person tells there.
     crate::hotkey::settle();
     if !on { return crate::recorder::revoke_summaries(); }
+    crate::hover::ask::lay();
     if HAS_DOOR.get() {
         return;
     }

@@ -12,7 +12,7 @@ test: silence_after_the_last_app_is_still_a_tick
 
 # Keep the recording clock running during silence
 
-Reviewed: 8b5332014e991cf3
+Reviewed: 9aa645e018673b5b
 Sources: `agent/src/calls/watch.rs`, `mac/src/recorder.rs`, `mac/src/quiet.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ Skipping repeated empty samples freezes the countdown after the last calling app
 
 ## Correction
 
-[The Mac poller](../../../mac/src/recorder.rs#L198) passes every sample to Watch. A manually started recording with no detected app still waits for the person to stop it.
+[The Mac poller](../../../mac/src/recorder.rs#L200) passes every sample to Watch. A manually started recording with no detected app still waits for the person to stop it.
 
 ## Verification
 

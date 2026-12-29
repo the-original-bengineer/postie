@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::brief::{self, Brief, Fact};
 use crate::calls::Call;
 use crate::calls::asked;
+use crate::calls::letter;
 use crate::calls::recap::{self, Recap};
 use crate::free::{self, Wish};
 use crate::needs::{self, Group, Needs, Note, Wants};
@@ -163,6 +164,7 @@ impl Desk {
             "read_call" => self.call_said(given),
             "save_call_summary" => self.call_summary(given),
             "save_call_recap" => self.call_recap(given),
+            "save_promised_mail" => self.promised_mail(given),
             "read_meeting" => self.meeting(),
             "save_meeting_brief" => self.brief(given),
             "writing_style" => self.style(given),
@@ -608,7 +610,7 @@ impl Desk {
         }
         let call = calls::of(&self.dir, id).ok_or("That call is not here any more.")?;
         let mut summary = calls::read_summary(&Value::Object(given_.clone()), &call, when::now())?;
-        calls::change(&self.dir, id, |call| {
+        let call = calls::change(&self.dir, id, |call| {
             summary.keep_ticks(&call.summary);
             call.summary = summary;
             // The mail of an older summary could say something else than this one.
@@ -618,7 +620,32 @@ impl Desk {
         }).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
         self.note("save_call_summary");
         self.app.summed();
-        Ok(json!({ "done": "Saved. The person sees it with the call." }))
+        let mut answer = json!({ "done": "Saved. The person sees it with the call." });
+        if call.wants_letters() {
+            answer["promises"] = call.summary.tasks.iter().enumerate().filter(|(_, task)| task.is_mine && !task.is_done).map(|(n, task)| json!({ "promise": n, "words": task.words })).collect();
+        }
+        Ok(answer)
+    }
+
+    /// Keeps the mail for one promise of that call beside it. It names a file only by what it is: which one goes along is found on this Mac, and the agent never hears of it.
+    fn promised_mail(&self, given_: &Map<String, Value>) -> Done<Value> {
+        let id = self.app.call().ok_or(SLOW)??;
+        if given(given_, "call", number)? != Some(id) {
+            return Err("That is not the call that read_call gives now. Call it again.".into());
+        }
+        let call = calls::of(&self.dir, id).filter(calls::Call::wants_letters).ok_or("There is no mail to write for this call.")?;
+        let words = |name: &str| given_.get(name).and_then(Value::as_str).unwrap_or_default();
+        let to: Vec<String> = given_.get("to").and_then(Value::as_array).into_iter().flatten().filter_map(|one| Some(one.as_str()?.to_string())).collect();
+        let letter = letter::Letter::read(&call, text(given_, "body")?, &to, words("thing"), (words("recap_line"), words("recap_line_attached")))?;
+        let n = given(given_, "promise", number)?.ok_or("Say which \"promise\" it is.")? as usize;
+        let mut is_kept = false;
+        calls::change(&self.dir, id, |call| is_kept = call.write_letter(n, letter)).map_err(|trouble| format!("It could not be saved: {trouble}"))?;
+        if !is_kept {
+            return Err("That is no promise of the person, or they have its mail open already. Leave it.".into());
+        }
+        self.note("save_promised_mail");
+        self.app.summed();
+        Ok(json!({ "done": "Saved. The person checks it, chooses the file and sends it." }))
     }
 
     /// Keeps the mail that comes after that call beside it. It does not leave, and no mail service gets it.

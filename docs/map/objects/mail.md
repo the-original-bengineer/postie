@@ -21,7 +21,7 @@ A conversation can contain several messages. Changing a flag on one message can 
 
 ## Shape
 
-[Store](../../../engine/src/store.rs#L91) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L33-L84) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L298) builds rows from selected messages. Sent leaves drafts out. Rows in Sent, among drafts and in a search that names one of the two [speak for the newest message found there](../../../engine/src/index.rs#L335) and carry the flag `OWN`. A command on such a row still goes to the [newest message](../../../mac/src/mails.rs#L563) of the conversation. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
+[Store](../../../engine/src/store.rs#L91) owns the SQLite connection. [Mail and Row](../../../engine/src/index.rs#L33-L84) distinguish message identity from display identity. [Index::rows](../../../engine/src/index.rs#L298) builds rows from selected messages. Sent leaves drafts out. Rows in Sent, among drafts and in a search that names one of the two [speak for the newest message found there](../../../engine/src/index.rs#L335) and carry the flag `OWN`. A command on such a row still goes to the [newest message](../../../mac/src/mails.rs#L567) of the conversation. Outgoing drafts use a persistent [Message-ID](../../../engine/src/outbox.rs#L1-L8).
 
 ## Connected to
 
