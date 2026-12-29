@@ -2278,6 +2278,10 @@ impl Sheet {
 
     /// Puts a picture into the text where the cursor is.
     fn picture(&self, name: &str, bytes: Vec<u8>) {
+        // Where the text cannot take it now, it would go along without being seen.
+        if !self.text.isEditable() {
+            return self.tell("The picture cannot be added now", if self.is_wording() { "Take the new words or keep yours in the panel under the star. Then add the picture." } else { "This message is still being fetched. Try again in a moment." });
+        }
         let id = format!("{}@mailwoot", random());
         let count = self.files.borrow().len();
         self.add(File { name: name.into(), kind: compose::kind_of(name).into(), id: id.clone(), bytes }, true);
