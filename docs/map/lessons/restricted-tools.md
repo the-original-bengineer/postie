@@ -12,7 +12,7 @@ test: gets_less_when_nobody_watches
 
 # Check unattended permissions on every call
 
-Reviewed: 502890de57b5afb1
+Reviewed: 63c892b3a015e54d
 Sources: `agent/src/lib.rs`, `agent/src/talk.rs`, `agent/tests/whole.rs`
 
 ## Mistake
@@ -21,7 +21,7 @@ Filtering the advertised tools alone would leave direct calls unchecked. Even an
 
 ## Correction
 
-Keep [Reach::has](../../../agent/src/lib.rs#L125-L149) aligned with [Line::may](../../../agent/src/talk.rs#L84-L108). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting. Call can read one recorded call and the notes on how the person writes. Strangers speak in a call and get the mail after it, so samples of other mails are refused there. Reword has no tool at all, because its question already holds all that it needs, and [its program](../../../agent/src/claude.rs) starts without a server for them.
+Keep [Reach::has](../../../agent/src/lib.rs#L133-L157) aligned with [Line::may](../../../agent/src/talk.rs#L84-L108). Name a tool that belongs to one reach there. The last arm gives everything unnamed to All, so a new tool with private data would reach the panel and every external caller. Sort can classify, read what was sent lately and note promises. Nudge can also write a bounded number of replies with only the original target and body. Brief can read one meeting and mail, and note down what it found about that meeting. Call can read one recorded call and the notes on how the person writes. Strangers speak in a call and get the mail after it, so samples of other mails are refused there. Reword has no tool at all, because its question already holds all that it needs, and [its program](../../../agent/src/claude.rs) starts without a server for them. The same holds for Tell, and `Reach::is_alone` names both.
 
 ## Verification
 

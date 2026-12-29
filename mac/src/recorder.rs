@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -1060,6 +1060,76 @@ impl Side {
         self.count += new.len();
         new
     }
+}
+
+/// What the person is told while they speak a sentence for `dictate`.
+pub enum Heard {
+    /// How loud it is, and whether anything was said so far.
+    Level(f32, bool),
+    /// The part that reads speech gets ready, so far as a part of one.
+    Loading(f64),
+    Words(String),
+    /// The microphone is off again, and whether anything was said. The last words are still on their way.
+    Closed(bool),
+    /// There are no more words. Whether all of them could be read.
+    Over(bool),
+    /// It cannot listen, and why.
+    Deaf(String),
+}
+
+/// What `dictate` is to do: go on, take what was said so far, or forget it.
+pub const LISTENS: u8 = 0;
+pub const ENOUGH: u8 = 1;
+pub const FORGETS: u8 = 2;
+
+/// The person has said what they wanted after so much quiet, and will say nothing after so much more of it. Nobody speaks one sentence for longer than the last of these.
+const SAID: Duration = Duration::from_millis(1_300);
+const SILENT: Duration = Duration::from_secs(8);
+const LONGEST: Duration = Duration::from_secs(90);
+
+/// Listens to the microphone alone until the person stops talking, and reads what they say. It runs on a thread of its own and keeps no sound. The program that reads speech starts at once, because it needs a moment as well.
+pub fn dictate(order: &AtomicU8, tell: impl Fn(Heard) + Clone + Send + 'static) {
+    let told = tell.clone();
+    let words = listen(move |one| told(match one {
+        Told::Loading(share) => Heard::Loading(share),
+        Told::Ready => Heard::Loading(1.0),
+        Told::Line(line) => Heard::Words(line.words),
+        Told::Over(why) => Heard::Over(why.is_none()),
+    }));
+    let Ok(words) = words else { return tell(Heard::Deaf("Speech cannot be read in this build. Type it instead.".into())) };
+    let (mut side, begun) = (Side::new(Voice::Me), Instant::now());
+    // Since when there is sound, and when the last piece of speech ended.
+    let (mut since, mut last): (Option<Instant>, Option<Instant>) = (None, None);
+    loop {
+        std::thread::sleep(TAKES);
+        let order = order.load(Ordering::Relaxed);
+        if order == FORGETS {
+            return;
+        }
+        if let Some(why) = side.wake().filter(|why| !why.is_empty()) {
+            return tell(Heard::Deaf(why));
+        }
+        if side.source.is_some() && since.is_none() {
+            since = Some(Instant::now());
+        }
+        let new = side.take(since.map_or(0, |since| (since.elapsed().as_secs_f64() * RATE as f64) as usize));
+        side.cut.take(&new, |piece| {
+            last = Some(Instant::now());
+            _ = words.send((Voice::Me, piece));
+        });
+        let speaks = side.cut.is_open();
+        tell(Heard::Level(hear::level(&new), speaks || last.is_some()));
+        let is_done = !speaks && last.map_or_else(|| since.unwrap_or(begun).elapsed() > SILENT, |last| last.elapsed() > SAID);
+        if order == ENOUGH || is_done || begun.elapsed() > LONGEST {
+            break;
+        }
+    }
+    side.source = None;
+    side.cut.end(|piece| {
+        last = Some(Instant::now());
+        _ = words.send((Voice::Me, piece));
+    });
+    tell(Heard::Closed(last.is_some()));
 }
 
 /// Records until it is told to end. Gives how many seconds there are.

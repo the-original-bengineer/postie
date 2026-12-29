@@ -1569,6 +1569,7 @@ fn agents(form: &mut Form, now: &Settings) {
             form.say("ChatGPT works through Codex on this Mac, with your own account and with the same limits as Claude. What it reads goes to OpenAI.", WIDE - 2.0 * LEFT);
         }
         accounts(form, now);
+        tells(form, now);
         form.head("What Claude Does by Itself");
         let midnight = when::midnight(when::now(), 0);
         let clock = move |minutes: u16| when::at(midnight + u32::from(minutes) * 60);
@@ -1776,6 +1777,31 @@ fn brief(form: &mut Form, now: &Settings) {
         form.say("Without one it is the city that the clock of this Mac is set to. The weather comes from Open-Meteo.com, which gets the city and a place rounded to about a kilometre, and nothing about you or your mail.", WIDE - 2.0 * LEFT);
     }
     form.check("Say how your day went when it is over", now.wraps_up, |on| set(|settings| settings.wraps_up = on));
+}
+
+/// The small window for an email from any app.
+fn tells(form: &mut Form, now: &Settings) {
+    use crate::hotkey::{self, TELL};
+    form.head("Tell Mailwoot from Any App");
+    let names: Vec<String> = TELL.iter().map(|one| keys::words(one.0)).chain(["Off".into()]).collect();
+    form.choice("Keys", &names, TELL.iter().position(|one| one.0 == now.tell_key).unwrap_or(TELL.len()), |n| {
+        set(|settings| settings.tell_key = TELL.get(n).map(|one| one.0).unwrap_or_default().into());
+        hotkey::settle();
+        again();
+    });
+    if hotkey::is_tell_taken() {
+        form.row();
+        form.say("macOS does not give these keys to Mailwoot, perhaps because another app has them. Choose others here, or use Tell Somebody in the menu bar.", WIDE - 2.0 * LEFT);
+    }
+    if crate::recorder::can_read() {
+        form.check("Listen as soon as the window opens", now.tell_listens, |on| set(|settings| settings.tell_listens = on));
+    }
+    form.row();
+    form.say(
+        "Say or type \u{201c}tell Laura I\u{2019}m running 10 late\u{201d}, and the email is written. Nothing leaves before you press Send. Your voice is turned into words on this Mac and not kept. The words, your name and the notes about how you write go to the company that runs the agent, and none of your contacts do. \
+         While you are in a call it opens without listening.",
+        WIDE - 2.0 * LEFT,
+    );
 }
 
 /// How a call begins to be recorded, and what stays of it.

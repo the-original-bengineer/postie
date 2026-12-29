@@ -12,7 +12,7 @@ test: hears_that_a_headset_gives_fewer_samples
 
 # Take the rate of a call's sound from the running device
 
-Reviewed: 0ad712042f1e21b3
+Reviewed: 92e0b2518f5ecb06
 Sources: `agent/src/calls/hear.rs`, `mac/src/sound.rs`
 
 ## Mistake
@@ -25,4 +25,4 @@ A tap tells its format before anything runs. A Bluetooth headset lowers its rate
 
 ## Verification
 
-Run `cargo test --locked -p agent hears_that_a_headset_gives_fewer_samples`. The [regression](../../../agent/src/calls/hear.rs#L489) has headsets at 24 and 16 kHz that claim 48, devices that tell the truth, and a Mac that slept. A real headset needs a Mac.
+Run `cargo test --locked -p agent hears_that_a_headset_gives_fewer_samples`. The [regression](../../../agent/src/calls/hear.rs#L494) has headsets at 24 and 16 kHz that claim 48, devices that tell the truth, and a Mac that slept. A real headset needs a Mac.

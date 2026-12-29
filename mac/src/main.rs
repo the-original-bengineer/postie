@@ -96,6 +96,7 @@ mod strip;
 mod style;
 mod subs;
 mod switch;
+mod tell;
 mod tile;
 mod tiles;
 mod toast;
@@ -1591,7 +1592,7 @@ pub fn is_at_rest() -> bool {
     let mut goes_on = vec![
         ("not looked at", !is_looked_at()),
         ("a button of the mouse is down", NSEvent::pressedMouseButtons() != 0),
-        ("a mail is being written", composer::busy()),
+        ("a mail is being written", composer::busy() || tell::busy()),
         ("the model comes", drafts::is_coming()),
         ("mail is imported", DOING.get().bringing > 0),
         ("signing in", signing_in),

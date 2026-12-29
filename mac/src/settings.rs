@@ -184,6 +184,10 @@ pub struct Settings {
     pub menu_bar_beside: String,
     /// The key that begins and ends a recording works while another app is in front.
     pub record_key: bool,
+    /// The keys that open the small window for an email from any app, as `hotkey::TELL` calls them. Empty for none.
+    pub tell_key: String,
+    /// That window listens as soon as it opens.
+    pub tell_listens: bool,
     /// macOS keeps the notifications of this app back, because the person said so.
     pub knows_silence: bool,
     /// The person wants no notifications, so Mailwoot does not offer them again.
@@ -339,6 +343,8 @@ impl Default for Settings {
             menu_bar_icon: true,
             menu_bar_beside: "minutes".into(),
             record_key: true,
+            tell_key: crate::hotkey::TELL[0].0.into(),
+            tell_listens: true,
             knows_silence: false,
             keeps_silent: false,
             auto_update: true,

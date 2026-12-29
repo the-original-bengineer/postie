@@ -80,7 +80,7 @@ fn alone() -> bool {
     let app = NSApplication::sharedApplication(mtm);
     let mut had = false;
     with_window(|_| had = true);
-    had && !crate::composer::busy() && !crate::drafts::is_coming() && !app.isActive() && !app.isHidden() && app.windows().to_vec().iter()
+    had && !crate::composer::busy() && !crate::tell::busy() && !crate::drafts::is_coming() && !app.isActive() && !app.isHidden() && app.windows().to_vec().iter()
         .filter(|window| window.styleMask().contains(NSWindowStyleMask::Titled)).all(|window| !window.isVisible() && !window.isMiniaturized())
 }
 

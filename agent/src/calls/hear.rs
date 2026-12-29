@@ -263,6 +263,11 @@ impl Cut {
         }
     }
 
+    /// Somebody speaks right now, or has only just stopped.
+    pub fn is_open(&self) -> bool {
+        !self.piece.sound.is_empty()
+    }
+
     /// The call is over, or it rests: what there is goes out.
     pub fn end(&mut self, mut give: impl FnMut(Piece)) {
         self.finish(&mut give);

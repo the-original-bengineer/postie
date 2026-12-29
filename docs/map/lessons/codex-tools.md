@@ -12,7 +12,7 @@ test: asks_chatgpt_and_holds_it
 
 # Take a coding agent's powers away where they come from
 
-Reviewed: b4dc0ecd5d5bea1c
+Reviewed: f3da920bc873a661
 Sources: `agent/src/codex.rs`, `agent/tests/whole.rs`
 
 ## Mistake

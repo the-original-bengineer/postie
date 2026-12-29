@@ -350,7 +350,7 @@ fn is_unseen() -> bool {
 
 fn take_over() {
     // A call that is recorded goes on without a window, and it must not lose its other half.
-    if crate::recorder::can_restart() && !crate::composer::busy() && !crate::drafts::is_coming() && install() {
+    if crate::recorder::can_restart() && !crate::composer::busy() && !crate::tell::busy() && !crate::drafts::is_coming() && install() {
         quiet::start_over(true);
     }
 }

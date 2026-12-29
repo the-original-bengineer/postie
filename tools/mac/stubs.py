@@ -33,7 +33,7 @@ SYMBOLS = {
     'IOKit': '''
         _IOPMCopyAssertionsByProcess''',
     'Carbon': '''
-        _GetApplicationEventTarget _InstallEventHandler _RegisterEventHotKey _UnregisterEventHotKey''',
+        _GetApplicationEventTarget _InstallEventHandler _RegisterEventHotKey _UnregisterEventHotKey _GetEventParameter''',
     'CoreAudio': '''
         _AudioDeviceCreateIOProcID _AudioDeviceDestroyIOProcID _AudioDeviceStart _AudioDeviceStop _AudioHardwareCreateAggregateDevice
         _AudioHardwareDestroyAggregateDevice _AudioObjectGetPropertyData _AudioObjectGetPropertyDataSize''',

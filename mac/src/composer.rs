@@ -774,7 +774,8 @@ fn milliseconds() -> i64 {
 }
 
 /// The names that a person's own accounts have in a mail: number, name and address.
-fn accounts() -> Vec<(u16, String, String)> {
+/// Every address that the person can send from: the account, their name and the address.
+pub fn accounts() -> Vec<(u16, String, String)> {
     let mut all = vec![];
     with_mails(|mails| settings::with(|settings| for own in mails.accounts.borrow().iter() {
         let sender = settings.sender(&own.address);
@@ -831,7 +832,12 @@ pub fn write_for(account: &str, to: &str, subject: &str, text: &str) {
 
 /// The same, and gives the marker of that mail.
 pub fn new_for(account: &str, to: &str, subject: &str, text: &str) -> Option<String> {
-    let sheet = opened(Start::New)?;
+    begun_for(account, to, subject, text, true)
+}
+
+/// The same for the small window over other apps, where the person has read this mail already. Unless it is to be `seen` it stays out of sight, as in `from_page`, until `send_now` finds something to ask.
+pub fn begun_for(account: &str, to: &str, subject: &str, text: &str, seen: bool) -> Option<String> {
+    let sheet = opened_as(Start::New, seen)?;
     if let Some(n) = sheet.accounts.iter().position(|own| own.2.eq_ignore_ascii_case(account)) {
         sheet.send_from(n);
     }
@@ -883,6 +889,11 @@ pub fn go_on(marker: &str) -> bool {
 /// The person has read this mail elsewhere in the app and sends it. What stands in the way of that is told in its window.
 pub fn send_now(marker: &str) {
     find(marker).inspect(|sheet| sheet.send(None));
+}
+
+/// Whether the mail with this marker is on its way, and its window has nothing to ask.
+pub fn is_off(marker: &str) -> bool {
+    find(marker).is_none_or(|sheet| sheet.away.get())
 }
 
 /// Puts the cursor into the text of the window that was opened last, for the demo.

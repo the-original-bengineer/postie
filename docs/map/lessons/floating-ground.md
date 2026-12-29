@@ -12,7 +12,7 @@ test: is_read_over_a_white_page_and_over_a_black_one
 
 # Give a floating window its own ground and its own mask
 
-Reviewed: 761f40b580940ee7
+Reviewed: 58c807ac5907f014
 Sources: `mac/src/hover.rs`, `mac/src/meeting.rs`
 
 ## Mistake

@@ -287,7 +287,7 @@ fn words(question: &Question) -> Vec<String> {
         "--disallowedTools", "mcp__claude-artifacts__*", "--max-turns", "40",
     ].map(String::from).into();
     // Without a server there is nothing that it could use. `--strict-mcp-config` keeps those of the person out in both cases.
-    if question.reach != Reach::Reword {
+    if !question.reach.is_alone() {
         all.extend(["--allowedTools".into(), format!("{MAIL}*"), "--mcp-config".into(), server]);
     }
     all.extend(["--system-prompt".into(), question.reach.who("Claude")]);
@@ -309,7 +309,7 @@ pub fn ask(question: &Question, stop: &Stop, mut say: impl FnMut(Said)) {
     settle("Claude", stop, &mut say, |say| {
         let mut start = command(&question.program);
         start.args(words(question));
-        let mut reads = Reads { is_alone: question.reach == Reach::Reword, ..Reads::default() };
+        let mut reads = Reads { is_alone: question.reach.is_alone(), ..Reads::default() };
         hear(start, "Claude", question, stop, &mut |line| reads.line(line), say)
     });
 }
@@ -622,6 +622,8 @@ mod tests {
         assert!(has(&mail, "--mcp-config") && has(&mail, "--allowedTools") && !has(&alone, "--mcp-config") && !has(&alone, "--allowedTools"));
         assert!(["--tools", "--strict-mcp-config", "--setting-sources", "dontAsk"].iter().all(|word| has(&alone, word)) && !has(&alone, "secret"));
         assert!(has(&alone, &crate::reword::who("Claude")) && has(&mail, &who("Claude")));
+        let told = ask(Reach::Tell);
+        assert!(!has(&told, "--mcp-config") && !has(&told, "--allowedTools") && has(&told, &crate::tell::who("Claude")));
     }
 
     #[test]
